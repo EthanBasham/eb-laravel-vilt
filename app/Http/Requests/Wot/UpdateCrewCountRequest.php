@@ -5,11 +5,11 @@ namespace App\Http\Requests\Wot;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * One count on the Recruits & Books tab.
+ * One count on the Books tab.
  *
- * Both tables are grids of a single number, and which number is being written
- * is carried by the route rather than by the payload — so one request serves
- * every cell on the tab.
+ * The table is a grid of single numbers, and which number is being written is
+ * carried by the route rather than by the payload — so one request serves every
+ * cell on the tab.
  */
 class UpdateCrewCountRequest extends FormRequest
 {

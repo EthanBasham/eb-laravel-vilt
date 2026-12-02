@@ -9,6 +9,8 @@ use App\Http\Controllers\Wot\CrewGuideController;
 use App\Http\Controllers\Wot\DashboardController;
 use App\Http\Controllers\Wot\GrindController;
 use App\Http\Controllers\Wot\NewsController;
+use App\Http\Controllers\Wot\RecruitController;
+use App\Http\Controllers\Wot\RecruitGroupController;
 
 /*
 * World of Tanks sub-project. Mounted at /wot by routes/web.php, which also
@@ -51,9 +53,9 @@ Route::patch('/grinding/research/{tankId}', [GrindController::class, 'updateRese
 Route::patch('/grinding/blueprints/{nation}', [GrindController::class, 'updateBlueprintStock'])->name('grinding.blueprint-stock');
 
 /*
- * Crews. Four tabs over one page, like the grinding board: the tech-tree board
- * itself, the stockpiles behind it, the Battle Pass roster, and the perk
- * guides.
+ * Crews. Five tabs over one page, like the grinding board: the tech-tree board
+ * itself, the books behind it, the recruits roster, the Battle Pass roster, and
+ * the perk guides.
  *
  * Nothing under here is fetched from Wargaming. The public API has no endpoint
  * for a player's own tankmen at all, so every route below writes something
@@ -68,11 +70,20 @@ Route::patch('/crews/filters', [CrewController::class, 'updateFilters'])->name('
 Route::put('/crews/tanks/{tankId}', [CrewController::class, 'updateCrew'])->name('crews.tank');
 Route::delete('/crews/tanks/{tankId}', [CrewController::class, 'destroyCrew'])->name('crews.tank.destroy');
 
-Route::patch('/crews/recruits/{recruitKey}', [CrewController::class, 'updateRecruit'])->name('crews.recruit');
 // The nation is part of the identity of a stack of books, so it is part of the
 // path rather than of the payload. 'universal' stands where a nation would be
 // for a book that spends anywhere, and for the two special items.
 Route::patch('/crews/books/{bookType}/{nation}', [CrewController::class, 'updateBook'])->name('crews.book');
+
+Route::post('/crews/recruits', [RecruitController::class, 'store'])->name('crews.recruits.store');
+Route::patch('/crews/recruits/{recruit}', [RecruitController::class, 'update'])->name('crews.recruits.update');
+Route::delete('/crews/recruits/{recruit}', [RecruitController::class, 'destroy'])->name('crews.recruits.destroy');
+
+// Named groups on the Recruits tab. Moving a recruit into one is a PATCH of
+// the recruit, not of the group.
+Route::post('/crews/recruit-groups', [RecruitGroupController::class, 'store'])->name('crews.recruit-groups.store');
+Route::patch('/crews/recruit-groups/{group}', [RecruitGroupController::class, 'update'])->name('crews.recruit-groups.update');
+Route::delete('/crews/recruit-groups/{group}', [RecruitGroupController::class, 'destroy'])->name('crews.recruit-groups.destroy');
 
 Route::post('/crews/battle-pass', [CrewController::class, 'storeBattlePassCrew'])->name('crews.battle-pass.store');
 Route::patch('/crews/battle-pass/{crew}', [CrewController::class, 'updateBattlePassCrew'])->name('crews.battle-pass.update');

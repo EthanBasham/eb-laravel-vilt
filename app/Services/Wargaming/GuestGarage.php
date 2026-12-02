@@ -29,7 +29,6 @@ class GuestGarage
         'wot_tank_purchases',
         'wot_tank_modules',
         'wot_blueprints',
-        'wot_crew_recruits',
         'wot_crew_books',
         'wot_battle_pass_crew',
         'wot_grind_settings',
@@ -85,6 +84,7 @@ class GuestGarage
 
             $this->copyWithChildren('wot_tank_crews', 'wot_crew_members', 'wot_tank_crew_id', $account->id, $guestAccount->id);
             $this->copyWithChildren('wot_crew_guides', 'wot_crew_guide_roles', 'wot_crew_guide_id', $account->id, $guestAccount->id);
+            $this->copyRecruits($account->id, $guestAccount->id);
         });
     }
 
@@ -102,6 +102,40 @@ class GuestGarage
             ->select(array_map(fn (string $column) => $column === $ownerColumn ? DB::raw((string) $toId) : $column, $columns));
 
         DB::table($table)->insertUsing($columns, $select);
+    }
+
+    /**
+     * Copies the recruit groups, then the recruits pointed at the copies.
+     *
+     * Not copyWithChildren: a recruit carries its own wot_account_id as well
+     * as its group, and an ungrouped one hangs off no group at all.
+     */
+    private function copyRecruits(int $fromAccountId, int $toAccountId): void
+    {
+        $groupIds = [];
+
+        foreach (DB::table('wot_recruit_groups')->where('wot_account_id', $fromAccountId)->orderBy('id')->get() as $group) {
+            $attributes = (array) $group;
+            unset($attributes['id']);
+
+            $groupIds[$group->id] = DB::table('wot_recruit_groups')->insertGetId([...$attributes, 'wot_account_id' => $toAccountId]);
+        }
+
+        $recruits = DB::table('wot_recruits')->where('wot_account_id', $fromAccountId)->orderBy('id')->get()
+            ->map(function (object $recruit) use ($groupIds, $toAccountId): array {
+                $attributes = (array) $recruit;
+                unset($attributes['id']);
+
+                return [
+                    ...$attributes,
+                    'wot_account_id' => $toAccountId,
+                    'wot_recruit_group_id' => $groupIds[$recruit->wot_recruit_group_id] ?? null,
+                ];
+            });
+
+        foreach ($recruits->chunk(200) as $chunk) {
+            DB::table('wot_recruits')->insert($chunk->values()->all());
+        }
     }
 
     /**

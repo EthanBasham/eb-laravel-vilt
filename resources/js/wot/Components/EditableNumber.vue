@@ -34,8 +34,8 @@ const props = defineProps({
      */
     optimistic: { type: Function, default: null },
     /*
-     * A small count rather than a transcribed figure, for the Recruits & Books
-     * tables. Still a plain text field — up/down chevrons were tried here and
+     * A small count rather than a transcribed figure, for the Books table
+     * and the blueprint stock. Still a plain text field — up/down chevrons were tried here and
      * taken back out.
      *
      * The field shows bare digits rather than grouped ones, selects its

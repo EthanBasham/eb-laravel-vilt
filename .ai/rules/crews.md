@@ -39,3 +39,5 @@ The descriptions in `config('wargaming.crew_perks')` are Wargaming's own wording
 
 ## New per-account or per-user wot_* tables must be added to GuestGarage
 `guest:refresh` copies the owner's WoT data to the guest via App\Services\Wargaming\GuestGarage, which lists its tables explicitly (ACCOUNT_TABLES, USER_TABLES, plus copyWithChildren for parent/child pairs). A new table keyed by wot_account_id or user_id is not copied until it is listed there. The guest's WotAccount shares the owner's account_id with no access token — which is why wot_accounts.account_id is not unique, and why AccountDashboard::cacheKey() keeps tokenless payloads under separate keys. Don't merge those keys: the owner's cached payload carries private balances.
+
+Recruits are the exception to the list: `wot_recruits` points at `wot_recruit_groups`, so GuestGarage copies both through `copyRecruits()`, remapping each recruit's group to the guest's copy. Don't move `wot_recruits` back into ACCOUNT_TABLES — a straight copy leaves the guest's recruits in the owner's groups.

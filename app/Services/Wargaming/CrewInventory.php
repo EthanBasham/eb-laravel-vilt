@@ -5,16 +5,17 @@ namespace App\Services\Wargaming;
 use Illuminate\Support\Collection;
 use App\Models\WotAccount;
 use App\Models\WotCrewBook;
-use App\Models\WotCrewRecruit;
+use App\Models\WotRecruit;
+use App\Models\WotRecruitGroup;
 
 /**
- * Recruits & Books: the two stockpiles behind a crew.
+ * The two stockpiles behind a crew: the recruits roster and the books.
  *
- * Both are rendered as a full grid — every kind of recruit, every book against
- * every nation — while the database holds only the rows that have been edited.
- * So this class's whole job is to lay the stored quantities over the lists in
- * config and hand back something the page can draw without knowing which cells
- * happen to exist.
+ * Recruits are a list of rows, one per recruit. Books are rendered as a full
+ * grid — every book against every nation — while the database holds only the
+ * cells that have been edited, so most of this class lays the stored
+ * quantities over the lists in config and hands back something the page can
+ * draw without knowing which cells happen to exist.
  *
  * That is also what keeps the two in step: the config list is the order on the
  * page, the keys the form requests validate against, and the set of cells a
@@ -29,29 +30,47 @@ class CrewInventory
     {
         return [
             'recruits' => $this->recruits($account),
+            'recruit_groups' => $this->recruitGroups($account),
             'books' => $this->books($account),
         ];
     }
 
     /**
-     * The barracks, one row per kind, in config order.
+     * The barracks, one row per recruit, in the roster's default order.
      *
-     * @return array<string, mixed>
+     * @return list<array<string, mixed>>
      */
     private function recruits(WotAccount $account): array
     {
-        $held = WotCrewRecruit::where('wot_account_id', $account->id)
-            ->pluck('quantity', 'recruit_key');
-
-        $rows = collect((array) config('wargaming.crew_recruits'))
-            ->map(fn (string $label, string $key): array => [
-                'key' => $key,
-                'label' => $label,
-                'quantity' => (int) ($held[$key] ?? 0),
+        return $account->recruits()
+            ->inDefaultOrder()
+            ->get()
+            ->map(fn (WotRecruit $recruit): array => [
+                'id' => $recruit->id,
+                'wot_recruit_group_id' => $recruit->wot_recruit_group_id,
+                'name' => $recruit->name,
+                'nation' => $recruit->nation,
+                'gender' => $recruit->gender,
+                'zero_skills' => $recruit->zero_skills,
+                'skills' => $recruit->skills,
+                'crew_role' => $recruit->crew_role,
+                'type' => $recruit->type,
             ])
-            ->values();
+            ->all();
+    }
 
-        return ['rows' => $rows->all(), 'total' => (int) $rows->sum('quantity')];
+    /**
+     * The named groups recruits are dragged into, oldest first.
+     *
+     * @return list<array{id: int, name: string}>
+     */
+    private function recruitGroups(WotAccount $account): array
+    {
+        return $account->recruitGroups()
+            ->inDefaultOrder()
+            ->get()
+            ->map(fn (WotRecruitGroup $group): array => ['id' => $group->id, 'name' => $group->name])
+            ->all();
     }
 
     /**

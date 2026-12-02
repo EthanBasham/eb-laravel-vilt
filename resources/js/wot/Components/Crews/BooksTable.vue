@@ -29,7 +29,7 @@ const rowXp = (row) => props.books.types.reduce(
 </script>
 
 <template>
-    <div class="border border-wot-border bg-wot-panel lg:col-span-2">
+    <div class="border border-wot-border bg-wot-panel">
         <div class="flex items-baseline justify-between border-b border-wot-border px-4 py-3">
             <!-- Books here, XP in the table: the shelf is counted in books, but
                  what it is worth is not. -->

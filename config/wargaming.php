@@ -162,27 +162,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | Recruits held
+    | Recruit types
     |--------------------------------------------------------------------------
     |
-    | The barracks, as counts rather than as people: what is worth knowing is
-    | how many of each kind are waiting, not who they are. Spelled out one key
-    | per row — including the six boosted tiers — so the order on the page is
-    | this list's order and a new kind is one line here.
+    | Where a recruit in the barracks came from. The roster's type select and
+    | filter are built from this list, and SaveRecruitRequest validates
+    | against it.
     |
     */
 
-    'crew_recruits' => [
-        'zero_skill_commanders' => 'Zero Skill Commanders',
-        'zero_skill_crew' => 'Zero Skill Crew',
-        'pending_zero_skill_crew' => 'Pending Zero Skill Crew',
-        'boosted_1' => '1-Skill Boosted Crew',
-        'boosted_2' => '2-Skill Boosted Crew',
-        'boosted_3' => '3-Skill Boosted Crew',
-        'boosted_4' => '4-Skill Boosted Crew',
-        'boosted_5' => '5-Skill Boosted Crew',
-        'boosted_6' => '6-Skill Boosted Crew',
-        'empty_novelty_crew' => 'Empty Novelty Crew',
+    'crew_recruit_types' => [
+        'normal' => 'Normal',
+        'novelty' => 'Novelty',
+        'battle_pass' => 'Battle Pass',
+        'twitch_cc' => 'Twitch CC',
     ],
 
     /*

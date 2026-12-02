@@ -5,8 +5,9 @@ use App\Models\WotAccount;
 use App\Models\WotBattlePassCrew;
 use App\Models\WotCrewBook;
 use App\Models\WotCrewMember;
-use App\Models\WotCrewRecruit;
 use App\Models\WotGrindSetting;
+use App\Models\WotRecruit;
+use App\Models\WotRecruitGroup;
 use App\Models\WotTankCrew;
 use App\Models\WotVehicle;
 use Inertia\Inertia;
@@ -376,33 +377,192 @@ it('lists the crew XP progression from base to the sixth skill', function () {
     );
 });
 
-it('records how many recruits of a kind are held', function () {
+it('adds a recruit to the roster', function () {
     [$user, $account] = crewUser();
 
-    $this->actingAs($user)->patch(route('wot.crews.recruit', 'boosted_3'), ['quantity' => 4])->assertRedirect();
+    $this->actingAs($user)->post(route('wot.crews.recruits.store'), [
+        'name' => 'Pyotr',
+        'nation' => 'ussr',
+        'gender' => 'female',
+        'zero_skills' => 2,
+        'skills' => 3,
+        'crew_role' => 'gunner',
+        'type' => 'twitch_cc',
+    ])->assertRedirect();
 
-    $props = $this->actingAs($user)->get(route('wot.crews'))->viewData('page')['props'];
-
-    expect(WotCrewRecruit::where('wot_account_id', $account->id)->first()->quantity)->toBe(4)
-        ->and(collect($props['recruits']['rows'])->firstWhere('key', 'boosted_3')['quantity'])->toBe(4)
-        ->and($props['recruits']['total'])->toBe(4);
+    expect(WotRecruit::where('wot_account_id', $account->id)->first())
+        ->name->toBe('Pyotr')
+        ->nation->toBe('ussr')
+        ->gender->toBe('female')
+        ->zero_skills->toBe(2)
+        ->skills->toBe(3)
+        ->crew_role->toBe('gunner')
+        ->type->toBe('twitch_cc');
 });
 
-it('offers every kind of recruit, including the ones never edited', function () {
+it('adds an unnamed recruit as a normal one-skill recruit for any role, with no zero-skills', function () {
+    [$user, $account] = crewUser();
+
+    $this->actingAs($user)->post(route('wot.crews.recruits.store'), [])->assertRedirect();
+
+    expect(WotRecruit::where('wot_account_id', $account->id)->sole()->fresh())
+        ->name->toBeNull()
+        ->zero_skills->toBe(0)
+        ->skills->toBe(1)
+        ->crew_role->toBeNull()
+        ->type->toBe('normal');
+});
+
+it('edits only the field that was sent', function () {
+    [$user, $account] = crewUser();
+    $recruit = WotRecruit::create(['wot_account_id' => $account->id, 'name' => 'Pyotr', 'zero_skills' => 1, 'skills' => 2, 'crew_role' => 'driver']);
+
+    $this->actingAs($user)->patch(route('wot.crews.recruits.update', $recruit), ['skills' => 0])->assertRedirect();
+
+    expect($recruit->fresh())
+        ->skills->toBe(0)
+        ->name->toBe('Pyotr')
+        ->zero_skills->toBe(1)
+        ->crew_role->toBe('driver');
+});
+
+it('rejects a recruit the roster could never produce', function (array $recruit) {
     [$user] = crewUser();
 
+    $this->actingAs($user)->post(route('wot.crews.recruits.store'), $recruit)
+        ->assertSessionHasErrors(array_keys($recruit));
+
+    expect(WotRecruit::count())->toBe(0);
+})->with([
+    'negative skills' => [['skills' => -1]],
+    'seven skills' => [['skills' => 7]],
+    'three zero-skills' => [['zero_skills' => 3]],
+    'unknown type' => [['type' => 'premium']],
+    'unknown role' => [['crew_role' => 'admiral']],
+]);
+
+it('removes a recruit from the roster', function () {
+    [$user, $account] = crewUser();
+    $recruit = WotRecruit::create(['wot_account_id' => $account->id]);
+
+    $this->actingAs($user)->delete(route('wot.crews.recruits.destroy', $recruit))->assertRedirect();
+
+    expect(WotRecruit::count())->toBe(0);
+});
+
+it('answers 404 for a recruit on another account roster', function () {
+    [, $mine] = crewUser();
+    [$other] = crewUser();
+    $recruit = WotRecruit::create(['wot_account_id' => $mine->id, 'name' => 'Pyotr']);
+
+    $this->actingAs($other)->patch(route('wot.crews.recruits.update', $recruit), ['name' => 'Taken'])
+        ->assertNotFound();
+    $this->actingAs($other)->delete(route('wot.crews.recruits.destroy', $recruit))
+        ->assertNotFound();
+
+    expect($recruit->fresh()->name)->toBe('Pyotr');
+});
+
+it('lists the most zero-skilled recruits first, then the most trained, unnamed last', function () {
+    [$user, $account] = crewUser();
+    WotRecruit::create(['wot_account_id' => $account->id, 'name' => 'Regular Two', 'zero_skills' => 0, 'skills' => 2]);
+    WotRecruit::create(['wot_account_id' => $account->id, 'zero_skills' => 0, 'skills' => 6]);
+    WotRecruit::create(['wot_account_id' => $account->id, 'name' => 'Regular Six', 'zero_skills' => 0, 'skills' => 6]);
+    WotRecruit::create(['wot_account_id' => $account->id, 'name' => 'Zero One', 'zero_skills' => 1, 'skills' => 1]);
+    WotRecruit::create(['wot_account_id' => $account->id, 'name' => 'Zero Two', 'zero_skills' => 2, 'skills' => 1]);
+
     $this->actingAs($user)->get(route('wot.crews'))->assertInertia(fn ($page) => $page
-        ->has('recruits.rows', 10)
-        ->where('recruits.rows.0.key', 'zero_skill_commanders')
-        ->where('recruits.rows.0.quantity', 0),
+        ->has('recruits', 5)
+        ->where('recruits.0.name', 'Zero Two')
+        ->where('recruits.1.name', 'Zero One')
+        ->where('recruits.2.name', 'Regular Six')
+        ->where('recruits.3.name', null)
+        ->where('recruits.4.name', 'Regular Two'),
     );
 });
 
-it('refuses a kind of recruit that does not exist', function () {
+it('makes and renames a recruit group', function () {
+    [$user, $account] = crewUser();
+
+    $this->actingAs($user)->post(route('wot.crews.recruit-groups.store'), ['name' => 'Heavies'])->assertRedirect();
+
+    $group = WotRecruitGroup::where('wot_account_id', $account->id)->sole();
+
+    $this->actingAs($user)->patch(route('wot.crews.recruit-groups.update', $group), ['name' => 'Heavy tanks'])->assertRedirect();
+
+    expect($group->fresh()->name)->toBe('Heavy tanks');
+});
+
+it('requires a name for a recruit group', function () {
     [$user] = crewUser();
 
-    $this->actingAs($user)->patch(route('wot.crews.recruit', 'zero_skill_admirals'), ['quantity' => 1])
-        ->assertNotFound();
+    $this->actingAs($user)->post(route('wot.crews.recruit-groups.store'), ['name' => ''])
+        ->assertSessionHasErrors('name');
+
+    expect(WotRecruitGroup::count())->toBe(0);
+});
+
+it('moves a recruit into a group and back out', function () {
+    [$user, $account] = crewUser();
+    $group = WotRecruitGroup::create(['wot_account_id' => $account->id, 'name' => 'Heavies']);
+    $recruit = WotRecruit::create(['wot_account_id' => $account->id]);
+
+    $this->actingAs($user)->patch(route('wot.crews.recruits.update', $recruit), ['wot_recruit_group_id' => $group->id]);
+
+    expect($recruit->fresh()->wot_recruit_group_id)->toBe($group->id);
+
+    $this->actingAs($user)->patch(route('wot.crews.recruits.update', $recruit), ['wot_recruit_group_id' => null]);
+
+    expect($recruit->fresh()->wot_recruit_group_id)->toBeNull();
+});
+
+it('will not put a recruit in another account group', function () {
+    [$user, $account] = crewUser();
+    [, $other] = crewUser();
+    $theirs = WotRecruitGroup::create(['wot_account_id' => $other->id, 'name' => 'Theirs']);
+    $recruit = WotRecruit::create(['wot_account_id' => $account->id]);
+
+    $this->actingAs($user)->patch(route('wot.crews.recruits.update', $recruit), ['wot_recruit_group_id' => $theirs->id])
+        ->assertSessionHasErrors('wot_recruit_group_id');
+
+    expect($recruit->fresh()->wot_recruit_group_id)->toBeNull();
+});
+
+it('ungroups a group recruits when the group is deleted', function () {
+    [$user, $account] = crewUser();
+    $group = WotRecruitGroup::create(['wot_account_id' => $account->id, 'name' => 'Heavies']);
+    $recruit = WotRecruit::create(['wot_account_id' => $account->id, 'wot_recruit_group_id' => $group->id]);
+
+    $this->actingAs($user)->delete(route('wot.crews.recruit-groups.destroy', $group))->assertRedirect();
+
+    expect(WotRecruitGroup::count())->toBe(0)
+        ->and($recruit->fresh())->not->toBeNull()
+        ->and($recruit->fresh()->wot_recruit_group_id)->toBeNull();
+});
+
+it('answers 404 for a group on another account', function () {
+    [, $mine] = crewUser();
+    [$other] = crewUser();
+    $group = WotRecruitGroup::create(['wot_account_id' => $mine->id, 'name' => 'Heavies']);
+
+    $this->actingAs($other)->patch(route('wot.crews.recruit-groups.update', $group), ['name' => 'Taken'])->assertNotFound();
+    $this->actingAs($other)->delete(route('wot.crews.recruit-groups.destroy', $group))->assertNotFound();
+
+    expect($group->fresh()->name)->toBe('Heavies');
+});
+
+it('lists the groups oldest first, with each recruit naming its group', function () {
+    [$user, $account] = crewUser();
+    $first = WotRecruitGroup::create(['wot_account_id' => $account->id, 'name' => 'Zulu']);
+    WotRecruitGroup::create(['wot_account_id' => $account->id, 'name' => 'Alpha']);
+    WotRecruit::create(['wot_account_id' => $account->id, 'wot_recruit_group_id' => $first->id]);
+
+    $this->actingAs($user)->get(route('wot.crews'))->assertInertia(fn ($page) => $page
+        ->has('recruit_groups', 2)
+        ->where('recruit_groups.0.name', 'Zulu')
+        ->where('recruit_groups.1.name', 'Alpha')
+        ->where('recruits.0.wot_recruit_group_id', $first->id),
+    );
 });
 
 it('records books against a nation and universally', function () {
@@ -685,7 +845,7 @@ it('leaves the other boards filters alone when the crews board saves', function 
 });
 
 /**
- * A thousand vehicles that only one of four tabs needs, so the page paints
+ * A thousand vehicles that only one of five tabs needs, so the page paints
  * without them and Inertia fetches them straight after. The picker offers every
  * vehicle rather than the board's lines: a tanker can be posted to a premium as
  * readily as to a tech-tree tank.

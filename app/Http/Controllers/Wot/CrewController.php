@@ -14,7 +14,6 @@ use App\Http\Requests\Wot\UpdateTankCrewRequest;
 use App\Models\WotAccount;
 use App\Models\WotBattlePassCrew;
 use App\Models\WotCrewBook;
-use App\Models\WotCrewRecruit;
 use App\Models\WotGrindSetting;
 use App\Models\WotTankCrew;
 use App\Models\WotVehicle;
@@ -27,7 +26,7 @@ use Inertia\Response;
 /**
  * Crews: everything about who is in the tanks rather than about the tanks.
  *
- * Four tabs over one page, the way Grinding holds five. None of what they show
+ * Five tabs over one page, the way Grinding holds five. None of what they show
  * comes from the API — Wargaming publishes crew roles and the skills attached
  * to them, and nothing whatever about a player's own tankmen — so every figure
  * here is entered by hand and every write below is a write of something typed.
@@ -60,12 +59,13 @@ class CrewController extends Controller
             'roles' => (array) config('wargaming.crew_roles'),
             'statuses' => (array) config('wargaming.crew_statuses'),
             'genders' => (array) config('wargaming.crew_genders'),
+            'recruit_types' => (array) config('wargaming.crew_recruit_types'),
             /*
              * Every vehicle in the game, for the Battle Pass tank picker — a
              * tanker can be posted to a premium as readily as to a tech-tree
              * tank, so this is not the board's line list.
              *
-             * Deferred because it is a thousand rows that only one of four tabs
+             * Deferred because it is a thousand rows that only one of five tabs
              * needs: the page paints without it and Inertia fetches it straight
              * after.
              */
@@ -130,29 +130,6 @@ class CrewController extends Controller
         WotTankCrew::where('wot_account_id', $account->id)
             ->where('tank_id', $tankId)
             ->delete();
-
-        return back(fallback: route('wot.crews'));
-    }
-
-    /**
-     * How many recruits of one kind are in the barracks.
-     *
-     * Which kind is in the route, so the payload is the bare number — see
-     * UpdateCrewCountRequest.
-     */
-    public function updateRecruit(UpdateCrewCountRequest $request, string $recruitKey): RedirectResponse
-    {
-        $account = $request->user()->wotAccount;
-
-        abort_unless($account, 404);
-        // Validated against config rather than in the request, because the key
-        // arrives in the path: an unknown kind is a URL that does not exist.
-        abort_unless(array_key_exists($recruitKey, (array) config('wargaming.crew_recruits')), 404);
-
-        WotCrewRecruit::updateOrCreate(
-            ['wot_account_id' => $account->id, 'recruit_key' => $recruitKey],
-            ['quantity' => $request->integer('quantity')],
-        );
 
         return back(fallback: route('wot.crews'));
     }

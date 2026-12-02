@@ -103,10 +103,16 @@ class WotAccount extends Model
         return $this->hasMany(WotTankCrew::class);
     }
 
-    /** @return HasMany<WotCrewRecruit, $this> */
-    public function crewRecruits(): HasMany
+    /** @return HasMany<WotRecruit, $this> */
+    public function recruits(): HasMany
     {
-        return $this->hasMany(WotCrewRecruit::class);
+        return $this->hasMany(WotRecruit::class);
+    }
+
+    /** @return HasMany<WotRecruitGroup, $this> */
+    public function recruitGroups(): HasMany
+    {
+        return $this->hasMany(WotRecruitGroup::class);
     }
 
     /** @return HasMany<WotCrewBook, $this> */

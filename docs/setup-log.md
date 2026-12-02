@@ -5289,3 +5289,57 @@ restrictions on what the guest can do, a nightly rebuild, and in Financial Fleet
 - Verified locally against the dev database: run twice, row counts match the owner's one for one,
   every WoT and Finance page renders 200 signed in as `guest`, and the dashboard shows live
   battles with `is_token_valid: false`.
+
+## 2026-12-02 — Crews: recruits become a roster
+
+The "Recruits & Books" tab is now **Books** alone, and recruits have a **Recruits** tab of their
+own, built after the Battle Pass roster: cards with chip filters for reading, Edit for the table
+with an add row on top, saved a field at a time. Tab order: Crews · Books · Recruits · Battle Pass
+· Guide.
+
+- **Rows, not counts.** `wot_crew_recruits` (one quantity per kind from `config('wargaming.crew_recruits')`)
+  is replaced by `wot_recruits`, one row per recruit: optional name, nation, gender, `type`
+  (`zero_skill` / `regular`, from the new `config('wargaming.crew_recruit_types')`), `skills` 1–6
+  (both types, default 1), `crew_role` (null = any role) and `is_novelty`. No status, season or
+  tank — a recruit isn't anywhere yet. Name is optional because most recruits are anonymous; a card
+  without one is titled by its type.
+- **Counts were converted, not dropped** (migration `create_wot_recruits_table`):
+  zero-skill commanders → Zero Skill / Commander, zero-skill crew → Zero Skill / any,
+  boosted N → Regular / N skills, empty novelty → Regular / 1 skill / novelty, all gender male.
+  **Pending zero-skill crew were deliberately not carried over** (user's call — not yet in the
+  barracks). Locally that gave 55 rows each on accounts 1 and 3. `down()` tallies rows back into
+  counts, losing names, nations and non-commander roles.
+- `RecruitController` (store/update/destroy, 404 for another account's row) rather than more
+  actions on `CrewController`, per the no-private-methods controller rule. The roster prop is
+  still built by `CrewInventory`, now as a flat list. `GuestGarage` copies `wot_recruits`.
+
+**Later the same day — `type` replaced by `zero_skills`.** The Zero Skill / Regular type was swapped
+for the crew editor's own zero-skills count, 0, 1 or 2 (`wot_recruits.zero_skills`, validated
+`min:0|max:2` like `UpdateTankCrewRequest`), so a recruit and a crew member are counted alike;
+`config('wargaming.crew_recruit_types')` is gone. The migration was still uncommitted and no
+recruit had been edited, so it was rolled back, changed in place and re-run rather than followed
+by a second migration. Converted zero-skill recruits (crew and commanders) take zero-skills 1, at
+the user's call; everything else 0. The roster now sorts by zero-skills, most first.
+
+**And then — skills 0–6.** A recruit can now have 0 skills (`SaveRecruitRequest` `min:0`, plus a 0
+option in the edit table and the card filter). New recruits still default to 1; no schema change was
+needed, as `skills` is already an unsigned tinyint.
+
+**And then — `is_novelty` replaced by `type`.** The novelty checkbox became a recruit type:
+Normal, Novelty, Battle Pass or Twitch CC (`wot_recruits.type`, keys from the new
+`config('wargaming.crew_recruit_types')`, default `normal`). Same in-place route as before — the
+migration was still uncommitted and nothing edited, so rolled back, changed and re-run. Converted
+empty-novelty recruits are type `novelty`, everyone else `normal`. Cards badge every type except
+Normal.
+
+**And then — recruit groups.** Named groups on the Recruits tab (`wot_recruit_groups`: account +
+name; migration `create_wot_recruit_groups_table`, which also adds a nullable
+`wot_recruits.wot_recruit_group_id`, null on delete). A recruit is in one group or none. Once a
+group exists the card view is a section per group (oldest first) plus Ungrouped; dragging a card
+onto a section PATCHes the recruit's `wot_recruit_group_id`, shown moved at once and settled by the
+reply. Native drag and drop, cards as `<li>` (Firefox won't drag a `<button>`); the Edit table's
+Group column is the keyboard/touch path. Groups are named inline in the section header and deleted
+there; deleting ungroups its recruits rather than removing them. `RecruitGroupController` handles
+the groups; the group id is validated against the user's own account. `GuestGarage` now copies
+recruits through `copyRecruits()` — groups first, then recruits with their group ids remapped to
+the guest's copies — instead of listing `wot_recruits` in `ACCOUNT_TABLES`.

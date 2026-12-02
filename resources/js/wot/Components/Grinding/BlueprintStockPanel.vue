@@ -16,7 +16,7 @@ import NationFlag from '../NationFlag.vue';
  * but the stack every nation draws on. Each pair is a <label>, so the flag is a
  * click target for its input and names it for assistive tech.
  *
- * Steppers, like the Recruits & Books counts: these move by a few at a time
+ * Steppers, like the book counts on Crews: these move by a few at a time
  * rather than being retyped.
  */
 const props = defineProps({

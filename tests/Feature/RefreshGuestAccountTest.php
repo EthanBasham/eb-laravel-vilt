@@ -17,6 +17,8 @@ use App\Models\WotAccount;
 use App\Models\WotBookmark;
 use App\Models\WotCrewGuide;
 use App\Models\WotCrewMember;
+use App\Models\WotRecruit;
+use App\Models\WotRecruitGroup;
 use App\Models\WotTankCrew;
 use App\Models\WotTankPurchase;
 
@@ -198,10 +200,14 @@ it('links the guest to the owner\'s Wargaming account without its token and copi
     $guide = WotCrewGuide::factory()->create(['wot_account_id' => $account->id, 'name' => 'Heavy']);
     $guide->roles()->create(['role' => 'commander', 'included' => ['sixth_sense'], 'notes' => 'First']);
     WotBookmark::query()->create(['user_id' => $owner->id, 'label' => 'Tomato', 'url' => 'https://tomato.gg', 'position' => 0]);
+    $group = WotRecruitGroup::query()->create(['wot_account_id' => $account->id, 'name' => 'Heavies']);
+    WotRecruit::query()->create(['wot_account_id' => $account->id, 'wot_recruit_group_id' => $group->id, 'skills' => 4]);
+    WotRecruit::query()->create(['wot_account_id' => $account->id, 'skills' => 2]);
 
     $this->artisan('guest:refresh');
 
     $guestAccount = guestUser()->wotAccount;
+    $guestGroup = WotRecruitGroup::query()->where('wot_account_id', $guestAccount->id)->sole();
     expect($guestAccount)
         ->account_id->toBe(1005000001)
         ->nickname->toBe('Owner')
@@ -212,6 +218,10 @@ it('links the guest to the owner\'s Wargaming account without its token and copi
         ->role->toBe('commander')
         ->included->toBe(['sixth_sense'])
         ->and(WotBookmark::query()->where('user_id', guestUser()->id)->value('label'))->toBe('Tomato')
+        // Recruits follow their group to the guest's copy of it, not the owner's.
+        ->and($guestGroup->name)->toBe('Heavies')
+        ->and(WotRecruit::query()->where('wot_account_id', $guestAccount->id)->orderBy('skills')->pluck('wot_recruit_group_id')->all())
+        ->toBe([null, $guestGroup->id])
         ->and($account->fresh()->access_token)->not->toBeNull();
 });
 
