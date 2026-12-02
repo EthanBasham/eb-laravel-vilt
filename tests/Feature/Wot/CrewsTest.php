@@ -387,7 +387,7 @@ it('adds a recruit to the roster', function () {
         'zero_skills' => 2,
         'skills' => 3,
         'crew_role' => 'gunner',
-        'type' => 'twitch_cc',
+        'type' => 'holiday_ops',
     ])->assertRedirect();
 
     expect(WotRecruit::where('wot_account_id', $account->id)->first())
@@ -397,7 +397,7 @@ it('adds a recruit to the roster', function () {
         ->zero_skills->toBe(2)
         ->skills->toBe(3)
         ->crew_role->toBe('gunner')
-        ->type->toBe('twitch_cc');
+        ->type->toBe('holiday_ops');
 });
 
 it('adds an unnamed recruit as a normal one-skill recruit for any role, with no zero-skills', function () {

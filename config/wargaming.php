@@ -176,6 +176,7 @@ return [
         'novelty' => 'Novelty',
         'battle_pass' => 'Battle Pass',
         'twitch_cc' => 'Twitch CC',
+        'holiday_ops' => 'Holiday Ops',
     ],
 
     /*

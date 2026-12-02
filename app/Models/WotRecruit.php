@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * about where they are: a recruit is by definition not in a tank yet. What is
  * worth knowing is how they are trained (`zero_skills`, `skills`), which seat
  * they are meant for (`crew_role`, null for any) and where they came from
- * (`type`: normal, novelty, Battle Pass or Twitch CC).
+ * (`type`: normal, novelty, Battle Pass, Twitch CC or Holiday Ops).
  */
 #[Fillable(['wot_account_id', 'wot_recruit_group_id', 'name', 'nation', 'gender', 'zero_skills', 'skills', 'crew_role', 'type'])]
 class WotRecruit extends Model
