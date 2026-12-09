@@ -248,8 +248,11 @@ const convertsWhen = (strategy) => {
 </script>
 
 <template>
-    <FinShell title="Retirement strategizer" subtitle="Build strategies for moving traditional money to Roth, then report on one, or compare several, by what each does to your tax, your Medicare premiums and what is left.">
-        <template #actions>
+    <FinShell title="Retirement strategizer">
+        <RetirementTabs class="printing:hidden" current="conversions" />
+
+        <!-- Below the tabs rather than in the page header: these belong to this tab alone. -->
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 printing:hidden">
             <div v-if="report.length" class="flex gap-1.5" role="group" aria-label="Dollars the report is in">
                 <button
                     v-for="choice in [{ today: true, label: 'Today\'s dollars' }, { today: false, label: 'Each year\'s dollars' }]" :key="choice.label" type="button"
@@ -258,20 +261,20 @@ const convertsWhen = (strategy) => {
                     {{ choice.label }}
                 </button>
             </div>
-            <span v-if="report.length" class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
-            <button type="button" class="fin-btn fin-btn-primary" @click="build"><IconPlus :size="16" /> Strategy</button>
-            <span class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
-            <form class="flex flex-wrap items-center gap-2" @submit.prevent="addSet">
-                <span class="text-xs font-medium text-fin-grey-600">One of each type for</span>
-                <select v-model="setFor" class="!w-52" aria-label="Projection to make one of each strategy type for">
-                    <option :value="null">No projection</option>
-                    <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">{{ scenario.name }}</option>
-                </select>
-                <button type="submit" class="fin-btn fin-btn-quiet"><IconSparkles :size="16" /> Add</button>
-            </form>
-        </template>
 
-        <RetirementTabs class="printing:hidden" current="conversions" />
+            <div class="ml-auto flex flex-wrap items-center gap-2">
+                <button type="button" class="fin-btn fin-btn-primary" @click="build"><IconPlus :size="16" /> Strategy</button>
+                <span class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
+                <form class="flex flex-wrap items-center gap-2" @submit.prevent="addSet">
+                    <span class="text-xs font-medium text-fin-grey-600">One of each type for</span>
+                    <select v-model="setFor" class="!w-52" aria-label="Projection to make one of each strategy type for">
+                        <option :value="null">No projection</option>
+                        <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">{{ scenario.name }}</option>
+                    </select>
+                    <button type="submit" class="fin-btn fin-btn-quiet"><IconSparkles :size="16" /> Add</button>
+                </form>
+            </div>
+        </div>
 
         <!-- With `printing:`, the width of the paper: letter on its side, less the margins. -->
         <div class="flex flex-col gap-5 printing:block printing:w-[976px] printing:space-y-5">
