@@ -122,7 +122,7 @@ const rate = computed(() => draft.rate ?? props.flow.own_rate);
             </span>
 
             <span v-if="!flow.is_one_time" class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium" :class="rateTone(flow.direction, rate)">
-                {{ percentSigned(rate) }} / yr
+                {{ percentSigned(rate) }} / yr<template v-if="draft.rate === null && flow.own_is_inflation"> · inflation</template>
             </span>
             <span v-if="pinnedCount" class="whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] font-medium text-fin-gold-600">
                 {{ pinnedCount }} {{ pinnedCount === 1 ? 'year' : 'years' }} by hand
@@ -146,10 +146,11 @@ const rate = computed(() => draft.rate ?? props.flow.own_rate);
                 <p v-else class="text-sm text-fin-grey-600">A one-time amount: it lands in its own year, and no rate applies. Move it by hand below.</p>
 
                 <button v-if="draft.rate !== null" type="button" class="fin-btn fin-btn-quiet" @click="useOwnRate">
-                    Use its own rate ({{ percentSigned(flow.own_rate) }})
+                    Use its own rate ({{ flow.own_is_inflation ? 'inflation, ' : '' }}{{ percentSigned(flow.own_rate) }})
                 </button>
                 <p v-else-if="!flow.is_one_time" class="pb-2 text-xs text-fin-grey-500">
-                    Its own rate, from Income &amp; expenses. A negative rate is a steady decrease.
+                    <template v-if="flow.own_is_inflation">Its own rate: inflation-adjusted in Income &amp; expenses, so it follows your inflation rate.</template>
+                    <template v-else>Its own rate, from Income &amp; expenses. A negative rate is a steady decrease.</template>
                 </p>
 
                 <button v-if="pinnedCount" type="button" class="fin-btn fin-btn-quiet ml-auto" @click="clearPins">Clear the years set by hand</button>

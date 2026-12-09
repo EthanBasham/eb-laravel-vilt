@@ -205,7 +205,7 @@ class ConversionBoard
     {
         $world = $this->world($user);
         $years = $this->scenarios->yearly(
-            $this->scenarios->rows($this->fleet->flows($user), $scenario?->scenarioFlows ?? collect(), $world['profile']),
+            $this->scenarios->rows($this->fleet->flows($user), $scenario?->scenarioFlows ?? collect(), $world['profile'], $this->inflationRate($world)),
         );
 
         return array_map(
@@ -312,12 +312,14 @@ class ConversionBoard
         $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'scenario.scenarioFlows'])->get();
 
         // Each projection is worked out once, however many columns are run
-        // on it. 0 is the flows as entered.
+        // on it. 0 is the flows as entered. Flows that follow inflation
+        // follow the tab's.
         $projections = [];
+        $inflationRate = $this->inflationRate($world);
 
         foreach ($entries as $entry) {
             $projections[$entry->scenario_id ?? 0] ??= $this->scenarios->yearly(
-                $this->scenarios->rows($flows, $entry->scenario?->scenarioFlows ?? collect(), $profile),
+                $this->scenarios->rows($flows, $entry->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
             );
         }
 
@@ -384,10 +386,17 @@ class ConversionBoard
 
             // The projection's expenses rise at the average inflation; a
             // market whose prices ran ahead of that, or behind it, moves
-            // them with it. Income is left as projected — a pension that
-            // keeps pace is the exception — so a run of high inflation costs
-            // something, as it would.
-            $expenses *= $index / $steadyIndex;
+            // them with it. So does income that follows inflation — a COLA'd
+            // pension, Social Security — but only that: the rest is left as
+            // projected, so a run of high inflation costs something, as it
+            // would.
+            $drift = $index / $steadyIndex;
+            $expenses *= $drift;
+            $cashIncome += ($years[$year]['indexed_income'] ?? 0.0) * ($drift - 1);
+
+            foreach ($years[$year]['indexed_taxed'] ?? [] as $taxation => $amount) {
+                $taxed[$taxation] += $amount * ($drift - 1);
+            }
 
             $gains = 0.0;
             $ordinary = 0.0;

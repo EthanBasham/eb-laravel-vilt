@@ -32,6 +32,10 @@ class SaveFlowRequest extends FinanceRequest
             'frequency' => ['required', 'string', Rule::in(array_keys(config('finance.frequencies')))],
             'hours_per_week' => ['nullable', 'required_if:frequency,hourly', 'numeric', 'between:0,168'],
             'annual_growth_rate' => ['required', 'numeric', 'between:-50,50'],
+            // Grow at the inflation in effect rather than the rate above,
+            // which is kept for when this is turned off again. Left out, as
+            // older callers do, it stays as it was.
+            'is_inflation_adjusted' => ['sometimes', 'boolean'],
             // Null is an income that is not taxed. An expense has no treatment.
             'taxation' => ['nullable', 'prohibited_if:direction,expense', 'string', Rule::in(array_keys(config('finance.flow_taxations')))],
             // The share of the income that is taxed at all. Only read when

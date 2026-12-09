@@ -56,7 +56,10 @@ class SocialSecurityFlows
                     'direction' => 'income',
                     'category' => 'social_security',
                     'frequency' => 'monthly',
+                    // With no COLA of its own, the benefit follows inflation
+                    // — whichever the tool projecting it runs at.
                     'annual_growth_rate' => $strategy->cola_rate ?? $profile->inflation_rate,
+                    'is_inflation_adjusted' => $strategy->cola_rate === null,
                     'taxation' => config('finance.flow_categories.income.social_security.taxation'),
                     'taxed_portion' => $taxedPortion,
                     'ends_on' => "{$people[$key]['death_year']}-12-31",

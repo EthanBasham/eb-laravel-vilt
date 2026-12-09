@@ -35,6 +35,9 @@ const lists = computed(() => usePage().props.lists);
 const armadas = computed(() => usePage().props.armadas ?? []);
 // Money lands in, and leaves, assets only.
 const accounts = computed(() => (usePage().props.accounts ?? []).filter((account) => account.side === 'asset'));
+// The profile's inflation rate: what an inflation-adjusted flow is shown
+// rising by. A retirement tab with a rate of its own uses that instead.
+const inflationRate = computed(() => usePage().props.inflation_rate);
 const dialog = ref(null);
 
 const form = useForm({
@@ -45,6 +48,9 @@ const form = useForm({
     frequency: 'monthly',
     hours_per_week: null,
     annual_growth_rate: 0,
+    // Grow at the inflation in effect instead of the rate above, which is
+    // kept for when this is turned off again.
+    is_inflation_adjusted: false,
     taxation: null,
     taxed_portion: 100,
     is_essential: false,
@@ -171,9 +177,16 @@ const save = () => {
                 <Field v-if="form.frequency === 'hourly'" label="Hours a week" :error="form.errors.hours_per_week">
                     <input v-model.number="form.hours_per_week" type="number" min="0" max="168" step="0.25">
                 </Field>
-                <Field v-else label="Yearly change" suffix="% / yr" hint="A raise, or inflation." :error="form.errors.annual_growth_rate">
-                    <input v-model.number="form.annual_growth_rate" type="number" step="0.1">
-                </Field>
+                <div v-else>
+                    <Field label="Yearly change" suffix="% / yr" :error="form.errors.annual_growth_rate || form.errors.is_inflation_adjusted">
+                        <input v-if="form.is_inflation_adjusted" :value="inflationRate" type="number" disabled>
+                        <input v-else v-model.number="form.annual_growth_rate" type="number" step="0.1">
+                    </Field>
+                    <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal">
+                        <input v-model="form.is_inflation_adjusted" type="checkbox">
+                        Inflation-adjusted
+                    </label>
+                </div>
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">

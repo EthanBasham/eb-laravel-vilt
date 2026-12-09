@@ -65,6 +65,8 @@ class WithdrawalBoard
         $flows = $this->fleet->flows($user);
 
         $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with('scenario.scenarioFlows')->get();
+        // The tab's inflation, which flows that follow inflation follow.
+        $inflationRate = $profile->withdrawal_inflation_rate ?? $profile->inflation_rate;
 
         // Each projection is worked out once, however many strategies build
         // on it. 0 is the flows as entered.
@@ -72,7 +74,7 @@ class WithdrawalBoard
 
         foreach ($strategies as $strategy) {
             $projections[$strategy->scenario_id ?? 0] ??= $this->scenarios->yearly(
-                $this->scenarios->rows($flows, $strategy->scenario?->scenarioFlows ?? collect(), $profile),
+                $this->scenarios->rows($flows, $strategy->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
             );
         }
 

@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use Illuminate\Support\Carbon;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Profile;
 use App\Models\Finance\Snapshot;
 use App\Models\User;
 
@@ -112,6 +113,7 @@ class RealityBoard
         // on a flow that has since been broken into items is left out, or it
         // would be counted beside the items' own.
         $leaves = $this->fleet->flowLeaves($this->fleet->flows($user))->keyBy('id');
+        $inflationRate = Profile::for($user)->inflation_rate;
 
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', '>=', $from)->whereIn('flow_id', $leaves->keys())->get()
             ->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'));
@@ -125,7 +127,7 @@ class RealityBoard
             $history[] = [
                 'month' => $month->format('Y-m'),
                 'label' => $month->format('M'),
-                'planned' => round((float) $entries->sum(fn (Actual $actual): float => $signed($leaves[$actual->flow_id], $leaves[$actual->flow_id]->plannedFor($month))), 2),
+                'planned' => round((float) $entries->sum(fn (Actual $actual): float => $signed($leaves[$actual->flow_id], $leaves[$actual->flow_id]->plannedFor($month, $inflationRate))), 2),
                 'actual' => round((float) $entries->sum(fn (Actual $actual): float => $signed($leaves[$actual->flow_id], $actual->amount)), 2),
                 'tracked' => $entries->count(),
             ];

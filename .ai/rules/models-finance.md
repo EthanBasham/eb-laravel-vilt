@@ -2,6 +2,7 @@
 paths:
   - 'app/Models/Finance/*.php'
   - 'app/Models/Finance/Conversion*.php'
+  - app/Models/Finance/Flow.php
 ---
 
 # Models Finance
@@ -20,3 +21,6 @@ Since 2026-12-09 neither fin_conversion_strategies nor fin_withdrawal_strategies
 
 ## A projection has no inflation of its own
 Since 2026-12-09 fin_scenarios has no bracket_inflation_rate. A projection's tax tables rise at the inflation of whatever runs it: ScenarioBoard::totals() uses profile.inflation_rate, and the retirement tabs use their own rate (the profile's when blank). Don't add a per-projection inflation or bracket rate back; the tab-level rates are where a different inflation is modelled.
+
+## An inflation-adjusted flow follows the caller's inflation, passed in
+fin_flows.is_inflation_adjusted makes a flow grow at the inflation of whatever is projecting it, not its annual_growth_rate (kept for when the flag is turned off). The flow cannot know which inflation applies, so every caller passes it: amountInYear(inflationRate:), plannedFor($month, $rate), ScenarioBoard::rows(..., $inflationRate). Pass the profile's rate, or a retirement tab's own (conversion_/withdrawal_inflation_rate ?? inflation_rate). A new caller that passes nothing silently grows these flows at their saved rate. A projection's per-flow or group rate still overrides the flag.

@@ -42,6 +42,26 @@ it('projects a flow at its own rate, to the end of the plan, when the scenario s
             ->where('expenses.0.series.40.year', 2066));
 });
 
+it('grows an inflation-adjusted flow at the profile\'s inflation, unless the scenario gives it a rate', function () {
+    $user = scenarioUser();
+    $flow = Flow::factory()->create(['user_id' => $user->id, 'amount' => 1000, 'frequency' => 'monthly', 'annual_growth_rate' => 10, 'is_inflation_adjusted' => true]);
+    $followed = Scenario::factory()->create(['user_id' => $user->id]);
+    $overridden = Scenario::factory()->create(['user_id' => $user->id]);
+    ScenarioFlow::factory()->create(['scenario_id' => $overridden->id, 'flow_id' => $flow->id, 'annual_growth_rate' => 4]);
+
+    // The profile's 2.5%, not the 10% saved on the flow.
+    $this->actingAs($user)->get(route('finance.scenarios.show', $followed))
+        ->assertInertia(fn ($page) => $page
+            ->where('expenses.0.rate', 2.5)
+            ->where('expenses.0.own_is_inflation', true)
+            ->where('expenses.0.series.2.amount', 12607.5));
+
+    $this->actingAs($user)->get(route('finance.scenarios.show', $overridden))
+        ->assertInertia(fn ($page) => $page
+            ->where('expenses.0.rate', 4)
+            ->where('expenses.0.own_rate', 2.5));
+});
+
 it('grows a flow at the scenario rate in place of its own', function () {
     $user = scenarioUser();
     $scenario = Scenario::factory()->create(['user_id' => $user->id]);

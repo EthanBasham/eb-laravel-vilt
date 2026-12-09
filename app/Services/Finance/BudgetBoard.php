@@ -6,6 +6,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Profile;
 use App\Models\User;
 
 /**
@@ -30,9 +31,11 @@ class BudgetBoard
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
 
         $flows = $this->fleet->flows($user);
+        // What a flow that follows inflation rises by, for a month in a later year.
+        $inflationRate = Profile::for($user)->inflation_rate;
 
-        $row = function (Flow $flow) use ($month, $actuals): array {
-            $planned = round($flow->plannedFor($month), 2);
+        $row = function (Flow $flow) use ($month, $actuals, $inflationRate): array {
+            $planned = round($flow->plannedFor($month, $inflationRate), 2);
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
 
             return [

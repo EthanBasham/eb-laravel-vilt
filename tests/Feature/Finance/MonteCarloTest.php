@@ -71,6 +71,26 @@ it('moves the projected expenses with a market\'s own inflation', function () {
 });
 
 /**
+ * Income that follows inflation moves with a market's inflation too, so in
+ * today's dollars it holds still where income at a fixed rate would shrink.
+ */
+it('moves inflation-adjusted income with a market\'s own inflation, and leaves the rest as projected', function () {
+    $user = monteCarloRetiree();
+    Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 60_000, 'frequency' => 'annual', 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true, 'taxation' => null]);
+    Flow::factory()->income('other_income')->create(['user_id' => $user->id, 'amount' => 10_000, 'frequency' => 'annual', 'annual_growth_rate' => 2.5, 'taxation' => null]);
+    $strategy = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steps = 13;
+
+    $rows = $board->simulate($strategy, $world, $years[columnOf($strategy)], ['shocks' => array_fill(0, $steps, 0.0), 'inflation' => array_fill(0, $steps, 10.0)], inTodaysDollars: true)['rows'];
+
+    // The pension keeps pace with 10%; the other income rises at 2.5% and falls behind.
+    expect($rows[5]['income'])->toEqual(round(60_000 + 10_000 * (1.025 / 1.1) ** 5));
+});
+
+/**
  * With no volatility every market is the steady one, so every run is the
  * single run the rest of the page shows — in today's dollars, as the runs
  * are — and every percentile agrees with it.

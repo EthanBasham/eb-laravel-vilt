@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Illuminate\Http\Request;
 use App\Models\Finance\Armada;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Profile;
 use App\Services\Finance\Fleet;
 use Inertia\Middleware;
 
@@ -64,6 +65,9 @@ class HandleFinanceInertiaRequests extends Middleware
             'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values() : [],
             'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side])->values() : [],
+            // The profile's inflation rate: what the flow form shows an
+            // inflation-adjusted income or expense rising by.
+            'inflation_rate' => fn () => $user ? Profile::for($user)->inflation_rate : null,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

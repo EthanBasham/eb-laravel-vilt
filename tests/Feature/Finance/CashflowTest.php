@@ -4,6 +4,7 @@ use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Profile;
 use App\Models\User;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
@@ -297,6 +298,31 @@ it('dates a one-time flow today when it is given no date', function () {
         ->assertSessionHasNoErrors();
 
     expect(Flow::query()->sole()->starts_on->toDateString())->toBe('2026-10-01');
+});
+
+it('saves a flow as inflation-adjusted, keeps it so through an edit that leaves it out, and keeps its own rate', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['annual_growth_rate' => 3, 'is_inflation_adjusted' => true]))->assertSessionHasNoErrors();
+    $flow = Flow::query()->sole();
+    expect($flow->only(['annual_growth_rate', 'is_inflation_adjusted']))->toBe(['annual_growth_rate' => 3.0, 'is_inflation_adjusted' => true]);
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $flow), flowPayload(['annual_growth_rate' => 3, 'amount' => 30]))->assertSessionHasNoErrors();
+    expect($flow->fresh()->is_inflation_adjusted)->toBeTrue();
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $flow), flowPayload(['annual_growth_rate' => 3, 'is_inflation_adjusted' => false]))->assertSessionHasNoErrors();
+    expect($flow->fresh()->only(['annual_growth_rate', 'is_inflation_adjusted']))->toBe(['annual_growth_rate' => 3.0, 'is_inflation_adjusted' => false]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['is_inflation_adjusted' => 'sometimes']))->assertSessionHasErrors('is_inflation_adjusted');
+});
+
+it('budgets a later year\'s month of an inflation-adjusted flow at the profile\'s inflation', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'inflation_rate' => 5]);
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 1000, 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
+
+    $this->actingAs($user)->get(route('finance.budget', ['month' => '2028-10']))
+        ->assertInertia(fn ($page) => $page->where('totals.planned_expenses', 1102.5));
 });
 
 it('plans a month in a later year at the amount the flow has grown to', function () {

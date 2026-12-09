@@ -32,6 +32,17 @@ it('compounds the growth rate from this year forward', function () {
         ->and($flow->amountInYear(2028))->toEqualWithDelta(14520, 0.01);
 });
 
+it('grows an inflation-adjusted flow at the inflation it is given, keeping its own rate for when it is not', function () {
+    $adjusted = Flow::factory()->make(['amount' => 1000, 'frequency' => 'monthly', 'annual_growth_rate' => 10, 'is_inflation_adjusted' => true]);
+    $own = Flow::factory()->make(['amount' => 1000, 'frequency' => 'monthly', 'annual_growth_rate' => 10]);
+
+    expect($adjusted->amountInYear(2028, inflationRate: 5))->toEqualWithDelta(13230, 0.01)
+        ->and($adjusted->plannedFor(Carbon::parse('2028-01-01'), 5))->toEqualWithDelta(1102.50, 0.01)
+        ->and($own->amountInYear(2028, inflationRate: 5))->toEqualWithDelta(14520, 0.01)
+        // Given no inflation, it falls back to the rate saved on it.
+        ->and($adjusted->amountInYear(2028))->toEqualWithDelta(14520, 0.01);
+});
+
 it('counts only the months a flow is active in its first and last year', function () {
     $flow = Flow::factory()->make([
         'amount' => 1000,

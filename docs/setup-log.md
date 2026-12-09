@@ -5429,3 +5429,32 @@ loses its Inflation and Growth fields, and the tab gets one pair, shown in a row
   production: none had the rate set.
 - **Tests:** with the owner's approval, I deleted the one test that covered only saving the rate.
   The tax-table test now checks that the tables rise at the profile's rate.
+
+## 2026-12-09 — Incomes and expenses can follow inflation
+
+New column `fin_flows.is_inflation_adjusted` (boolean, default false), from migration
+`add_is_inflation_adjusted_to_fin_flows`. On the flow form, an "Inflation-adjusted" checkbox under
+"Yearly change" disables the rate input. A flow with the box ticked grows at the inflation of
+whatever tool is projecting it.
+
+- **Which inflation:**
+  - The budget, the reality check and the projection pages use the profile's rate.
+  - The Roth conversions and Withdrawals tabs use the tab's rate, which falls back to the
+    profile's when blank.
+  - The rate is passed in by the caller: `Flow::amountInYear(..., inflationRate:)`,
+    `Flow::plannedFor($month, $inflationRate)` and `ScenarioBoard::rows(..., $inflationRate)`.
+    `Flow::growthRateFor()` makes the choice.
+- **The saved rate is kept.** `annual_growth_rate` is left in place while the box is ticked, so
+  unticking it brings the old rate back. A flow ticked with no inflation passed falls back to that
+  rate.
+- **A projection's own rate for a flow still wins**, as does a rate it sets on the group a flow
+  sits in. The projection row labels the flow's own rate as inflation.
+- **Monte Carlo:** expenses already moved with each simulated market's inflation. Income that
+  follows inflation now moves with it as well (`ScenarioBoard::yearly()` reports it as
+  `indexed_income` / `indexed_taxed`). All other income stays as projected.
+- **Social Security:** applying a strategy with no COLA of its own now writes inflation-adjusted
+  flows, so the benefit follows each tab's inflation.
+- **Existing flows are unchanged.** All of them start unticked. Flows the owner set to 2.5% by
+  hand have to be ticked by hand if they should follow inflation.
+- **Guest accounts:** `GuestFleet` copies flow rows whole, so the flag carries over without any
+  change.

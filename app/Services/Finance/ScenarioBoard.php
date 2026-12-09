@@ -305,17 +305,26 @@ class ScenarioBoard
      * An item with no setting of its own takes the rate the scenario gave the
      * flow it sits inside, if it gave one.
      *
+     * A flow that follows inflation, with no rate from the scenario, grows at
+     * `$inflationRate`: the inflation of whatever is projecting it. Null is
+     * the profile's; a retirement tab passes its own.
+     *
      * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
      * @param  Collection<int, ScenarioFlow>  $settings  Empty for the baseline.
      * @return Collection<int, array<string, mixed>>
      */
-    public function rows(Collection $flows, Collection $settings, Profile $profile): Collection
+    public function rows(Collection $flows, Collection $settings, Profile $profile, ?float $inflationRate = null): Collection
     {
         $settings = $settings->keyBy('flow_id');
 
         // Worked out once for every row: each reads the profile's birth
         // date, which is parsed afresh on every read.
-        $plan = ['years' => $this->years($profile), 'retirement_year' => $profile->retirement_year, 'birth_year' => $profile->birth_year];
+        $plan = [
+            'years' => $this->years($profile),
+            'retirement_year' => $profile->retirement_year,
+            'birth_year' => $profile->birth_year,
+            'inflation_rate' => $inflationRate ?? $profile->inflation_rate,
+        ];
 
         return $this->fleet->flowLeaves($flows)
             ->map(fn (Flow $flow): array => $this->row($flow, $settings->get($flow->id), $plan, $settings->get($flow->parent_id)?->annual_growth_rate))
@@ -377,13 +386,18 @@ class ScenarioBoard
     }
 
     /**
-     * @param  array{years: list<int>, retirement_year: int, birth_year: int}  $plan
+     * @param  array{years: list<int>, retirement_year: int, birth_year: int, inflation_rate: float}  $plan
      * @param  float|null  $groupRate  The rate the scenario gave the flow this one sits inside.
      * @return array<string, mixed>
      */
     private function row(Flow $flow, ?ScenarioFlow $settings, array $plan, ?float $groupRate = null): array
     {
-        $rate = $settings?->annual_growth_rate ?? $groupRate ?? $flow->annual_growth_rate;
+        // What it falls back to with no rate of its own here: the rate of the
+        // group it sits in, when the scenario set one, else its own — which
+        // for a flow that follows inflation is the inflation in effect.
+        $ownRate = $groupRate ?? $flow->growthRateFor($plan['inflation_rate']);
+        $rate = $settings?->annual_growth_rate ?? $ownRate;
+        $followsInflation = $flow->is_inflation_adjusted && $settings?->annual_growth_rate === null && $groupRate === null;
         $pins = $settings?->overrides ?? [];
         $restarts = $settings?->restarts ?? [];
 
@@ -439,10 +453,13 @@ class ScenarioBoard
             'taxation_label' => config("finance.flow_taxations.{$flow->taxation}.label"),
             'taxed_portion' => $flow->taxed_portion,
             'taxable_share' => $flow->taxable_share,
-            // What it falls back to with no rate of its own here: the rate
-            // of the group it sits in, when the scenario set one.
-            'own_rate' => $groupRate ?? $flow->annual_growth_rate,
+            'own_rate' => $ownRate,
+            // Its own rate is the inflation in effect.
+            'own_is_inflation' => $flow->is_inflation_adjusted && $groupRate === null,
             'rate' => $rate,
+            // The rate it grows at here is the inflation in effect, so a
+            // market whose prices run ahead of that should move it too.
+            'follows_inflation' => $followsInflation && $flow->frequency !== 'once',
             'has_scenario_rate' => $settings?->annual_growth_rate !== null,
             'pinned_count' => count(array_filter($series, fn (array $point): bool => $point['is_pinned'])),
             'total' => round(array_sum(array_column($series, 'amount')), 2),
@@ -457,20 +474,36 @@ class ScenarioBoard
      * Public for the Retirement Strategizer, which adds RMDs and conversions
      * to a year's income before taxing it and so cannot use totals().
      *
+     * `indexed_income` and `indexed_taxed` are the part of `income` and
+     * `taxed` that rises with inflation, already counted in both.
+     *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>}>
      */
     public function yearly(Collection $rows): array
     {
         $years = [];
 
         foreach ($rows as $row) {
+            // Income that rises with inflation, counted again on its own so a
+            // Monte Carlo market can move it with that market's inflation.
+            $indexed = $row['direction'] === 'income' && ($row['follows_inflation'] ?? false);
+
             foreach ($row['series'] as $point) {
-                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => []];
                 $years[$point['year']][$row['direction'] === 'income' ? 'income' : 'expenses'] += $point['amount'];
 
+                if ($indexed) {
+                    $years[$point['year']]['indexed_income'] += $point['amount'];
+                }
+
                 if ($row['taxation'] !== null) {
-                    $years[$point['year']]['taxed'][$row['taxation']] = ($years[$point['year']]['taxed'][$row['taxation']] ?? 0.0) + $point['amount'] * $row['taxable_share'];
+                    $taxed = $point['amount'] * $row['taxable_share'];
+                    $years[$point['year']]['taxed'][$row['taxation']] = ($years[$point['year']]['taxed'][$row['taxation']] ?? 0.0) + $taxed;
+
+                    if ($indexed) {
+                        $years[$point['year']]['indexed_taxed'][$row['taxation']] = ($years[$point['year']]['indexed_taxed'][$row['taxation']] ?? 0.0) + $taxed;
+                    }
                 }
             }
         }

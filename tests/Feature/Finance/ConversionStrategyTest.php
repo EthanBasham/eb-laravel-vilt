@@ -629,6 +629,20 @@ it('builds on the projection its column names, and on the flows as entered when 
         ->and($onScenario['assumptions']['scenario_name'])->toBe('Optimistic');
 });
 
+/**
+ * The profile's inflation is nothing; the tab's is 5%. An income that follows
+ * inflation follows the tab's, so in today's dollars it holds still.
+ */
+it('grows an inflation-adjusted income at the tab\'s inflation', function () {
+    $user = conversionRetiree(spare: 0);
+    Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 20_000, 'frequency' => 'annual', 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
+
+    $plan = runStrategy($user, 'none', rates: ['inflation_rate' => 5]);
+
+    expect(atAge($plan, 72)['income'])->toEqual(round(20_000 * 1.05 ** 4))
+        ->and(atAge(['rows' => $plan['today']['rows']], 72)['income'])->toEqual(20_000);
+});
+
 it('takes its inflation rate from the tab, then the profile, whatever the projection', function () {
     $user = conversionRetiree();
     $scenario = Scenario::factory()->create(['user_id' => $user->id]);

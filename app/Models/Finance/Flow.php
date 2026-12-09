@@ -40,7 +40,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $category_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'account_id', 'direction', 'category', 'name', 'amount', 'frequency', 'hours_per_week', 'annual_growth_rate', 'taxation', 'taxed_portion', 'is_essential', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'account_id', 'direction', 'category', 'name', 'amount', 'frequency', 'hours_per_week', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -68,6 +68,7 @@ class Flow extends OwnedModel
             'amount' => 'float',
             'hours_per_week' => 'float',
             'annual_growth_rate' => 'float',
+            'is_inflation_adjusted' => 'boolean',
             'taxed_portion' => 'float',
             'is_essential' => 'boolean',
             'starts_on' => 'date',
@@ -87,7 +88,8 @@ class Flow extends OwnedModel
      * when it has none) and nowhere else.
      *
      * `$growthRate` stands in for the flow's own rate when a scenario has
-     * given it a different one.
+     * given it a different one. Without one, the flow grows at its own rate,
+     * or at `$inflationRate` if it follows inflation: see growthRateFor().
      *
      * `$restart` is a year a scenario set by hand and started the rate again
      * from: the years after it compound from that amount, taken as a whole
@@ -95,10 +97,10 @@ class Flow extends OwnedModel
      *
      * @param  array{year: int, amount: float}|null  $restart
      */
-    public function amountInYear(int $year, ?int $retirementYear = null, ?float $growthRate = null, ?array $restart = null): float
+    public function amountInYear(int $year, ?int $retirementYear = null, ?float $growthRate = null, ?array $restart = null, ?float $inflationRate = null): float
     {
         if ($this->is_compound) {
-            return (float) $this->children->sum(fn (self $item): float => $item->amountInYear($year, $retirementYear, $growthRate));
+            return (float) $this->children->sum(fn (self $item): float => $item->amountInYear($year, $retirementYear, $growthRate, inflationRate: $inflationRate));
         }
 
         if ($this->frequency === 'once') {
@@ -126,7 +128,7 @@ class Flow extends OwnedModel
         };
 
         $monthsActive = max(0, $lastMonth - $firstMonth + 1);
-        $growth = 1 + ($growthRate ?? $this->annual_growth_rate) / 100;
+        $growth = 1 + ($growthRate ?? $this->growthRateFor($inflationRate)) / 100;
 
         if ($restart !== null && $year > $restart['year']) {
             return $restart['amount'] * $growth ** ($year - $restart['year']) * $monthsActive / 12;
@@ -139,14 +141,15 @@ class Flow extends OwnedModel
 
     /**
      * What the budget plans for this flow in one month: its monthly run rate
-     * while the flow is active — grown at its own rate for a month in a later
-     * year, as amountInYear() grows the year — the whole amount in the month
-     * a one-time flow lands, and nothing otherwise.
+     * while the flow is active — grown at its own rate (or `$inflationRate`,
+     * if it follows inflation) for a month in a later year, as amountInYear()
+     * grows the year — the whole amount in the month a one-time flow lands,
+     * and nothing otherwise.
      */
-    public function plannedFor(CarbonInterface $month): float
+    public function plannedFor(CarbonInterface $month, ?float $inflationRate = null): float
     {
         if ($this->is_compound) {
-            return (float) $this->children->sum(fn (self $item): float => $item->plannedFor($month));
+            return (float) $this->children->sum(fn (self $item): float => $item->plannedFor($month, $inflationRate));
         }
 
         $start = $month->copy()->startOfMonth();
@@ -164,7 +167,23 @@ class Flow extends OwnedModel
             return 0.0;
         }
 
-        return $this->monthly_amount * (1 + $this->annual_growth_rate / 100) ** max(0, $month->year - now()->year);
+        return $this->monthly_amount * (1 + $this->growthRateFor($inflationRate) / 100) ** max(0, $month->year - now()->year);
+    }
+
+    /**
+     * What it grows at a year: the inflation rate in effect when it follows
+     * inflation, otherwise its own. The inflation is the caller's to give —
+     * the profile's, or a retirement tab's own — since the flow cannot know
+     * which tool is projecting it. Given none, an inflation-adjusted flow
+     * falls back to the rate saved on it.
+     */
+    public function growthRateFor(?float $inflationRate): float
+    {
+        if ($this->is_inflation_adjusted && $inflationRate !== null) {
+            return $inflationRate;
+        }
+
+        return $this->annual_growth_rate;
     }
 
     protected function isIncome(): Attribute
@@ -310,6 +329,7 @@ class Flow extends OwnedModel
             'frequency_label' => config("finance.frequencies.{$this->frequency}.label", $this->frequency),
             'hours_per_week' => $this->hours_per_week,
             'annual_growth_rate' => $this->annual_growth_rate,
+            'is_inflation_adjusted' => $this->is_inflation_adjusted,
             'taxation' => $this->taxation,
             'taxation_label' => config("finance.flow_taxations.{$this->taxation}.label"),
             'taxed_portion' => $this->taxed_portion,

@@ -174,6 +174,19 @@ it('runs every strategy at the tab\'s inflation and growth, and follows the fall
     expect($assumed())->toEqual([[0, 6], [0, 6]]);
 });
 
+/**
+ * Rows are in today's dollars. An expense that follows the tab's 10% holds
+ * still in them; one at a fixed 0% would shrink to $21,818.
+ */
+it('grows an inflation-adjusted expense at the tab\'s inflation', function () {
+    $user = retiree();
+    Flow::query()->onlyOwnedBy($user)->update(['annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
+    Profile::query()->onlyOwnedBy($user)->update(['withdrawal_inflation_rate' => 10]);
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+
+    expect(withdrawn($user, $strategy)['rows'][1]['expenses'])->toEqual(24_000);
+});
+
 it('has rates only for the tabs that run strategies at them', function () {
     $this->actingAs(User::factory()->create())->put('/finance/retirement/rates/social-security', ['inflation_rate' => 3])->assertNotFound();
 });
