@@ -14,6 +14,7 @@ use App\Models\Model;
  * base model and not OwnedModel — there is no `user_id` here to scope on.
  *
  * @property-read float $net_return
+ * @property-read array{interest: float, dividends: float} $income_yield
  * @property-read array<string, mixed> $props
  */
 #[Fillable(['holding_id', 'name', 'symbol', 'asset_class', 'value', 'expected_return', 'expense_ratio'])]
@@ -39,6 +40,16 @@ class Position extends Model
     protected function netReturn(): Attribute
     {
         return Attribute::get(fn (): float => $this->expected_return - $this->expense_ratio);
+    }
+
+    /**
+     * What its class pays out a year, as percentages of its value: interest
+     * (all of the return, for bonds and cash) or qualified dividends (a set
+     * part of it). Never more than the return, nor less than nothing.
+     */
+    protected function incomeYield(): Attribute
+    {
+        return Attribute::get(fn (): array => Holding::yieldFrom(config("finance.position_classes.{$this->asset_class}.yield", 0.0), $this->net_return));
     }
 
     protected function props(): Attribute

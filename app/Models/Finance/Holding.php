@@ -30,6 +30,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read float $value
  * @property-read float $signed_value
  * @property-read float $expected_rate
+ * @property-read array{interest: float, dividends: float} $income_yield
  * @property-read string $type_label
  * @property-read string $group
  * @property-read string $tax_treatment
@@ -88,6 +89,47 @@ class Holding extends OwnedModel
 
             return $this->balance;
         });
+    }
+
+    /**
+     * What it pays out a year, as percentages of its value, split by how
+     * each part is taxed: interest and qualified dividends. Weighted by value
+     * across its accounts or positions, as expected_rate is; with neither,
+     * from its type and its own rate.
+     */
+    protected function incomeYield(): Attribute
+    {
+        return Attribute::get(function (): array {
+            $inside = $this->is_compound ? $this->children : $this->positions;
+            $total = (float) $inside->sum('value');
+
+            if ($total > 0) {
+                return [
+                    'interest' => $inside->sum(fn (self|Position $part): float => $part->value * $part->income_yield['interest']) / $total,
+                    'dividends' => $inside->sum(fn (self|Position $part): float => $part->value * $part->income_yield['dividends']) / $total,
+                ];
+            }
+
+            return self::yieldFrom(config("finance.holding_types.{$this->type}.yield", 0.0), $this->annual_rate);
+        });
+    }
+
+    /**
+     * A configured yield read against the return it is part of: 'all' is
+     * the whole return as interest, a number that much of it as qualified
+     * dividends. Never more than the return, nor less than nothing.
+     *
+     * @return array{interest: float, dividends: float}
+     */
+    public static function yieldFrom(string|float|int $yield, float $return): array
+    {
+        $return = max(0.0, $return);
+
+        if ($yield === 'all') {
+            return ['interest' => $return, 'dividends' => 0.0];
+        }
+
+        return ['interest' => 0.0, 'dividends' => min((float) $yield, $return)];
     }
 
     /** Positive for an asset, negative for a liability — what it adds to net worth. */

@@ -187,6 +187,49 @@ it('grows an inflation-adjusted expense at the tab\'s inflation', function () {
     expect(withdrawn($user, $strategy)['rows'][1]['expenses'])->toEqual(24_000);
 });
 
+/**
+ * A year's $24,000 is drawn at mid-year, so it grows half a year (√1.1)
+ * before it leaves, and the balance that opened the year grows the whole of it.
+ */
+it('draws a year\'s spending at mid-year', function () {
+    $user = retiree();
+    Profile::query()->onlyOwnedBy($user)->update(['withdrawal_growth_rate' => 10]);
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+
+    $first = withdrawn($user, $strategy)['rows'][0];
+
+    expect($first['from_taxable'])->toEqual(24_000)
+        ->and($first['taxable'])->toEqual(round(100_000 * 1.1 - 24_000 * sqrt(1.1)))
+        ->and($first['traditional'])->toEqual(110_000);
+});
+
+/**
+ * As on the Roth tab: the gain in what is sold is taxed as it is sold, and
+ * crypto's 10% is all price. The year's $24,000 is drawn at mid-year from
+ * $100,000 grown by √1.1.
+ */
+it('taxes the gain in what is sold from taxable savings, and what they pay out', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1960-01-01', 'retirement_age' => 65, 'life_expectancy' => 67, 'inflation_rate' => 0, 'filing_status' => 'single']);
+    Holding::factory()->ofType('crypto')->create(['user_id' => $user->id, 'balance' => 100_000, 'annual_rate' => 10]);
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id, 'balance' => 0, 'annual_rate' => 4]);
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 2000]);
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+
+    $first = withdrawn($user, $strategy)['rows'][0];
+
+    expect($first['from_taxable'])->toEqual(24_000)
+        ->and($first['realised_gain'])->toEqual(round(24_000 * (1 - 1 / sqrt(1.1))))
+        ->and($first['savings_income'])->toEqual(0);
+
+    // A savings account's interest is paid out, and taxed.
+    Holding::query()->onlyOwnedBy($user)->where('type', 'savings')->update(['balance' => 500_000]);
+    $withInterest = withdrawn($user, $strategy)['rows'][0];
+
+    expect($withInterest['savings_income'])->toBeGreaterThan(0)
+        ->and($withInterest['tax'])->toBeGreaterThan($first['tax']);
+});
+
 it('has rates only for the tabs that run strategies at them', function () {
     $this->actingAs(User::factory()->create())->put('/finance/retirement/rates/social-security', ['inflation_rate' => 3])->assertNotFound();
 });

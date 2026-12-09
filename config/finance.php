@@ -36,18 +36,22 @@ return [
     | sum, and each of them is taxed as the parent is. Only retirement accounts
     | are compound today; giving another type a `holds` list is all it takes.
     |
+    | `yield` is how much of an investable holding's return is paid out each
+    | year rather than left to grow in its price, for one with no positions
+    | to tell — read as for a position class, below.
+    |
     */
 
     'holding_types' => [
         'cash' => ['label' => 'Checking / cash', 'side' => 'asset', 'group' => 'Cash', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
-        'savings' => ['label' => 'Savings / HYSA', 'side' => 'asset', 'group' => 'Cash', 'rate' => 4.0, 'tax' => 'taxable', 'investable' => true],
-        'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true],
+        'savings' => ['label' => 'Savings / HYSA', 'side' => 'asset', 'group' => 'Cash', 'rate' => 4.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 'all'],
+        'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 1.5],
         'retirement' => [
-            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true,
+            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true, 'yield' => 1.5,
             'holds' => ['brokerage', 'savings', 'cash', 'crypto'],
         ],
-        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true],
-        'crypto' => ['label' => 'Crypto', 'side' => 'asset', 'group' => 'Investments', 'rate' => 8.0, 'tax' => 'taxable', 'investable' => true],
+        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true, 'yield' => 1.5],
+        'crypto' => ['label' => 'Crypto', 'side' => 'asset', 'group' => 'Investments', 'rate' => 8.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 0.0],
         'real_estate' => ['label' => 'Real estate', 'side' => 'asset', 'group' => 'Property', 'rate' => 3.5, 'tax' => 'taxable', 'investable' => false],
         'business' => ['label' => 'Business', 'side' => 'asset', 'group' => 'Business', 'rate' => 5.0, 'tax' => 'taxable', 'investable' => false],
         'vehicle' => ['label' => 'Vehicle', 'side' => 'asset', 'group' => 'Property', 'rate' => -12.0, 'tax' => 'taxable', 'investable' => false],
@@ -94,17 +98,24 @@ return [
     | What sits inside an account. `return` is the default long-run annual
     | return offered when a position is added without one of its own.
     |
+    | `yield` is the part of that return paid out each year, which a taxable
+    | account is taxed on as it arrives: a number is a percentage paid as
+    | qualified dividends (taxed as capital gains), the rest being price
+    | growth; 'all' is a return paid wholly as interest (taxed as ordinary
+    | income). Never more than the return itself. Used only by the retirement
+    | tabs, to charge the yearly tax on taxable savings.
+    |
     */
 
     'position_classes' => [
-        'stock' => ['label' => 'Individual stock', 'return' => 8.0],
-        'index_fund' => ['label' => 'Index fund', 'return' => 7.0],
-        'etf' => ['label' => 'ETF', 'return' => 7.0],
-        'mutual_fund' => ['label' => 'Mutual fund', 'return' => 6.5],
-        'bond' => ['label' => 'Bonds', 'return' => 4.0],
-        'crypto' => ['label' => 'Crypto', 'return' => 8.0],
-        'cash' => ['label' => 'Cash / money market', 'return' => 3.5],
-        'other' => ['label' => 'Other', 'return' => 5.0],
+        'stock' => ['label' => 'Individual stock', 'return' => 8.0, 'yield' => 1.5],
+        'index_fund' => ['label' => 'Index fund', 'return' => 7.0, 'yield' => 1.5],
+        'etf' => ['label' => 'ETF', 'return' => 7.0, 'yield' => 1.5],
+        'mutual_fund' => ['label' => 'Mutual fund', 'return' => 6.5, 'yield' => 2.0],
+        'bond' => ['label' => 'Bonds', 'return' => 4.0, 'yield' => 'all'],
+        'crypto' => ['label' => 'Crypto', 'return' => 8.0, 'yield' => 0.0],
+        'cash' => ['label' => 'Cash / money market', 'return' => 3.5, 'yield' => 'all'],
+        'other' => ['label' => 'Other', 'return' => 5.0, 'yield' => 0.0],
     ],
 
     /*

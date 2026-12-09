@@ -87,7 +87,8 @@ it('moves inflation-adjusted income with a market\'s own inflation, and leaves t
     $rows = $board->simulate($strategy, $world, $years[columnOf($strategy)], ['shocks' => array_fill(0, $steps, 0.0), 'inflation' => array_fill(0, $steps, 10.0)], inTodaysDollars: true)['rows'];
 
     // The pension keeps pace with 10%; the other income rises at 2.5% and falls behind.
-    expect($rows[5]['income'])->toEqual(round(60_000 + 10_000 * (1.025 / 1.1) ** 5));
+    // Less what the savings pay out, which is income too.
+    expect($rows[5]['income'] - $rows[5]['savings_income'])->toEqualWithDelta(round(60_000 + 10_000 * (1.025 / 1.1) ** 5), 1);
 });
 
 /**

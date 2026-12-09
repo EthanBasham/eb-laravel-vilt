@@ -1,6 +1,7 @@
 ---
 paths:
   - 'app/Services/Finance/**'
+  - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard}.php'
 ---
 
 # Finance
@@ -10,3 +11,9 @@ A flow can be compound (a "Household expenses" flow with items via fin_flows.par
 
 ## Balances and contributions must be in the same dollars; Monte Carlo is always today's
 When a tool deflates a balance to today's dollars, deflate the deposits it is compared with too (Amortization::depositsInTodaysDollars) — a real balance less nominal deposits understates growth. ConversionBoard::simulate() reports each year's own dollars by default and today's with `inTodaysDollars: true`; the page gets both. ConversionMonteCarlo always asks for today's dollars, because each market has its own inflation. Social Security spousal top-ups are written as their own flow (SocialSecurityFlows::TOP_UP_NAMES) starting when both have claimed.
+
+## Retirement year loops move money at mid-year
+In ConversionBoard::simulate() and WithdrawalBoard::simulate(), a year's opening balance grows the whole year, and money that moves during it (surplus saved, contributions, draws, conversion tax however paid) grows half a year: balance × g + moved × √g. The RMD and the conversion itself happen at the start of the year. Keep both tabs on the same convention, and keep inflows and outflows on the same one. Adding a flow before growth gives it a full year, which inflates the opportunity cost of paying conversion tax.
+
+## Taxable savings are taxed yearly: yield and realised gains
+Both retirement tabs pay the taxable bucket's yield (ConversionBoard::taxableYields(), from config yields via Holding::income_yield) out of the opening balance, which grows by price alone. The yield is added to the year's cash income and $taxed: interest goes to income_only, dividends to capital_gains. Whatever is sold from taxable realises its gain share (1 − basis / mid-year balance) as a capital gain, and the settle loop iterates on that draw too. gainsTax() at the end covers only gain still unsold. Don't add taxable growth back as untaxed, and don't charge dividends again in the end-of-plan tax.

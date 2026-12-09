@@ -31,7 +31,13 @@ use App\Models\User;
  *    when it is more — and what the year leaves to spend is the result.
  *  - Money taken from traditional before 59½ owes the 10% penalty. IRMAA is
  *    charged from 65 on the income of two years before.
- *  - Growth and sales in the taxable bucket are not taxed.
+ *  - Money moves at mid-year, as in ConversionBoard: the opening balance
+ *    grows the whole year, and what is drawn, saved or contributed during
+ *    it grows half a year. The RMD is taken at the start.
+ *  - Taxable savings are taxed as ConversionBoard taxes them: their
+ *    interest and dividends each year, on the balance the year opens with,
+ *    and the gain in whatever is sold, against a basis that starts as the
+ *    opening balance.
  *
  * Every figure returned is in today's dollars.
  */
@@ -135,12 +141,21 @@ class WithdrawalBoard
             ? array_fill_keys(['deferred', 'free', 'taxable'], $profile->withdrawal_growth_rate)
             : $world['growth_rates'];
         $growth = array_map(fn (float $rate): float => 1 + max(-95.0, $rate) / 100, $growthRates);
+        // Half a year's growth, for money that moves during the year.
+        $halfGrowth = array_map(sqrt(...), $growth);
+        // What taxable savings pay out a year, taxed as it arrives; the
+        // balance a year opens with grows by its price alone.
+        $yields = $this->conversions->taxableYields($world, $growthRates['taxable']);
+        $priceGrowth = 1 + (max(-95.0, $growthRates['taxable']) - $yields['interest'] - $yields['dividends']) / 100;
         $kind = config("finance.withdrawal_strategies.{$strategy->kind}") ?? config('finance.withdrawal_strategies.conventional');
         $taxations = config('finance.flow_taxations');
         $oldestDivisor = array_key_last($divisors);
         $contributions = $world['contributions'];
 
         $balances = $world['balances'];
+        // What was paid into taxable savings, against what they have grown
+        // to. The opening balance is all basis, as in ConversionBoard.
+        $basis = $balances['taxable'];
 
         $rows = [];
         $magi = [];
@@ -154,6 +169,18 @@ class WithdrawalBoard
             $isPenalised = $age < self::PENALTY_FREE_AGE;
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+
+            // The year's interest and dividends, income like any other.
+            $interest = $balances['taxable'] * $yields['interest'] / 100;
+            $dividends = $balances['taxable'] * $yields['dividends'] / 100;
+            $cashIncome += $interest + $dividends;
+            $taxed['income_only'] = ($taxed['income_only'] ?? 0.0) + $interest;
+            $taxed['capital_gains'] = ($taxed['capital_gains'] ?? 0.0) + $dividends;
+
+            // The share of what is sold from taxable savings, at mid-year,
+            // that is gain.
+            $midTaxable = $balances['taxable'] * sqrt($priceGrowth);
+            $gainShare = $midTaxable > 0 ? max(0.0, 1 - $basis / $midTaxable) : 0.0;
 
             $gains = 0.0;
             $ordinary = 0.0;
@@ -193,8 +220,12 @@ class WithdrawalBoard
 
             // Everything from the retirement accounts is ordinary income, and
             // traditional money taken before 59½ owes the penalty besides.
-            $taxWith = fn (float $fromTraditional): float => $taxOn([...$taxed, 'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $fromTraditional], $index, $age)['total']
-                + ($isPenalised ? $fromTraditional * self::EARLY_PENALTY : 0.0);
+            // What is sold from taxable savings realises its share of gain.
+            $taxWith = fn (array $draw): float => $taxOn([
+                ...$taxed,
+                'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $draw['deferred'],
+                'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $draw['taxable'] * $gainShare,
+            ], $index, $age)['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
 
             // How much traditional money still fits under the top of the
             // bracket a bracket-filling order draws up to.
@@ -208,20 +239,22 @@ class WithdrawalBoard
 
             $saving = $isRetired ? 0.0 : array_sum($contributions);
             $rule = $isRetired ? $strategy->spending_rule : 'projection';
+            $saved = 0.0;
 
             if ($rule === 'projection') {
                 /*
                  * What has to be found depends on the tax, and the tax on how
-                 * much of it is found from traditional. Settled by going
-                 * round until the traditional draw stops moving.
+                 * much of it is found from traditional and from taxable
+                 * savings. Settled by going round until both draws stop
+                 * moving.
                  */
                 $draw = ['taxable' => 0.0, 'deferred' => 0.0, 'free' => 0.0, 'unmet' => 0.0];
 
                 for ($pass = 0; $pass < 25; $pass++) {
-                    $need = $expenses + $taxWith($draw['deferred']) + $irmaa + $saving - $cashIncome - $rmd;
+                    $need = $expenses + $taxWith($draw) + $irmaa + $saving - $cashIncome - $rmd;
                     $next = $this->allocate(max(0.0, $need), $balances, $kind, $room);
 
-                    if (abs($next['deferred'] - $draw['deferred']) < 0.5) {
+                    if (abs($next['deferred'] - $draw['deferred']) < 0.5 && abs($next['taxable'] - $draw['taxable']) < 0.5) {
                         $draw = $next;
 
                         break;
@@ -230,14 +263,12 @@ class WithdrawalBoard
                     $draw = $next;
                 }
 
-                $tax = $taxWith($draw['deferred']);
+                $tax = $taxWith($draw);
                 $need = $expenses + $tax + $irmaa + $saving - $cashIncome - $rmd;
                 $spendable = $expenses - $draw['unmet'];
 
                 // A year with money to spare saves it.
-                if ($need < 0) {
-                    $balances['taxable'] -= $need;
-                }
+                $saved = max(0.0, -$need);
             } else {
                 $target = $rule === 'percent'
                     ? $opening * ($strategy->spending_percent ?? 0.0) / 100
@@ -247,7 +278,7 @@ class WithdrawalBoard
                 // towards it.
                 $draw = $this->allocate(max(0.0, $target - $rmd), $balances, $kind, $room);
                 $draw['unmet'] = 0.0;
-                $tax = $taxWith($draw['deferred']);
+                $tax = $taxWith($draw);
                 $spendable = $cashIncome + $rmd + $draw['taxable'] + $draw['deferred'] + $draw['free'] - $tax - $irmaa;
             }
 
@@ -255,22 +286,38 @@ class WithdrawalBoard
                 $shortAtAge = $age;
             }
 
-            $balances['taxable'] -= $draw['taxable'];
-            $balances['deferred'] -= $draw['deferred'];
-            $balances['free'] -= $draw['free'];
+            // What moves during the year, at mid-year: draws, what is saved,
+            // and a working year's contributions.
+            $moved = [
+                'taxable' => $saved - $draw['taxable'],
+                'deferred' => -$draw['deferred'],
+                'free' => -$draw['free'],
+            ];
 
             if (! $isRetired) {
                 foreach ($contributions as $bucket => $contribution) {
-                    $balances[$bucket] += $contribution;
+                    $moved[$bucket] += $contribution;
                 }
             }
 
+            $realised = $draw['taxable'] * $gainShare;
+
+            // Money sold takes its share of the basis with it; money saved
+            // or contributed is basis in full.
+            if ($midTaxable > 0) {
+                $basis *= max(0.0, 1 - $draw['taxable'] / $midTaxable);
+            }
+
+            $basis += $saved + ($isRetired ? 0.0 : $contributions['taxable']);
+
             foreach ($balances as $bucket => $balance) {
-                $balances[$bucket] = max(0.0, $balance) * $growth[$bucket];
+                // Taxable savings' opening balance paid its yield out.
+                $openingGrowth = $bucket === 'taxable' ? $priceGrowth : $growth[$bucket];
+                $balances[$bucket] = max(0.0, $balance * $openingGrowth + $moved[$bucket] * $halfGrowth[$bucket]);
             }
 
             $bracketIncome = $ordinary + $rmd + $draw['deferred'];
-            $magi[$year] = $bracketIncome + $gains;
+            $magi[$year] = $bracketIncome + $gains + $realised;
 
             // Year-end balances are deflated by the *next* year's index,
             // since that is the price level they will be spent at.
@@ -290,6 +337,10 @@ class WithdrawalBoard
                 'from_traditional' => round($draw['deferred'] / $index),
                 'from_roth' => round($draw['free'] / $index),
                 'withdrawn' => round(($rmd + $draw['taxable'] + $draw['deferred'] + $draw['free']) / $index),
+                // Interest and dividends paid by taxable savings, counted in
+                // `income`, and the gain realised by selling them.
+                'savings_income' => round(($interest + $dividends) / $index),
+                'realised_gain' => round($realised / $index),
                 'unmet' => round($draw['unmet'] / $index),
                 'tax' => round($tax / $index),
                 'irmaa' => round($irmaa / $index),

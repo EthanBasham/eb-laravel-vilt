@@ -67,10 +67,24 @@ use Closure;
  *    parts on top of their own income, as a single filer on the federal
  *    tables. No growth inside those ten years, no state tax. A charity pays
  *    nothing.
- *  - Growth in the taxable bucket is not taxed along the way. The gain left
- *    in it at the end is taxed once, with the heirs' tax, as an estimate of
- *    what was left unpaid (`leftover_tax`). The Roth five-year rules are
- *    ignored.
+ *  - Money moves at mid-year. The balance a year opens with grows the
+ *    whole year; what is saved, contributed, drawn or paid in tax during it
+ *    grows half a year, as money arriving and leaving month by month
+ *    averages out to (since 2026-12-09; it used to grow the whole year, which
+ *    overstated what a year's surplus earns). The RMD and the conversion
+ *    itself are made at the start, so what is converted grows the whole year
+ *    in the Roth; tax withheld from it leaves at mid-year, like tax paid
+ *    from outside, so neither way of paying is favoured. A bucket drained in
+ *    a year that falls is floored at nothing.
+ *  - The taxable bucket is taxed as it would be (since 2026-12-09; before,
+ *    none of it was until the end). Its yield — interest and qualified
+ *    dividends, by what it holds (Holding::income_yield) — is paid out of
+ *    the balance the year opens with, which so grows by its price alone,
+ *    and is that year's income: taxed, counted in MAGI and the brackets,
+ *    and spent or saved back with the rest. What is sold from it realises
+ *    its share of gain, taxed that year as a capital gain. Only the gain
+ *    still unsold at the end is left, taxed once with the heirs' tax
+ *    (`leftover_tax`). The Roth five-year rules are ignored.
  *
  * Every figure returned is in the dollars of the year it belongs to, as the
  * projection it builds on is — so the brackets and IRMAA tiers a year is
@@ -252,6 +266,15 @@ class ConversionBoard
             return $growthRate;
         };
 
+        // What the taxable bucket pays out a year, by how it is taxed,
+        // weighted as its rate is. Empty, it takes the fleet's mix, as its
+        // rate does: whatever is saved into it is taken to be invested so.
+        $taxableHoldings = $bucket('taxable')->sum->value > 0 ? $bucket('taxable') : $investable;
+        $taxableValue = (float) $taxableHoldings->sum->value;
+        $yield = fn (string $kind): float => $taxableValue > 0
+            ? round($taxableHoldings->sum(fn (Holding $holding): float => $holding->value * $holding->income_yield[$kind]) / $taxableValue, 2)
+            : Holding::yieldFrom(config('finance.holding_types.brokerage.yield'), $growthRate)[$kind];
+
         return [
             'profile' => $profile,
             'status' => $status,
@@ -280,6 +303,10 @@ class ConversionBoard
                 'free' => $bucketRate('free'),
                 'taxable' => $bucketRate('taxable'),
             ],
+            // Percentages of the taxable bucket paid out a year, and taxed
+            // that year: interest as ordinary income, qualified dividends as
+            // capital gains. Part of its growth rate, not on top of it.
+            'taxable_yields' => ['interest' => $yield('interest'), 'dividends' => $yield('dividends')],
             'federal' => $federal,
             'tax_on' => $this->tax->flowTaxFor($profile),
             'divisors' => config('finance.rmd.divisors'),
@@ -346,6 +373,9 @@ class ConversionBoard
 
         $inflationRate = $this->inflationRate($world);
         $growthRates = $this->bucketRates($world);
+        $yields = $this->taxableYields($world, $growthRates['taxable']);
+        // The part of the taxable bucket's return paid out each year.
+        $payout = $yields['interest'] + $yields['dividends'];
         $window = $this->window($strategy->kind, $strategy->convert_from_age, $strategy->convert_until_age, $ages);
         // Read once: the cast decodes it afresh each time it is asked for.
         $overrides = $strategy->overrides ?? [];
@@ -379,6 +409,11 @@ class ConversionBoard
             $inflation = 1 + ($path['inflation'][$step] ?? $inflationRate) / 100;
             $shock = $path['shocks'][$step] ?? 0.0;
             $growth = array_map(fn (float $rate): float => 1 + max(self::WORST_RETURN, $rate + $shock) / 100, $growthRates);
+            // Half a year's growth, for money that moves during the year.
+            $halfGrowth = array_map(sqrt(...), $growth);
+            // The taxable balance the year opens with pays its yield out as
+            // cash, so it grows by its price alone.
+            $priceGrowth = 1 + (max(self::WORST_RETURN, $growthRates['taxable'] + $shock) - $payout) / 100;
             $isRetired = $age >= $ages['retirement'];
             $isPenalised = $age < self::PENALTY_FREE_AGE;
 
@@ -397,6 +432,22 @@ class ConversionBoard
             foreach ($years[$year]['indexed_taxed'] ?? [] as $taxation => $amount) {
                 $taxed[$taxation] += $amount * ($drift - 1);
             }
+
+            // The year's interest and dividends on the taxable balance it
+            // opened with: income like any other, taxed this year — interest
+            // as ordinary income, qualified dividends as capital gains — and
+            // what is left of it is spent or saved with the rest.
+            $interest = $taxable * $yields['interest'] / 100;
+            $dividends = $taxable * $yields['dividends'] / 100;
+            $cashIncome += $interest + $dividends;
+            $taxed['income_only'] = ($taxed['income_only'] ?? 0.0) + $interest;
+            $taxed['capital_gains'] = ($taxed['capital_gains'] ?? 0.0) + $dividends;
+
+            // The share of whatever is sold from taxable savings this year
+            // that is gain, taxed as it is realised: what the balance has
+            // grown to by mid-year, when it is sold, above what was paid in.
+            $midTaxable = $taxable * sqrt($priceGrowth);
+            $gainShare = $midTaxable > 0 ? max(0.0, 1 - $basis / $midTaxable) : 0.0;
 
             $gains = 0.0;
             $ordinary = 0.0;
@@ -446,7 +497,12 @@ class ConversionBoard
             $irmaaIndex = $index * (1 + $inflationRate / 100) ** self::IRMAA_LOOKBACK;
 
             // Everything from the retirement accounts is ordinary income.
-            $taxWith = fn (float $extra): float => $taxOn([...$taxed, 'income_only' => ($taxed['income_only'] ?? 0.0) + $extra], $index, $age)['total'];
+            // A gain realised by selling taxable savings is a capital gain.
+            $taxOnYear = fn (float $extra, float $realised): float => $taxOn([
+                ...$taxed,
+                'income_only' => ($taxed['income_only'] ?? 0.0) + $extra,
+                'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
+            ], $index, $age)['total'];
 
             // The 10% additional tax on money taken out of a traditional
             // account before 59½ — counted from the year of turning 60, to
@@ -477,13 +533,17 @@ class ConversionBoard
             $pinnedConversion = isset($pinned['conversion']) ? (float) $pinned['conversion'] * $index : null;
             $pinnedWithheld = isset($pinned['withheld']) ? (float) $pinned['withheld'] * $index : null;
 
-            $evaluate = function (float $fromTraditional, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $ordinary, $rmd, $gains, $world, $index, $irmaaIndex, $taxWith, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
+            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $ordinary, $rmd, $gains, $gainShare, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
+                // The gain realised by what is sold from taxable savings.
+                $realised = $fromTaxable * $gainShare;
+                $taxWith = fn (float $extra): float => $taxOnYear($extra, $realised);
+
                 $conversion = match (true) {
                     ! $converting => 0.0,
                     // Whatever the window or the kind: as much of what was
                     // asked for as there is.
                     $pinnedConversion !== null => min(max(0.0, $traditional - $fromTraditional), $pinnedConversion),
-                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $fromTraditional, $gains, $world, $index, $irmaaIndex),
+                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $fromTraditional, $gains + $realised, $world, $index, $irmaaIndex),
                 };
 
                 /*
@@ -523,34 +583,38 @@ class ConversionBoard
                 // What was withheld has already paid that much of the tax.
                 $shortfall = $expenses + $tax + $irmaa + $saving - $cashIncome - $rmd - $withheld;
 
-                return compact('conversion', 'conversionTax', 'withheld', 'penalty', 'tax', 'shortfall');
+                return compact('conversion', 'conversionTax', 'withheld', 'penalty', 'tax', 'shortfall', 'realised');
             };
 
             /*
              * What has to be found from savings depends on the tax, and the
              * tax depends on how much of it is found from the traditional
-             * bucket. Settled by going round until the withdrawal stops
+             * bucket — and on how much is sold from taxable savings, whose
+             * gain is taxed too. Settled by going round until both stop
              * moving; it converges quickly because each extra dollar withdrawn
              * adds less than a dollar of tax.
              */
             $settle = function (bool $converting) use ($evaluate, $traditional, $taxable): array {
                 $fromTraditional = 0.0;
+                $fromTaxable = 0.0;
 
                 for ($pass = 0; $pass < 25; $pass++) {
-                    $year = $evaluate($fromTraditional, $converting);
+                    $year = $evaluate($fromTraditional, $fromTaxable, $converting);
+                    $wantedTaxable = min($taxable, max(0.0, $year['shortfall']));
                     $wanted = min($traditional - $year['conversion'], max(0.0, $year['shortfall'] - $taxable));
 
-                    if (abs($wanted - $fromTraditional) < 0.5) {
+                    if (abs($wanted - $fromTraditional) < 0.5 && abs($wantedTaxable - $fromTaxable) < 0.5) {
                         break;
                     }
 
                     $fromTraditional = $wanted;
+                    $fromTaxable = $wantedTaxable;
                 }
 
-                return [$fromTraditional, $evaluate($fromTraditional, $converting)];
+                return [$fromTraditional, $evaluate($fromTraditional, $fromTaxable, $converting)];
             };
 
-            [$fromTraditional, ['conversion' => $conversion, 'conversionTax' => $conversionTax, 'withheld' => $withheld, 'penalty' => $penalty, 'tax' => $tax, 'shortfall' => $shortfall]] = $settle(true);
+            [$fromTraditional, ['conversion' => $conversion, 'conversionTax' => $conversionTax, 'withheld' => $withheld, 'penalty' => $penalty, 'tax' => $tax, 'shortfall' => $shortfall, 'realised' => $realised]] = $settle(true);
 
             // The same year had it not converted, for the charts' dashed line:
             // without the conversion there may be less to withdraw, too.
@@ -563,38 +627,49 @@ class ConversionBoard
                 $shortAtAge = $age;
             }
 
-            $traditional -= $conversion + $fromTraditional;
-            $roth += $conversion - $withheld - $fromRoth;
-            // Money taken out takes its share of the basis with it; money
+            // Money taken out takes its share of the basis with it — its
+            // share of the balance at mid-year, when it is taken; money
             // saved or contributed is basis in full.
             if ($shortfall < 0) {
                 $basis -= $shortfall;
             } elseif ($taxable > 0) {
-                $basis *= 1 - $fromTaxable / $taxable;
+                $basis *= max(0.0, 1 - $fromTaxable / $midTaxable);
             }
 
-            $taxable += $shortfall < 0 ? -$shortfall : -$fromTaxable;
+            // What moves during the year, at mid-year: draws, any tax
+            // withheld from the conversion, what is saved, and a working
+            // year's contributions.
+            $moved = [
+                'deferred' => -$fromTraditional - $withheld,
+                'free' => -$fromRoth,
+                'taxable' => $shortfall < 0 ? -$shortfall : -$fromTaxable,
+            ];
 
             if (! $isRetired) {
-                $traditional += $contributions['deferred'];
-                $roth += $contributions['free'];
-                $taxable += $contributions['taxable'];
+                foreach ($contributions as $bucket => $contribution) {
+                    $moved[$bucket] += $contribution;
+                }
+
                 $basis += $contributions['taxable'];
             }
 
-            $traditional *= $growth['deferred'];
-            $roth *= $growth['free'];
-            $taxable *= $growth['taxable'];
+            // The conversion is made at the start of the year, so what
+            // reaches the Roth grows the whole year there.
+            $traditional = max(0.0, ($traditional - $conversion + $withheld) * $growth['deferred'] + $moved['deferred'] * $halfGrowth['deferred']);
+            $roth = max(0.0, ($roth + $conversion - $withheld) * $growth['free'] + $moved['free'] * $halfGrowth['free']);
+            // Money moved during the year is not paid a yield on in it: it
+            // grows half a year's whole return, its small yield untaxed.
+            $taxable = max(0.0, $taxable * $priceGrowth + $moved['taxable'] * $halfGrowth['taxable']);
 
             $bracketIncome = $ordinary + $rmd + $conversion + $fromTraditional;
 
             // The owner's income in the plan's last year, apart from any
             // conversion, in today's dollars: what the gains left in the
             // taxable bucket are taken to be realised on top of.
-            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional) / $index, 'gains' => $gains / $index, 'age' => $age];
+            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional) / $index, 'gains' => ($gains + $realised) / $index, 'age' => $age];
             $incomeBefore = $ordinary + $rmd + $withdrawalWithout;
             $deduction = $federal->deduction($status, $index, $age);
-            $magi[$year] = $bracketIncome + $gains;
+            $magi[$year] = $bracketIncome + $gains + $realised;
 
             // In today's dollars, year-end balances are deflated by the
             // *next* year's index, since that is the price level they will
@@ -619,6 +694,10 @@ class ConversionBoard
                 'qcd_limit' => $age >= $ages['qcd_start'] ? round($world['qcd_limit'] * $index / $level) : null,
                 'conversion' => round($conversion / $level),
                 'withdrawal' => round($fromTraditional / $level),
+                // Interest and dividends paid by taxable savings, counted in
+                // `income`, and the gain realised by selling them.
+                'savings_income' => round(($interest + $dividends) / $level),
+                'realised_gain' => round($realised / $level),
                 // Ordinary income before the deduction, and taxable income
                 // after it — what the brackets are read against — with and
                 // without the conversion, so a chart can show what the
@@ -807,6 +886,29 @@ class ConversionBoard
     public function growthRate(array $world): float
     {
         return $world['profile']->conversion_growth_rate ?? $world['growth_rate'];
+    }
+
+    /**
+     * What the taxable bucket pays out a year, as percentages of it, by how
+     * each part is taxed. Never more between them than the rate it grows at:
+     * a tab rate set below its holdings' yields scales them down with it.
+     * Public for WithdrawalBoard, which charges the same tax.
+     *
+     * @param  array<string, mixed>  $world
+     * @return array{interest: float, dividends: float}
+     */
+    public function taxableYields(array $world, float $rate): array
+    {
+        $yields = $world['taxable_yields'] ?? ['interest' => 0.0, 'dividends' => 0.0];
+        $payout = $yields['interest'] + $yields['dividends'];
+
+        if ($payout > max(0.0, $rate)) {
+            $scale = $payout > 0 ? max(0.0, $rate) / $payout : 0.0;
+
+            return ['interest' => $yields['interest'] * $scale, 'dividends' => $yields['dividends'] * $scale];
+        }
+
+        return $yields;
     }
 
     /**
@@ -1001,11 +1103,11 @@ class ConversionBoard
      * gains already in it. Federal only, like the heirs' tax beside it.
      *
      * It is the owner's tax, not an heir's, on purpose (the user's call,
-     * 2026-10-03): the figure stands in for the tax on dividends and sales
-     * the plan never charges along the way, and for what the owner would pay
-     * to draw on the money in an emergency. So the stepped-up basis an heir
-     * would get is ignored, and who inherits makes no difference to it.
-     * Don't "correct" it to zero.
+     * 2026-10-03): the figure is what the owner would pay to draw on the
+     * money. Dividends and sales are taxed along the way since 2026-12-09,
+     * so it is now the gain still unsold at the end and nothing else. The
+     * stepped-up basis an heir would get is ignored, and who inherits makes
+     * no difference to it. Don't "correct" it to zero.
      *
      * @param  array<string, mixed>  $world
      * @param  array{ordinary: float, gains: float, age: int}  $income  The owner's final-year income.

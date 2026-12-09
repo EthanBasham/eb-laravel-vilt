@@ -5458,3 +5458,67 @@ whatever tool is projecting it.
   hand have to be ticked by hand if they should follow inflation.
 - **Guest accounts:** `GuestFleet` copies flow rows whole, so the flag carries over without any
   change.
+
+## 2026-12-09 — Retirement tabs move money at mid-year
+
+`ConversionBoard::simulate()` and `WithdrawalBoard::simulate()` now treat money that moves during a
+year as moving at mid-year: what is saved, contributed, drawn or paid in tax. That money grows
+half a year (√ of the year's growth), and the balance the year opened with grows the whole year.
+
+- **Why:** before this, a year's surplus and contributions were added before the year's growth,
+  so they earned a full year. That overstated the opportunity cost of paying conversion tax, by
+  half a year's growth on every dollar of it. Withdrawals were taken before growth, which was the
+  opposite error. Income and spending arrive month by month, so mid-year is the honest average,
+  and it now applies the same way to money coming in and going out.
+- **Still at the start of the year:** the RMD, which is worked on the opening balance, and the
+  conversion itself, so converted money grows the whole year in the Roth. Conversion tax withheld
+  from the converted money leaves at mid-year, the same as tax paid from outside, so neither way
+  of paying is favoured.
+- **Basis:** a mid-year withdrawal from taxable takes its share of the basis from the mid-year
+  balance.
+- **Floor:** a bucket drained in a falling year is floored at nothing.
+- **Effect on the owner's own plan** (today's dollars, dev copy of the data): "Even" beat "No
+  conversion" on what's inheritable by about $510k before this, and by about $680k after.
+- **Tests:** three hand-worked tests in `ConversionStrategyTest` were recomputed for mid-year
+  growth, and two new tests were added, one per tab.
+
+## 2026-12-09 — Retirement tabs tax taxable savings as they go
+
+Before this, the Roth conversions and Withdrawals tabs never taxed taxable savings during the
+plan. The Roth tab charged one estimate on the gain left at the end. Now both tabs charge two
+things each year.
+
+- **The yield is taxed in the year it's paid.**
+  - Interest is taxed as ordinary income, and qualified dividends as capital gains.
+  - The yield is paid out of the balance the year opens with, so that balance grows by its price
+    alone.
+  - The yield counts as that year's income: it's taxed, it counts toward MAGI and IRMAA, and it
+    fills the room a bracket-filling conversion would use.
+  - What's left after tax is spent or saved back with the rest of the year's surplus, as new basis.
+- **A gain is taxed when it's sold.** Whatever is sold from taxable savings realises its share of
+  gain, taxed that year as a capital gain. Withdrawals take that gain against the balance at
+  mid-year.
+  - The Roth tab already tracked basis. The Withdrawals tab now tracks it too, starting from the
+    opening balance.
+  - Each tab's settle loop now converges on the taxable draw as well as the traditional one,
+    because the tax on the gain changes how much has to be sold.
+- **Where the yields come from:** a `yield` on each `position_classes` entry, and on investable
+  `holding_types` that have no positions to go by, both in `config/finance.php`.
+  - A number is that percentage of the return paid as qualified dividends: 1.5 for stocks, index
+    funds, ETFs, brokerage and retirement accounts, 2.0 for mutual funds, 0 for crypto and other.
+  - `'all'` is the whole return paid as interest: savings, bonds, cash.
+  - A yield is never more than the return. `Holding::income_yield` and `Position::income_yield`
+    weight these by value, the same way `expected_rate` is weighted.
+  - An empty taxable bucket takes the whole fleet's mix, as its growth rate already does.
+  - A tab growth rate set below the yield scales the yield down to that rate.
+- **Approximations:**
+  - Money moved during the year earns half a year's total return with its small yield untaxed,
+    rather than having that yield split out.
+  - Stocks pay no non-qualified dividends.
+  - No net investment income tax and no state tax.
+- **End-of-plan gains tax** (`gainsTax`) now covers only the gain still unsold at the end. It's
+  still charged at the owner's own rates, per the 2026-10-03 decision.
+- **Stored Monte Carlo runs** go out of date on their own: `world` has a new key, so every stored
+  fingerprint changes.
+- **Rows** gain `savings_income` and `realised_gain`. Rows' `income` now includes the savings
+  income.

@@ -4,6 +4,7 @@ use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Position;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Scenario;
@@ -376,6 +377,25 @@ it('taxes a conversion as ordinary income, in the year it is made', function () 
 });
 
 /**
+ * The same conversion of $68,550 and $5,800 of tax, at 10% growth. The
+ * conversion is made at the start of the year, so what reaches the Roth grows
+ * the whole year; the tax leaves at mid-year however it is paid, so the money
+ * that pays it grows half a year (√1.1) first, wherever it sat.
+ */
+it('converts at the start of the year and pays the tax at mid-year, whichever way it is paid', function () {
+    $settings = ['fill_rate' => 12, 'convert_from_age' => 68, 'convert_until_age' => 68];
+    $outside = atAge(runStrategy(conversionRetiree(), 'fill_bracket', [...$settings, 'tax_payment' => 'outside'], rates: ['growth_rate' => 10]), 68);
+    $withheld = atAge(runStrategy(conversionRetiree(), 'fill_bracket', [...$settings, 'tax_payment' => 'conversion'], rates: ['growth_rate' => 10]), 68);
+
+    // From the year's spare income: 994,200 is saved at mid-year.
+    expect($outside['roth'])->toEqual(round(68_550 * 1.1))
+        ->and($outside['taxable'])->toEqual(round(2_000_000 * 1.1 + 994_200 * sqrt(1.1)))
+        // Out of the converted money: it sits in traditional until mid-year.
+        ->and($withheld['roth'])->toEqual(round((68_550 - 5800) * 1.1))
+        ->and($withheld['traditional'])->toEqual(round((1_000_000 - 68_550 + 5800) * 1.1 - 5800 * sqrt(1.1)));
+});
+
+/**
  * The same one conversion of $68,550, and the same $5,800 of tax on it. What
  * differs is where the $5,800 comes from, and so how much reaches the Roth.
  */
@@ -549,12 +569,14 @@ it('estimates capital gains tax on the growth left in taxable savings, on the ow
     // 1,000,000 grows by 100,000; a tenth a year fits inside the unused deduction.
     'no income of their own' => ['single', 0, 100_000, 0],
     // At 68 the deduction is 18,150: 81,850 taxable, $12,719 of tax, so 87,281
-    // is saved and the gain is a tenth of 1,087,281. Each year's 10,873 sits
-    // wholly in the 15% band.
-    'single, earning 100,000' => ['single', 100_000, 108_728, 16_309],
-    // The same income on a joint return (deduction 35,500, tax 7,244) leaves
-    // the gains inside the 0% band, which runs to 98,900.
-    'married, earning 100,000' => ['married_joint', 100_000, 109_276, 0],
+    // is saved. Saved at mid-year, it grows half a year, to 87,281 × √1.1 =
+    // 91,541: a gain of 104,260 on 1,087,281 of basis. Each year's 10,426
+    // sits wholly in the 15% band.
+    'single, earning 100,000' => ['single', 100_000, 104_260, 15_639],
+    // The same income on a joint return (deduction 35,500, tax 7,244) saves
+    // 92,756, which grows to 97,283, and leaves the gains inside the 0% band,
+    // which runs to 98,900.
+    'married, earning 100,000' => ['married_joint', 100_000, 104_527, 0],
 ]);
 
 it('counts what is saved as basis, and takes a withdrawal\'s share of the basis out with it', function () {
@@ -563,11 +585,14 @@ it('counts what is saved as basis, and takes a withdrawal\'s share of the basis 
 
     $summary = runStrategy($user, 'none', rates: ['growth_rate' => 10])['summary'];
 
-    // Year one: 22,000 out leaves 78,000, all basis, growing to 85,800.
-    // Year two: 22,000 of 85,800 takes 20,000 of the basis, leaving 58,000
-    // of basis in 63,800, which grows to 70,180.
-    expect($summary['ending_taxable'])->toEqual(70_180)
-        ->and($summary['taxable_gain'])->toEqual(12_180);
+    // Each 22,000 is taken at mid-year, from a balance that has grown by
+    // √1.1 so far, and takes that share of the basis.
+    // Year one: 100,000 × 1.1 − 22,000 × √1.1 = 86,926. The 22,000 is
+    // 20.98% of the 104,881 there at mid-year, leaving 79,024 of basis.
+    // Year two: 86,926 × 1.1 − 22,000 × √1.1 = 72,545. The 22,000 is 24.13%
+    // of the 91,169 at mid-year, leaving 59,955 of basis: a gain of 12,590.
+    expect($summary['ending_taxable'])->toEqual(72_545)
+        ->and($summary['taxable_gain'])->toEqual(12_590);
 });
 
 it('adds the heir\'s tax on traditional money to the tax on savings\' gains, and takes both off what is left', function () {
@@ -612,6 +637,91 @@ it('leaves a charity nothing to pay', function () {
 it('leaves heirs nothing to pay on money that was all converted', function () {
     expect(runStrategy(conversionRetiree(), 'lump', ['heir_income' => 100_000])['summary']['heir_tax'])->toEqual(0);
 });
+
+// Tax on taxable savings
+
+/**
+ * A 68-year-old, single, planned only to the end of this year, with $100,000
+ * of taxed income and a million in one taxable holding.
+ */
+function savingsHolder(string $type, float $rate): User
+{
+    $user = User::factory()->create();
+
+    Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 68, 'inflation_rate' => 0, 'filing_status' => 'single']);
+    Holding::factory()->ofType($type)->create(['user_id' => $user->id, 'balance' => 1_000_000, 'annual_rate' => $rate]);
+    Flow::factory()->income('other_income')->create(['user_id' => $user->id, 'amount' => 100_000, 'frequency' => 'annual', 'taxation' => 'income_only']);
+
+    return $user;
+}
+
+/**
+ * A savings account's 4% is all interest; a brokerage's 1.5% all dividends.
+ * Either is taxed exactly as the same income entered as a flow would be.
+ */
+it('taxes what taxable savings pay out each year, interest as ordinary income and dividends as capital gains', function (string $type, float $rate, string $taxation) {
+    $paid = 1_000_000 * $rate / 100;
+
+    $yielding = atAge(runStrategy(savingsHolder($type, $rate), 'none', rates: ['growth_rate' => null]), 68);
+
+    $entered = savingsHolder($type, 0);
+    Flow::factory()->income('other_income')->create(['user_id' => $entered->id, 'amount' => $paid, 'frequency' => 'annual', 'taxation' => $taxation]);
+    $asFlow = atAge(runStrategy($entered, 'none', rates: ['growth_rate' => null]), 68);
+
+    expect($yielding['savings_income'])->toEqual($paid)
+        ->and($yielding['tax'])->toBeGreaterThan(0)
+        ->and($yielding['tax'])->toEqual($asFlow['tax'])
+        ->and($yielding['magi'])->toEqual($asFlow['magi'])
+        // Paid out, not grown in the price: what is left after tax and
+        // IRMAA is saved back at mid-year with the rest of the year's surplus.
+        ->and($yielding['taxable'])->toEqualWithDelta(1_000_000 + (100_000 + $paid - $yielding['tax'] - $yielding['irmaa']) * sqrt(1 + $rate / 100), 2);
+})->with([
+    'interest' => ['savings', 4.0, 'income_only'],
+    'dividends' => ['brokerage', 1.5, 'capital_gains'],
+]);
+
+it('pays out no more than the tab\'s growth rate, when it is set below the yield', function () {
+    $plan = runStrategy(savingsHolder('savings', 4), 'none', rates: ['growth_rate' => 2]);
+
+    expect(atAge($plan, 68)['savings_income'])->toEqual(20_000);
+});
+
+/**
+ * Crypto pays nothing out, so all of its 10% is price. $22,000 is sold at
+ * mid-year from $100,000 grown by √1.1, of which 100,000 is basis: the gain
+ * is that share of the sale.
+ */
+it('taxes the gain in what is sold from taxable savings, as it is sold', function () {
+    $user = saverInFinalYear(0, 22_000);
+    Holding::factory()->ofType('crypto')->create(['user_id' => $user->id, 'balance' => 100_000, 'annual_rate' => 10]);
+
+    $plan = runStrategy($user, 'none', rates: ['growth_rate' => null]);
+    $gain = round(22_000 * (1 - 1 / sqrt(1.1)));
+
+    expect(atAge($plan, 68)['realised_gain'])->toEqual($gain)
+        // With no other income, it is the year's whole MAGI.
+        ->and(atAge($plan, 68)['magi'])->toEqual($gain)
+        // Only what is still unsold is left to the end-of-plan estimate.
+        ->and($plan['summary']['taxable_gain'])->toEqual(round(100_000 * 1.1 - 22_000 * sqrt(1.1) - 100_000 * (1 - 22_000 / (100_000 * sqrt(1.1)))));
+});
+
+it('works out the taxable savings\' yield from what they hold, and from the fleet\'s mix when there are none', function (Closure $hold, array $yields) {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80]);
+    $hold($user);
+
+    expect(app(ConversionBoard::class)->world($user)['taxable_yields'])->toEqual($yields);
+})->with([
+    // 60% in an index fund paying 1.5%, 40% in bonds paying all of their 4%.
+    'positions' => [function (User $user) {
+        $brokerage = Holding::factory()->ofType('brokerage')->create(['user_id' => $user->id, 'balance' => 0]);
+        Position::query()->create(['holding_id' => $brokerage->id, 'name' => 'Index', 'asset_class' => 'index_fund', 'value' => 60_000, 'expected_return' => 7, 'expense_ratio' => 0.1]);
+        Position::query()->create(['holding_id' => $brokerage->id, 'name' => 'Bonds', 'asset_class' => 'bond', 'value' => 40_000, 'expected_return' => 4, 'expense_ratio' => 0]);
+    }, ['interest' => 1.6, 'dividends' => 0.9]],
+    'a savings account is all interest' => [fn (User $user) => Holding::factory()->ofType('savings')->create(['user_id' => $user->id, 'balance' => 50_000, 'annual_rate' => 4]), ['interest' => 4.0, 'dividends' => 0.0]],
+    'a yield is never more than the return' => [fn (User $user) => Holding::factory()->ofType('brokerage')->create(['user_id' => $user->id, 'balance' => 50_000, 'annual_rate' => 1]), ['interest' => 0.0, 'dividends' => 1.0]],
+    'none, so the fleet\'s' => [fn (User $user) => Holding::factory()->retirement('traditional')->create(['user_id' => $user->id, 'balance' => 500_000, 'annual_rate' => 7]), ['interest' => 0.0, 'dividends' => 1.5]],
+]);
 
 // What a strategy is run on
 
@@ -729,8 +839,11 @@ it('grows each bucket at its own holdings\' rate', function () {
 
     $plan = runStrategy($user, 'none', rates: ['growth_rate' => null]);
 
+    // The brokerage's 2% is 1.5% of dividends and 0.5% of price: the
+    // $30,000 paid out (inside the deduction, so untaxed) is saved back at
+    // mid-year.
     expect(atAge($plan, 68)['traditional'])->toEqual(1_080_000)
-        ->and(atAge($plan, 68)['taxable'])->toEqual(2_040_000)
+        ->and(atAge($plan, 68)['taxable'])->toEqual(round(2_000_000 * 1.005 + 30_000 * sqrt(1.02)))
         // The one figure shown for it is the fleet's blend.
         ->and($plan['assumptions']['growth_rate'])->toEqual(4);
 });
