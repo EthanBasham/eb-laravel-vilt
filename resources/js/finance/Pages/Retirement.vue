@@ -9,6 +9,7 @@ import FanChart from '../Components/FanChart.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import MonteCarloCard from '../Components/MonteCarloCard.vue';
+import RetirementRates from '../Components/RetirementRates.vue';
 import RetirementTabs from '../Components/RetirementTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyLibrary from '../Components/StrategyLibrary.vue';
@@ -31,6 +32,10 @@ const props = defineProps({
     profile: Object,
     balances: Object,
     growth_rate: Number,
+    // { inflation_rate, growth_rate }: the tab's own, which every column is
+    // run under. Null follows each projection's inflation, or each bucket's
+    // own holdings' growth.
+    rates: Object,
     tax_year: Number,
     kinds: Object,
     fill_rates: Array,
@@ -163,6 +168,10 @@ const showDollars = (today) => {
     }
 };
 
+// What a blank inflation follows: one figure when every projection agrees
+// with the profile, otherwise the projections each have their own.
+const ownInflation = computed(() => props.scenarios.some((scenario) => scenario.bracket_inflation_rate !== null));
+
 const dollars = computed(() => (inTodaysDollars.value ? 'in today\'s dollars' : 'in the dollars of each year, not today\'s'));
 
 // The columns with the figures of whichever dollars are being shown.
@@ -181,7 +190,7 @@ const tierName = (tier) => (tier === 0 ? 'no surcharge' : `tier ${tier}`);
 const startsAt = (lines, field) => lines.map((line, position) => ({
     label: `${line.above} starts`,
     // Where the line stands in each year of the strategy looked at: it rises
-    // with that strategy's inflation rate.
+    // with the column's inflation rate.
     values: selected.value.rows.map((row) => row[field][position]),
 }));
 
@@ -253,13 +262,22 @@ const convertsWhen = (strategy) => {
 
         <!-- Below the tabs rather than in the page header: these belong to this tab alone. -->
         <div class="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 printing:hidden">
-            <div v-if="report.length" class="flex gap-1.5" role="group" aria-label="Dollars the report is in">
-                <button
-                    v-for="choice in [{ today: true, label: 'Today\'s dollars' }, { today: false, label: 'Each year\'s dollars' }]" :key="choice.label" type="button"
-                    class="fin-pill" :aria-pressed="choice.today === inTodaysDollars" @click="showDollars(choice.today)"
-                >
-                    {{ choice.label }}
-                </button>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-3">
+                <div v-if="report.length" class="flex gap-1.5" role="group" aria-label="Dollars the report is in">
+                    <button
+                        v-for="choice in [{ today: true, label: 'Today\'s dollars' }, { today: false, label: 'Each year\'s dollars' }]" :key="choice.label" type="button"
+                        class="fin-pill" :aria-pressed="choice.today === inTodaysDollars" @click="showDollars(choice.today)"
+                    >
+                        {{ choice.label }}
+                    </button>
+                </div>
+                <span v-if="report.length" class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
+
+                <RetirementRates
+                    tab="conversions" :rates="rates" :growth-rate="growth_rate"
+                    :inflation-placeholder="ownInflation ? 'Projection' : String(profile.inflation_rate)"
+                    :inflation-hint="`Raises the brackets and IRMAA tiers each year. Blank follows ${ownInflation ? 'each projection\'s own rate, or your profile\'s' : 'your profile\'s'} ${profile.inflation_rate}%.`"
+                />
             </div>
 
             <div class="ml-auto flex flex-wrap items-center gap-2">
@@ -294,7 +312,7 @@ const convertsWhen = (strategy) => {
                 There is no traditional balance in your fleet, so there is nothing to convert and every strategy will come out the same.
             </p>
 
-            <EmptyState v-if="!strategies.length" title="No strategies yet" :body="`A strategy is a way of converting, an inflation rate, and who inherits. Put it in the report on a projection to look at it alone, on several to see how it holds up across them, or beside other strategies to compare them.${scenarios.length > 1 ? ` Starting with one of each kind puts them in the report on your first projection; add them on the others from there.` : ''}`">
+            <EmptyState v-if="!strategies.length" title="No strategies yet" :body="`A strategy is a way of converting, and who inherits. Put it in the report on a projection to look at it alone, on several to see how it holds up across them, or beside other strategies to compare them.${scenarios.length > 1 ? ` Starting with one of each kind puts them in the report on your first projection; add them on the others from there.` : ''}`">
                 <button type="button" class="fin-btn fin-btn-primary" @click="addStarters"><IconSparkles :size="16" /> Start with one of each kind</button>
                 <button type="button" class="fin-btn fin-btn-quiet" @click="build"><IconPlus :size="16" /> Build one</button>
             </EmptyState>
@@ -436,7 +454,7 @@ const convertsWhen = (strategy) => {
                                 <p class="mb-3 mt-0.5 text-xs text-fin-grey-500">
                                     Each line is where the tier named on it begins. Crossing one raises Medicare premiums two years later, and by the whole step, not a slice. Only years from 63 on can cost anything.
                                     <template v-if="inTodaysDollars">Income is shown in the prices of the year it sets the premium for, so it reads against today's tiers.</template>
-                                    <template v-else>The lines are the tiers of the year the income sets the premium for, two years on, raised by the strategy's inflation rate.</template>
+                                    <template v-else>The lines are the tiers of the year the income sets the premium for, two years on, raised by the report's inflation rate.</template>
                                 </p>
                                 <ThresholdChart :points="irmaaPoints" :thresholds="startsAt(irmaa_tiers, 'irmaa_lines')" :color="colorOf(selectedIndex)" :format-x="age" label="Income for IRMAA" />
                             </section>
@@ -500,7 +518,7 @@ const convertsWhen = (strategy) => {
                 </Card>
 
                 <p class="fin-keep text-xs text-fin-grey-500">
-                    A planning model, not tax advice. It uses the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the strategy's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
+                    A planning model, not tax advice. It uses the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the report's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
                     IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Money taken from traditional before 59½ pays the 10% penalty. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. That second part is yours rather than an heir's on purpose, and ignores the stepped-up basis an heir would get: it stands in for the tax on dividends and sales the plan never charges along the way, and for what you would pay if you had to draw on that money in an emergency. Neither part includes state tax.
                     It leaves out tax on growth and sales in the taxable account along the way, the net investment income tax, the temporary senior deduction, a survivor moving to single brackets, the Roth five-year rules and Social Security's real taxation formula. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.
                 </p>
@@ -509,7 +527,7 @@ const convertsWhen = (strategy) => {
 
         <ConversionStrategyForm
             :open="form.open" :strategy="form.strategy" :kinds="kinds" :fill-rates="fill_rates" :tax-payments="tax_payments" :defaults="defaults"
-            :scenarios="scenarios" :profile="profile" :growth-rate="growth_rate" :heir-income="default_heir_income" :conversion-amount="default_conversion_amount" @close="form.open = false"
+            :scenarios="scenarios" :profile="profile" :heir-income="default_heir_income" :conversion-amount="default_conversion_amount" @close="form.open = false"
         />
     </FinShell>
 </template>

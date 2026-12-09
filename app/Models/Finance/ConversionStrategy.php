@@ -13,10 +13,12 @@ use App\Models\User;
 use Database\Factories\Finance\ConversionStrategyFactory;
 
 /**
- * One way of moving traditional money to Roth, and the assumptions it is run
- * under — but not the projection it is run on. That is chosen where the
- * strategy is put in the report (ConversionReportEntry), so one strategy can
- * be reported on several projections and is still one thing to edit.
+ * One way of moving traditional money to Roth, and who inherits what is left
+ * — but not the projection it is run on, nor the inflation and growth it is
+ * run under. The projection is chosen where the strategy is put in the report
+ * (ConversionReportEntry), so one strategy can be reported on several
+ * projections and is still one thing to edit; the rates are the tab's own,
+ * on the profile, so every column of the report assumes the same.
  *
  * It holds settings only; the figures are worked out by ConversionBoard, and
  * only for the report's columns. A strategy in no report costs the page
@@ -27,7 +29,7 @@ use Database\Factories\Finance\ConversionStrategyFactory;
  * @property-read string $label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'kind', 'convert_from_age', 'convert_until_age', 'fill_rate', 'conversion_amount', 'tax_payment', 'tax_outside_amount', 'overrides', 'inflation_rate', 'growth_rate', 'heir_is_charity', 'heir_income'])]
+#[Fillable(['user_id', 'name', 'kind', 'convert_from_age', 'convert_until_age', 'fill_rate', 'conversion_amount', 'tax_payment', 'tax_outside_amount', 'overrides', 'heir_is_charity', 'heir_income'])]
 class ConversionStrategy extends OwnedModel
 {
     /** @use HasFactory<ConversionStrategyFactory> */
@@ -58,8 +60,6 @@ class ConversionStrategy extends OwnedModel
             'conversion_amount' => 'float',
             'tax_outside_amount' => 'float',
             'overrides' => 'array',
-            'inflation_rate' => 'float',
-            'growth_rate' => 'float',
             'heir_is_charity' => 'boolean',
             'heir_income' => 'float',
         ];
@@ -92,8 +92,6 @@ class ConversionStrategy extends OwnedModel
                 'tax_payment' => 'outside',
                 'tax_outside_amount' => null,
                 'overrides' => null,
-                'inflation_rate' => null,
-                'growth_rate' => null,
                 'heir_is_charity' => false,
                 'heir_income' => config('finance.defaults.heir_income'),
             ]));
@@ -179,8 +177,6 @@ class ConversionStrategy extends OwnedModel
             'tax_outside_amount' => $this->tax_outside_amount,
             'overrides' => $this->overrides,
             'is_customized' => $this->is_customized,
-            'inflation_rate' => $this->inflation_rate,
-            'growth_rate' => $this->growth_rate,
             'heir_is_charity' => $this->heir_is_charity,
             'heir_income' => $this->heir_income,
         ]);

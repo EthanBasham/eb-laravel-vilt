@@ -7,8 +7,11 @@ import { money } from '../lib/format';
 
 /**
  * Build or edit one withdrawal strategy: the order the buckets are drawn in,
- * how much a retired year takes, and what it is run on. Blanks fall back as
- * a conversion strategy's do, and show what they fall back to.
+ * how much a retired year takes, and the projection it is run on. Blanks show
+ * what they fall back to.
+ *
+ * The inflation and growth it is run under are not its own: they are the
+ * tab's, set below the tabs, so every strategy assumes the same.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -17,8 +20,6 @@ const props = defineProps({
     spendingRules: { type: Object, required: true },
     fillRates: { type: Array, required: true },
     scenarios: { type: Array, required: true },
-    profile: { type: Object, required: true },
-    growthRate: { type: Number, required: true },
     // What the three buckets hold today, for the "4% of it" suggestion.
     balance: { type: Number, required: true },
     // The classic figure on today's balance, to the nearest $100.
@@ -38,8 +39,6 @@ const blank = {
     spending_rule: 'projection',
     spending_amount: null,
     spending_percent: null,
-    inflation_rate: null,
-    growth_rate: null,
 };
 
 const form = useForm({ ...blank });
@@ -81,8 +80,6 @@ const onRuleChange = () => {
         form.spending_percent = props.defaultPercent;
     }
 };
-
-const projectionRate = computed(() => props.scenarios.find((scenario) => scenario.id === form.scenario_id)?.bracket_inflation_rate ?? props.profile.inflation_rate);
 
 const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
@@ -143,12 +140,6 @@ const save = () => {
                             <option :value="null">No projection</option>
                             <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">{{ scenario.name }}</option>
                         </select>
-                    </Field>
-                    <Field label="Inflation" suffix="% / yr" :hint="`Prices, tax brackets and IRMAA tiers. Blank follows the projection (${projectionRate}%).`" :error="form.errors.inflation_rate">
-                        <input v-model.number="form.inflation_rate" type="number" min="-5" max="15" step="0.1" :placeholder="String(projectionRate)">
-                    </Field>
-                    <Field label="Growth" suffix="% / yr" :hint="`Every account, before inflation. Blank lets each grow at its own holdings' rate (${growthRate}% overall).`" :error="form.errors.growth_rate">
-                        <input v-model.number="form.growth_rate" type="number" min="-10" max="20" step="0.1" :placeholder="String(growthRate)">
                     </Field>
                 </div>
             </fieldset>

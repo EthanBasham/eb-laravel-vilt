@@ -167,8 +167,6 @@ const details = (strategy) => {
         kindOf.ages === 'window' && (from !== null || until !== null) ? `ages ${from ?? '…'}–${until ?? '…'}` : null,
         kindOf.fills ? (strategy.fill_rate === null ? 'the bracket it is in' : `to the ${strategy.fill_rate}% bracket`) : null,
         kindOf.amount && strategy.conversion_amount !== null ? `${moneyBrief(strategy.conversion_amount)} a year` : null,
-        strategy.inflation_rate !== null ? `${strategy.inflation_rate}% inflation` : null,
-        strategy.growth_rate !== null ? `${strategy.growth_rate}% growth` : null,
     ].filter(Boolean).join(' · ');
 };
 </script>

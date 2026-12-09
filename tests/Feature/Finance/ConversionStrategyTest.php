@@ -43,14 +43,35 @@ function conversionRetiree(float $brokerage = 2_000_000, float $spare = 1_000_00
  * A strategy's column of the report as the page receives it: its settings,
  * rows and summary, run on the projection given or on the flows as entered.
  *
+ * `$rates` are the tab's own inflation and growth, which every strategy on it
+ * is run at. Growth is held at nothing unless asked, so a figure can be
+ * worked out by hand.
+ *
  * @param  array<string, mixed>  $settings
+ * @param  array{inflation_rate?: float|null, growth_rate?: float|null}  $rates
  * @return array<string, mixed>
  */
-function runStrategy(User $user, string $kind, array $settings = [], ?Scenario $on = null): array
+function runStrategy(User $user, string $kind, array $settings = [], ?Scenario $on = null, array $rates = []): array
 {
-    $strategy = ConversionStrategy::factory()->reported($on)->ofKind($kind, ['growth_rate' => 0, ...$settings])->create(['user_id' => $user->id]);
+    setConversionRates($user, ['growth_rate' => 0, ...$rates]);
+
+    $strategy = ConversionStrategy::factory()->reported($on)->ofKind($kind, $settings)->create(['user_id' => $user->id]);
 
     return collect(app(ConversionBoard::class)->for($user)['report'])->firstWhere('strategy_id', $strategy->id);
+}
+
+/**
+ * Sets the tab's inflation and growth on the user's profile. A rate left out
+ * is blank.
+ *
+ * @param  array{inflation_rate?: float|null, growth_rate?: float|null}  $rates
+ */
+function setConversionRates(User $user, array $rates): void
+{
+    Profile::query()->onlyOwnedBy($user)->sole()->update([
+        'conversion_inflation_rate' => $rates['inflation_rate'] ?? null,
+        'conversion_growth_rate' => $rates['growth_rate'] ?? null,
+    ]);
 }
 
 /** The row for an age: the plan opens at 68. */
@@ -112,7 +133,7 @@ it('converts the same amount each year, then whatever is left', function () {
 });
 
 it('holds a fixed amount in today\'s dollars, rising with the strategy\'s inflation', function () {
-    $plan = runStrategy(conversionRetiree(), 'fixed', ['conversion_amount' => 300_000, 'inflation_rate' => 5]);
+    $plan = runStrategy(conversionRetiree(), 'fixed', ['conversion_amount' => 300_000], rates: ['inflation_rate' => 5]);
 
     expect(collect($plan['rows'])->whereBetween('age', [68, 70])->pluck('conversion')->all())->toEqual([300_000, 315_000, 330_750])
         ->and(atAge($plan, 71)['conversion'])->toBeLessThan(300_000)
@@ -295,7 +316,7 @@ it('holds each year $100 under the line of the tier it is already in, year after
     $user = conversionRetiree();
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 100_000, 'frequency' => 'annual', 'annual_growth_rate' => 2.5]);
 
-    $plan = runStrategy($user, 'fill_bracket_irmaa', ['fill_rate' => 24, 'inflation_rate' => 2.5]);
+    $plan = runStrategy($user, 'fill_bracket_irmaa', ['fill_rate' => 24], rates: ['inflation_rate' => 2.5]);
     $rows = collect($plan['rows'])->keyBy('age');
 
     // How far under a line of its own year an income sits, in today's
@@ -437,7 +458,7 @@ it('reads an income against the IRMAA tiers of the year whose premium it sets', 
     $user = conversionRetiree();
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 112_000, 'frequency' => 'annual', 'annual_growth_rate' => 0]);
 
-    $plan = runStrategy($user, 'none', ['inflation_rate' => 5]);
+    $plan = runStrategy($user, 'none', rates: ['inflation_rate' => 5]);
 
     expect(atAge($plan, 68)['magi'])->toEqual(112_000)
         ->and(atAge($plan, 68)['irmaa_lines'][0])->toEqual(120_173)
@@ -518,7 +539,7 @@ it('estimates capital gains tax on the growth left in taxable savings, on the ow
     }
 
     // The heir's income is set high to show it plays no part.
-    $summary = runStrategy($user, 'none', ['growth_rate' => 10, 'heir_income' => 900_000])['summary'];
+    $summary = runStrategy($user, 'none', ['heir_income' => 900_000], rates: ['growth_rate' => 10])['summary'];
 
     expect($summary['taxable_gain'])->toEqual($gain)
         ->and($summary['gains_tax'])->toEqual($gainsTax)
@@ -540,7 +561,7 @@ it('counts what is saved as basis, and takes a withdrawal\'s share of the basis 
     $user = saverInFinalYear(100_000, 22_000);
     Profile::query()->where('user_id', $user->id)->update(['life_expectancy' => 69]);
 
-    $summary = runStrategy($user, 'none', ['growth_rate' => 10])['summary'];
+    $summary = runStrategy($user, 'none', rates: ['growth_rate' => 10])['summary'];
 
     // Year one: 22,000 out leaves 78,000, all basis, growing to 85,800.
     // Year two: 22,000 of 85,800 takes 20,000 of the basis, leaving 58,000
@@ -550,7 +571,7 @@ it('counts what is saved as basis, and takes a withdrawal\'s share of the basis 
 });
 
 it('adds the heir\'s tax on traditional money to the tax on savings\' gains, and takes both off what is left', function () {
-    $summary = runStrategy(conversionRetiree(), 'none', ['growth_rate' => 5, 'heir_income' => 100_000])['summary'];
+    $summary = runStrategy(conversionRetiree(), 'none', ['heir_income' => 100_000], rates: ['growth_rate' => 5])['summary'];
 
     expect($summary['heir_tax'])->toBeGreaterThan(0)
         ->and($summary['gains_tax'])->toBeGreaterThan(0)
@@ -559,7 +580,7 @@ it('adds the heir\'s tax on traditional money to the tax on savings\' gains, and
 });
 
 it('still counts the owner\'s tax on savings\' gains when a charity inherits', function () {
-    $summary = runStrategy(conversionRetiree(), 'none', ['growth_rate' => 5, 'heir_is_charity' => true])['summary'];
+    $summary = runStrategy(conversionRetiree(), 'none', ['heir_is_charity' => true], rates: ['growth_rate' => 5])['summary'];
 
     expect($summary['heir_tax'])->toEqual(0)
         ->and($summary['gains_tax'])->toBeGreaterThan(0)
@@ -608,11 +629,11 @@ it('builds on the projection its column names, and on the flows as entered when 
         ->and($onScenario['assumptions']['scenario_name'])->toBe('Optimistic');
 });
 
-it('takes its inflation rate from the strategy, then the projection, then the profile', function () {
+it('takes its inflation rate from the tab, then the projection, then the profile', function () {
     $user = conversionRetiree();
     $scenario = Scenario::factory()->create(['user_id' => $user->id, 'bracket_inflation_rate' => 3]);
 
-    expect(runStrategy($user, 'none', ['inflation_rate' => 4], $scenario)['assumptions']['inflation_rate'])->toEqual(4)
+    expect(runStrategy($user, 'none', on: $scenario, rates: ['inflation_rate' => 4])['assumptions']['inflation_rate'])->toEqual(4)
         ->and(runStrategy($user, 'none', on: $scenario)['assumptions']['inflation_rate'])->toEqual(3)
         ->and(runStrategy($user, 'none')['assumptions']['inflation_rate'])->toEqual(0);
 });
@@ -623,7 +644,7 @@ it('takes its inflation rate from the strategy, then the projection, then the pr
  * $50,400 today is $61,262 after four years at 5%.
  */
 it('reports each year in its own dollars, against bracket lines that rise with inflation', function () {
-    $plan = runStrategy(conversionRetiree(), 'fill_bracket', ['fill_rate' => 12, 'inflation_rate' => 5]);
+    $plan = runStrategy(conversionRetiree(), 'fill_bracket', ['fill_rate' => 12], rates: ['inflation_rate' => 5]);
 
     expect(atAge($plan, 68)['bracket_lines'][1])->toEqual(50_400)
         ->and(atAge($plan, 68)['taxable_income'])->toEqual(50_400)
@@ -638,7 +659,8 @@ it('reports each year in its own dollars, against bracket lines that rise with i
  */
 it('reports today\'s dollars when asked, so the same bracket is filled to the same line every year', function () {
     $user = conversionRetiree();
-    $strategy = ConversionStrategy::factory()->reported()->ofKind('fill_bracket', ['growth_rate' => 0, 'fill_rate' => 12, 'inflation_rate' => 5])->create(['user_id' => $user->id]);
+    setConversionRates($user, ['inflation_rate' => 5, 'growth_rate' => 0]);
+    $strategy = ConversionStrategy::factory()->reported()->ofKind('fill_bracket', ['fill_rate' => 12])->create(['user_id' => $user->id]);
 
     $board = app(ConversionBoard::class);
     ['world' => $world, 'years' => $years] = $board->context($user);
@@ -658,7 +680,7 @@ it('carries the charitable distribution limit beside each year from 70½, rising
     $user = conversionRetiree();
     Profile::query()->onlyOwnedBy($user)->sole()->update(['birth_date' => $born]);
 
-    $strategy = runStrategy($user, 'none', ['inflation_rate' => 10]);
+    $strategy = runStrategy($user, 'none', rates: ['inflation_rate' => 10]);
 
     expect(atAge($strategy, $from - 1)['qcd_limit'])->toBeNull()
         // $111,000 today, two years or three on at 10%.
@@ -676,14 +698,14 @@ it('carries the profile\'s own charitable distribution limit when it has one', f
     expect(atAge(runStrategy($user, 'none'), 75)['qcd_limit'])->toEqual(40_000);
 });
 
-it('grows the balances at the fleet\'s own rate unless the strategy names one', function () {
+it('grows the balances at the fleet\'s own rate unless the tab names one', function () {
     $user = conversionRetiree();
     Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
 
     $own = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
 
     expect(collect(app(ConversionBoard::class)->for($user)['report'])->firstWhere('strategy_id', $own->id)['assumptions']['growth_rate'])->toEqual(6)
-        ->and(runStrategy($user, 'none', ['growth_rate' => 2])['assumptions']['growth_rate'])->toEqual(2);
+        ->and(runStrategy($user, 'none', rates: ['growth_rate' => 2])['assumptions']['growth_rate'])->toEqual(2);
 });
 
 it('grows each bucket at its own holdings\' rate', function () {
@@ -691,7 +713,7 @@ it('grows each bucket at its own holdings\' rate', function () {
     Holding::query()->onlyOwnedBy($user)->where('type', 'retirement')->update(['annual_rate' => 8]);
     Holding::query()->onlyOwnedBy($user)->where('type', 'brokerage')->update(['annual_rate' => 2]);
 
-    $plan = runStrategy($user, 'none', ['growth_rate' => null]);
+    $plan = runStrategy($user, 'none', rates: ['growth_rate' => null]);
 
     expect(atAge($plan, 68)['traditional'])->toEqual(1_080_000)
         ->and(atAge($plan, 68)['taxable'])->toEqual(2_040_000)
@@ -795,8 +817,6 @@ function strategyPayload(array $overrides = []): array
         'fill_rate' => 22,
         'tax_payment' => 'outside',
         'tax_outside_amount' => null,
-        'inflation_rate' => null,
-        'growth_rate' => null,
         'heir_is_charity' => false,
         'heir_income' => 90_000,
         ...$overrides,
@@ -863,12 +883,46 @@ it('refuses a strategy it could not run', function (array $overrides, string $fi
     'a kind it does not know' => [['kind' => 'backdoor'], 'kind'],
     'a bracket that is not on the table' => [['fill_rate' => 15], 'fill_rate'],
     'a window entered back to front' => [['convert_from_age' => 72, 'convert_until_age' => 65], 'convert_until_age'],
-    'inflation off the scale' => [['inflation_rate' => 40], 'inflation_rate'],
     'a way of paying the tax it does not know' => [['tax_payment' => 'later'], 'tax_payment'],
     'a split with no amount' => [['tax_payment' => 'percent'], 'tax_outside_amount'],
     'a fixed amount with no amount' => [['kind' => 'fixed'], 'conversion_amount'],
     'a fixed amount of nothing' => [['kind' => 'fixed', 'conversion_amount' => 0], 'conversion_amount'],
     'more than all of the tax from outside' => [['tax_payment' => 'percent', 'tax_outside_amount' => 150], 'tax_outside_amount'],
+]);
+
+// The tab's rates
+
+it('runs every strategy at the tab\'s inflation and growth, and follows the fallbacks again once they are cleared', function () {
+    $user = conversionRetiree();
+    Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
+    ConversionStrategy::factory()->reported()->ofKind('none')->create(['user_id' => $user->id]);
+    ConversionStrategy::factory()->reported()->ofKind('even')->create(['user_id' => $user->id]);
+
+    $assumed = fn (): array => collect(app(ConversionBoard::class)->for($user)['report'])
+        ->map(fn (array $column): array => [$column['assumptions']['inflation_rate'], $column['assumptions']['growth_rate']])
+        ->all();
+
+    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), ['inflation_rate' => 4, 'growth_rate' => 3])->assertSessionHasNoErrors();
+
+    expect(Profile::query()->onlyOwnedBy($user)->sole()->only(['conversion_inflation_rate', 'conversion_growth_rate']))->toBe(['conversion_inflation_rate' => 4.0, 'conversion_growth_rate' => 3.0])
+        ->and($assumed())->toEqual([[4, 3], [4, 3]]);
+
+    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), ['inflation_rate' => null, 'growth_rate' => null])->assertSessionHasNoErrors();
+
+    // The profile's inflation, and the holdings' own growth.
+    expect($assumed())->toEqual([[0, 6], [0, 6]]);
+});
+
+it('refuses rates off the scale', function (array $payload, string $field) {
+    $user = conversionRetiree();
+
+    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), $payload)->assertSessionHasErrors($field);
+
+    expect(Profile::query()->onlyOwnedBy($user)->sole()->conversion_inflation_rate)->toBeNull();
+})->with([
+    'inflation off the scale' => [['inflation_rate' => 40, 'growth_rate' => null], 'inflation_rate'],
+    'growth off the scale' => [['inflation_rate' => 3, 'growth_rate' => 50], 'growth_rate'],
+    'inflation that is not a number' => [['inflation_rate' => 'high', 'growth_rate' => null], 'inflation_rate'],
 ]);
 
 it('hides another user\'s strategy behind a 404', function (string $method, string $route) {
@@ -903,7 +957,7 @@ it('converts no more in a year set by hand than is left to convert', function ()
 });
 
 it('holds an amount set by hand in today\'s dollars', function () {
-    $plan = runStrategy(conversionRetiree(), 'none', ['inflation_rate' => 10, 'overrides' => [2027 => ['conversion' => 50_000, 'withheld' => 1_000]]]);
+    $plan = runStrategy(conversionRetiree(), 'none', ['overrides' => [2027 => ['conversion' => 50_000, 'withheld' => 1_000]]], rates: ['inflation_rate' => 10]);
 
     expect(atAge($plan, 69))->toMatchArray(['conversion' => 55_000.0, 'conversion_tax_withheld' => 1_100.0])
         ->and(collect($plan['today']['rows'])->firstWhere('age', 69))->toMatchArray(['conversion' => 50_000.0, 'conversion_tax_withheld' => 1_000.0]);
@@ -993,7 +1047,7 @@ it('previews what settings would convert each year, in today\'s dollars, without
     $user = conversionRetiree();
 
     $rows = $this->actingAs($user)
-        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['kind' => 'fixed', 'conversion_amount' => 300_000, 'growth_rate' => 0, 'overrides' => [2027 => ['conversion' => 50_000, 'withheld' => 1_000]]]))
+        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['kind' => 'fixed', 'conversion_amount' => 300_000, 'overrides' => [2027 => ['conversion' => 50_000, 'withheld' => 1_000]]]))
         ->assertOk()
         ->json('rows');
 
@@ -1011,7 +1065,7 @@ it('previews on the projection asked for', function () {
     ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 60_000]]);
 
     $converted = fn (?int $scenarioId): float => $this->actingAs($user)
-        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['tax_payment' => 'conversion', 'growth_rate' => 0, 'scenario_id' => $scenarioId]))
+        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['tax_payment' => 'conversion', 'scenario_id' => $scenarioId]))
         ->assertOk()
         ->json('rows.0.conversion');
 

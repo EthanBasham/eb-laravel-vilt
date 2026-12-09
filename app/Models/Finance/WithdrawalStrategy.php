@@ -13,15 +13,16 @@ use Database\Factories\Finance\WithdrawalStrategyFactory;
 
 /**
  * One way of drawing the retirement accounts down: the order the buckets are
- * emptied in, what a year sets out to spend, and the assumptions it is run
- * under.
+ * emptied in, what a year sets out to spend, and the projection it is run on.
+ * The inflation and growth it is run under are the tab's, on the profile, so
+ * every strategy compared assumes the same.
  *
  * Settings only; the figures are worked out by WithdrawalBoard.
  *
  * @property-read string $kind_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'scenario_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent', 'inflation_rate', 'growth_rate'])]
+#[Fillable(['user_id', 'scenario_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent'])]
 class WithdrawalStrategy extends OwnedModel
 {
     /** @use HasFactory<WithdrawalStrategyFactory> */
@@ -49,8 +50,6 @@ class WithdrawalStrategy extends OwnedModel
             'fill_rate' => 'float',
             'spending_amount' => 'float',
             'spending_percent' => 'float',
-            'inflation_rate' => 'float',
-            'growth_rate' => 'float',
         ];
     }
 
@@ -94,8 +93,6 @@ class WithdrawalStrategy extends OwnedModel
             'spending_rule' => $this->spending_rule,
             'spending_amount' => $this->spending_amount,
             'spending_percent' => $this->spending_percent,
-            'inflation_rate' => $this->inflation_rate,
-            'growth_rate' => $this->growth_rate,
         ]);
     }
 

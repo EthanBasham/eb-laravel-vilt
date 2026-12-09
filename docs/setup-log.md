@@ -5366,3 +5366,47 @@ another person's real data.
 - Before running it, confirmed both sides were at the same 65 migrations and backed up local to
   `~/backups/eb-laravel-vilt/local-20261209-120604.dump`. Afterwards, the row counts for user 1
   matched production across the finance and WoT tables.
+
+## 2026-12-09 — Roth conversions: inflation and growth move from each strategy to the tab
+
+The conversion strategy form's "Assume" fields (inflation and growth) are gone. The tab now has one
+inflation rate and one growth rate, set beside the dollars switch, and every column of the report
+runs at them.
+
+- **Why:** the report exists to compare strategies. With rates on each strategy, two columns could
+  differ because of what they assumed rather than what they did.
+- **Stored on the profile.** The values live in the new nullable columns
+  `fin_profiles.conversion_inflation_rate` and `conversion_growth_rate` (migration
+  `move_conversion_rates_to_fin_profiles`, which also drops the two columns from
+  `fin_conversion_strategies`). The profile was chosen because `ConversionBoard::world()` already
+  reads it, `Profile::saveFor()` already does the write, `GuestFleet` copies the row column for
+  column, and the Monte Carlo fingerprint hashes every profile column, so changing a rate marks a
+  stored background run as out of date without any extra code.
+- **Blanks fall back as before:** inflation to the projection's `bracket_inflation_rate` and then
+  the profile's `inflation_rate`; growth to each bucket's own holdings.
+- **No data lost.** Before dropping the columns, I checked every strategy for every user, both
+  locally and in production: none had either rate set.
+- Written with `PUT /finance/retirement/rates` (`ConversionRatesController`,
+  `SaveConversionRatesRequest`). The inputs save as soon as they change.
+- The Withdrawals tab still has its own rate fields on each strategy; this change didn't touch it.
+
+## 2026-12-09 — Withdrawals: inflation and growth move to the tab too
+
+The same change as the Roth tab's entry above, now on the Withdrawals tab. Each withdrawal strategy
+loses its Inflation and Growth fields, and the tab gets one pair, shown in a row below the tabs.
+
+- **A separate pair.** The new nullable columns are `fin_profiles.withdrawal_inflation_rate` and
+  `withdrawal_growth_rate` (migration `move_withdrawal_rates_to_fin_profiles`, which also drops the
+  two columns from `fin_withdrawal_strategies`). They are separate from the Roth tab's pair, so
+  changing one tab doesn't silently change the other's results.
+- **Blank inflation still follows the strategy's projection.** A withdrawal strategy still names
+  its own projection, so a blank inflation follows that projection's rate and then the profile's.
+  A blank growth uses each bucket's own holdings, as before.
+- **One endpoint for both tabs.** The Roth tab's endpoint was renamed before it was ever committed:
+  `ConversionRatesController` became `RetirementRatesController`, and `SaveConversionRatesRequest`
+  became `SaveRetirementRatesRequest`. The route is now `PUT /finance/retirement/rates/{tab}`, and
+  it accepts only `conversions` and `withdrawals`.
+- **One shared component.** The inputs are `resources/js/finance/Components/RetirementRates.vue`,
+  used by both pages.
+- **No data lost.** Before dropping the columns, I checked every withdrawal strategy, both locally
+  and in production: none had either rate set.

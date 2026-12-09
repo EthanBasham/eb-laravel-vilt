@@ -1,10 +1,12 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
 import { IconCopy, IconPencil, IconPlus, IconSparkles, IconTrash } from '@tabler/icons-vue';
+import { computed } from 'vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
+import RetirementRates from '../Components/RetirementRates.vue';
 import RetirementTabs from '../Components/RetirementTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
@@ -23,6 +25,10 @@ const props = defineProps({
     profile: Object,
     balances: Object,
     growth_rate: Number,
+    // { inflation_rate, growth_rate }: the tab's own, which every strategy
+    // is run under. Null follows each strategy's projection's inflation, or
+    // each bucket's own holdings' growth.
+    rates: Object,
     tax_year: Number,
     kinds: Object,
     spending_rules: Object,
@@ -34,6 +40,10 @@ const props = defineProps({
 });
 
 const { form, build, edit, selectedId, selectedIndex, selected, lines } = useStrategyBoard(() => props.strategies);
+
+// What a blank inflation follows: one figure when every projection agrees
+// with the profile, otherwise the projections each have their own.
+const ownInflation = computed(() => props.scenarios.some((scenario) => scenario.bracket_inflation_rate !== null));
 
 const addStarters = () => router.post('/finance/retirement/withdrawals/strategies/starters', {}, { preserveScroll: true });
 const duplicate = (strategy) => router.post(`/finance/retirement/withdrawals/strategies/${strategy.id}/duplicate`, {}, { preserveScroll: true });
@@ -95,6 +105,15 @@ const assumptions = (strategy) => [
         </template>
 
         <RetirementTabs current="withdrawals" />
+
+        <!-- Below the tabs rather than in the page header: these belong to this tab alone. -->
+        <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <RetirementRates
+                tab="withdrawals" :rates="rates" :growth-rate="growth_rate"
+                :inflation-placeholder="ownInflation ? 'Projection' : String(profile.inflation_rate)"
+                :inflation-hint="`Raises prices, tax brackets and IRMAA tiers each year. Blank follows ${ownInflation ? 'each strategy\'s projection, or your profile\'s' : 'your profile\'s'} ${profile.inflation_rate}%.`"
+            />
+        </div>
 
         <div class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -236,7 +255,7 @@ const assumptions = (strategy) => [
 
         <WithdrawalStrategyForm
             :open="form.open" :strategy="form.strategy" :kinds="kinds" :spending-rules="spending_rules" :fill-rates="fill_rates" :scenarios="scenarios"
-            :profile="profile" :growth-rate="growth_rate" :balance="balances.total" :default-amount="default_spending_amount" :default-percent="default_percent" @close="form.open = false"
+            :balance="balances.total" :default-amount="default_spending_amount" :default-percent="default_percent" @close="form.open = false"
         />
     </FinShell>
 </template>

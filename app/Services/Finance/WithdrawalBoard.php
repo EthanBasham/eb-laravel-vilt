@@ -91,6 +91,13 @@ class WithdrawalBoard
             ],
             'balances' => [...$world['balances'], 'total' => $total],
             'growth_rate' => $world['growth_rate'],
+            // The tab's own inflation and growth, which every strategy is run
+            // under. Null follows each strategy's projection's inflation, or
+            // each bucket's own holdings' growth.
+            'rates' => [
+                'inflation_rate' => $profile->withdrawal_inflation_rate,
+                'growth_rate' => $profile->withdrawal_growth_rate,
+            ],
             'tax_year' => (int) config('finance.tax.year'),
             'kinds' => config('finance.withdrawal_strategies'),
             'spending_rules' => config('finance.spending_rules'),
@@ -118,9 +125,12 @@ class WithdrawalBoard
     {
         ['status' => $status, 'ages' => $ages, 'federal' => $federal, 'tax_on' => $taxOn, 'divisors' => $divisors] = $world;
 
-        $inflationRate = $strategy->inflation_rate ?? $strategy->scenario?->bracket_inflation_rate ?? $world['profile']->inflation_rate;
-        $growthRates = $strategy->growth_rate !== null
-            ? array_fill_keys(['deferred', 'free', 'taxable'], $strategy->growth_rate)
+        // The tab's own rates, the same for every strategy, so the comparison
+        // is of what the strategies do rather than what each assumes.
+        $profile = $world['profile'];
+        $inflationRate = $profile->withdrawal_inflation_rate ?? $strategy->scenario?->bracket_inflation_rate ?? $profile->inflation_rate;
+        $growthRates = $profile->withdrawal_growth_rate !== null
+            ? array_fill_keys(['deferred', 'free', 'taxable'], $profile->withdrawal_growth_rate)
             : $world['growth_rates'];
         $growth = array_map(fn (float $rate): float => 1 + max(-95.0, $rate) / 100, $growthRates);
         $kind = config("finance.withdrawal_strategies.{$strategy->kind}") ?? config('finance.withdrawal_strategies.conventional');
@@ -301,7 +311,7 @@ class WithdrawalBoard
             // The settings as they were resolved, blanks filled in.
             'assumptions' => [
                 'inflation_rate' => $inflationRate,
-                'growth_rate' => $strategy->growth_rate ?? $world['growth_rate'],
+                'growth_rate' => $profile->withdrawal_growth_rate ?? $world['growth_rate'],
                 'scenario_name' => $strategy->scenario?->name,
             ],
             'rows' => $rows,

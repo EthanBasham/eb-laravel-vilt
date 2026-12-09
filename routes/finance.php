@@ -16,6 +16,7 @@ use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RealityController;
 use App\Http\Controllers\Finance\RetirementController;
+use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\ScenarioController;
 use App\Http\Controllers\Finance\ScenarioFlowController;
 use App\Http\Controllers\Finance\ScenarioHoldingController;
@@ -110,6 +111,8 @@ Route::post('/retirement/withdrawals/strategies/starters', [WithdrawalStrategyCo
 Route::patch('/retirement/withdrawals/strategies/{strategy}', [WithdrawalStrategyController::class, 'update'])->name('retirement.withdrawals.update');
 Route::post('/retirement/withdrawals/strategies/{strategy}/duplicate', [WithdrawalStrategyController::class, 'duplicate'])->name('retirement.withdrawals.duplicate');
 Route::delete('/retirement/withdrawals/strategies/{strategy}', [WithdrawalStrategyController::class, 'destroy'])->name('retirement.withdrawals.destroy');
+// The inflation and growth every strategy on a tab is run under.
+Route::put('/retirement/rates/{tab}', [RetirementRatesController::class, 'update'])->whereIn('tab', ['conversions', 'withdrawals'])->name('retirement.rates.update');
 Route::post('/retirement/strategies', [ConversionStrategyController::class, 'store'])->name('retirement.strategies.store');
 Route::post('/retirement/strategies/preview', [ConversionStrategyController::class, 'preview'])->name('retirement.strategies.preview');
 Route::post('/retirement/strategies/starters', [ConversionStrategyController::class, 'storeStarters'])->name('retirement.strategies.starters');

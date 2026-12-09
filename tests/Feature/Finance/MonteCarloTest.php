@@ -244,6 +244,21 @@ it('keeps a background run\'s results, and says when they no longer describe the
             ->where('monte_carlo.results.runs', 20)));
 });
 
+it('says a background run no longer describes the strategies once the tab\'s rates change', function () {
+    config(['finance.monte_carlo.page_limit' => 10]);
+    $user = monteCarloRetiree();
+    ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+    MonteCarloRun::factory()->create(['user_id' => $user->id, 'runs' => 20]);
+
+    $this->actingAs($user)->post(route('finance.retirement.monte-carlo.run'));
+    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), ['inflation_rate' => 4, 'growth_rate' => null]);
+
+    $this->actingAs($user)->get(route('finance.retirement'))
+        ->assertInertia(fn ($page) => $page->loadDeferredProps(fn ($reload) => $reload
+            ->where('monte_carlo.status', 'done')
+            ->where('monte_carlo.is_current', false)));
+});
+
 it('draws a new set of markets on request', function () {
     $user = monteCarloRetiree();
 

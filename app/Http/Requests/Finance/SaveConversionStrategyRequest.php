@@ -58,8 +58,6 @@ class SaveConversionStrategyRequest extends FinanceRequest
             'overrides.*' => ['array:conversion,withheld'],
             'overrides.*.conversion' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'overrides.*.withheld' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
-            'inflation_rate' => ['nullable', 'numeric', 'between:-5,15'],
-            'growth_rate' => ['nullable', 'numeric', 'between:-10,20'],
             'heir_is_charity' => ['required', 'boolean'],
             'heir_income' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
         ];

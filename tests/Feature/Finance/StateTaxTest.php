@@ -186,7 +186,7 @@ it('counts state tax in the retirement strategizer', function () {
     Holding::factory()->ofType('brokerage')->create(['user_id' => $user->id, 'balance' => 100_000, 'annual_rate' => 0]);
 
     // Withheld from the conversion: there is no income to pay it from.
-    ConversionStrategy::factory()->reported()->ofKind('fill_bracket', ['growth_rate' => 0, 'tax_payment' => 'conversion'])->create(['user_id' => $user->id]);
+    ConversionStrategy::factory()->reported()->ofKind('fill_bracket', ['tax_payment' => 'conversion'])->create(['user_id' => $user->id]);
 
     $filled = fn (): array => app(ConversionBoard::class)->for($user)['report'][0];
 

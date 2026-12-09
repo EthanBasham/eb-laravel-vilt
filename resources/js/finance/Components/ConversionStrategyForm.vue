@@ -10,6 +10,9 @@ import { numberOrNull } from '../lib/input';
 /**
  * Build or edit one conversion strategy.
  *
+ * The inflation and growth it is run under are not its own: they are the
+ * tab's, set beside the dollars switch, so every strategy assumes the same.
+ *
  * Most fields may be left blank, and a blank is a real answer — "follow the
  * projection", "use the usual window" — so each shows what it falls back to
  * as its placeholder rather than making the fallback up as a value.
@@ -38,7 +41,6 @@ const props = defineProps({
     defaults: { type: Object, required: true },
     scenarios: { type: Array, required: true },
     profile: { type: Object, required: true },
-    growthRate: { type: Number, required: true },
     // What a new strategy's heir is taken to earn.
     heirIncome: { type: Number, required: true },
     // What a fixed-amount strategy converts a year until given its own.
@@ -60,8 +62,6 @@ const blank = {
     tax_outside_amount: null,
     // The years set by hand: { 2031: { conversion: 50000, withheld: null } }.
     overrides: {},
-    inflation_rate: null,
-    growth_rate: null,
     heir_is_charity: false,
     heir_income: props.heirIncome,
 };
@@ -313,18 +313,6 @@ const save = () => {
                         <input v-model.number="form.tax_outside_amount" type="number" min="0" :max="payment.amount === 'percent' ? 100 : null" :step="payment.amount === 'dollars' ? 100 : 1" required>
                     </Field>
                 </div>
-
-                <fieldset>
-                    <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Assume</legend>
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        <Field label="Inflation" suffix="% / yr" hint="Adjusts brackets and IRMAA tiers. Blank follows each projection it is run on." :error="form.errors.inflation_rate">
-                            <input v-model.number="form.inflation_rate" type="number" min="-5" max="15" step="0.1" :placeholder="String(profile.inflation_rate)">
-                        </Field>
-                        <Field label="Growth" suffix="% / yr" hint="Override projected rates" :error="form.errors.growth_rate">
-                            <input v-model.number="form.growth_rate" type="number" min="-10" max="20" step="0.1" :placeholder="String(growthRate)">
-                        </Field>
-                    </div>
-                </fieldset>
 
                 <fieldset>
                     <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Who inherits what is left</legend>

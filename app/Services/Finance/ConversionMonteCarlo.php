@@ -16,14 +16,15 @@ use Random\Randomizer;
  * run through many random markets instead of one steady one: how often each
  * lasts, and the spread of what it leaves.
  *
- * Each market is a path of yearly returns and yearly inflation. A strategy's
- * own growth and inflation rates are the averages; the user's two volatility
- * settings are the standard deviations either side, drawn from a normal
- * distribution — the plain "average plus volatility" model, which ignores
- * fat tails and the way bad years cluster.
+ * Each market is a path of yearly returns and yearly inflation. A column's
+ * growth and inflation rates (ConversionBoard::growthRate()/inflationRate():
+ * the tab's own, or its projection's and holdings') are the averages; the
+ * user's two volatility settings are the standard deviations either side,
+ * drawn from a normal distribution — the plain "average plus volatility"
+ * model, which ignores fat tails and the way bad years cluster.
  *
  * Every strategy runs through the *same* markets: the random draws are made
- * once, as standard scores, and each strategy scales them by its own rates.
+ * once, as standard scores, and each column scales them by its own rates.
  * So a difference between two strategies is the strategy, not the luck of
  * the draw — which is what makes "beats no conversion in 68% of markets"
  * mean something. The draws are seeded, so the same settings give the same
@@ -163,7 +164,7 @@ class ConversionMonteCarlo
         $outcomes = [];
 
         foreach ($entries as $entry) {
-            $inflation = $this->board->inflationRate($entry->strategy, $world, $entry->scenario);
+            $inflation = $this->board->inflationRate($world, $entry->scenario);
 
             foreach ($draws as $run => [$returnScores, $inflationScores]) {
                 $path = [
@@ -315,7 +316,7 @@ class ConversionMonteCarlo
             $settings->only(['runs', 'return_volatility', 'inflation_volatility', 'seed']),
             collect($world)->except(['profile', 'federal', 'tax_on'])->all(),
             collect($world['profile']->getAttributes())->except(['id', 'created_at', 'updated_at'])->all(),
-            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($entry->strategy, $world, $entry->scenario)])->all(),
+            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($world, $entry->scenario)])->all(),
             $years,
             now()->year,
         ]));

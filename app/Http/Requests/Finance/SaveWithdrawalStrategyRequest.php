@@ -30,8 +30,6 @@ class SaveWithdrawalStrategyRequest extends FinanceRequest
             // balance, by the rule. The projection rule reads neither.
             'spending_amount' => ['nullable', 'required_if:spending_rule,fixed', 'numeric', 'min:0', 'max:999999999'],
             'spending_percent' => ['nullable', 'required_if:spending_rule,percent', 'numeric', 'between:0,100'],
-            'inflation_rate' => ['nullable', 'numeric', 'between:-5,15'],
-            'growth_rate' => ['nullable', 'numeric', 'between:-10,20'],
         ];
     }
 

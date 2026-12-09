@@ -35,7 +35,7 @@ use Closure;
  *  - Each year's income and expenses come from the projection
  *    (ScenarioBoard), before tax. The RMD, any conversion and any traditional
  *    withdrawal are added as ordinary income, and the year is taxed whole by
- *    TaxCalculator::flowTaxFor() on tables raised by the strategy's inflation
+ *    TaxCalculator::flowTaxFor() on tables raised by the column's inflation
  *    rate.
  *  - A conversion's tax paid "from outside" is paid from the year's own
  *    surplus — income less expenses, other tax, IRMAA and, while working,
@@ -140,6 +140,13 @@ class ConversionBoard
             ],
             'balances' => $world['balances'],
             'growth_rate' => $world['growth_rate'],
+            // The tab's own inflation and growth, which every column is run
+            // under. Null follows each projection's inflation, or each
+            // bucket's own holdings' growth.
+            'rates' => [
+                'inflation_rate' => $profile->conversion_inflation_rate,
+                'growth_rate' => $profile->conversion_growth_rate,
+            ],
             'tax_year' => (int) config('finance.tax.year'),
             'kinds' => config('finance.conversion_strategies'),
             'fill_rates' => config('finance.conversion_fill_rates'),
@@ -326,7 +333,7 @@ class ConversionBoard
      *
      * @param  array<string, mixed>  $world  What for() worked out once: the profile, ages, opening balances, contributions and tax tables.
      * @param  array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>}>  $years  The projection, keyed by year.
-     * @param  array{shocks: list<float>, inflation: list<float>}|null  $path  One market: for each year of the plan, in order, how many points the return lands above or below each bucket's average, and the inflation rate (percent). Null is the steady market the strategy's own rates describe.
+     * @param  array{shocks: list<float>, inflation: list<float>}|null  $path  One market: for each year of the plan, in order, how many points the return lands above or below each bucket's average, and the inflation rate (percent). Null is the steady market the tab's rates describe.
      * @param  bool  $inTodaysDollars  Deflate every figure to today's prices, rather than leave each in its own year's.
      * @param  Scenario|null  $scenario  The projection `$years` came from, for its name and its inflation rate. Null is the flows as entered.
      * @return array{assumptions: array<string, mixed>, rows: list<array<string, float|int|null>>, summary: array<string, float|int|null>}
@@ -335,8 +342,8 @@ class ConversionBoard
     {
         ['status' => $status, 'ages' => $ages, 'federal' => $federal, 'tax_on' => $taxOn, 'divisors' => $divisors] = $world;
 
-        $inflationRate = $this->inflationRate($strategy, $world, $scenario);
-        $growthRates = $this->bucketRates($strategy, $world);
+        $inflationRate = $this->inflationRate($world, $scenario);
+        $growthRates = $this->bucketRates($world);
         $window = $this->window($strategy->kind, $strategy->convert_from_age, $strategy->convert_until_age, $ages);
         // Read once: the cast decodes it afresh each time it is asked for.
         $overrides = $strategy->overrides ?? [];
@@ -426,7 +433,7 @@ class ConversionBoard
             }
 
             // The tiers this year's income will be read against, two years
-            // on, as far as the strategy's inflation rate can tell.
+            // on, as far as the column's inflation rate can tell.
             $irmaaIndex = $index * (1 + $inflationRate / 100) ** self::IRMAA_LOOKBACK;
 
             // Everything from the retirement accounts is ordinary income.
@@ -668,7 +675,7 @@ class ConversionBoard
             // The settings as they were resolved, blanks filled in.
             'assumptions' => [
                 'inflation_rate' => $inflationRate,
-                'growth_rate' => $this->growthRate($strategy, $world),
+                'growth_rate' => $this->growthRate($world),
                 'scenario_name' => $scenario?->name,
                 'convert_from_age' => $window[0] ?? null,
                 'convert_until_age' => $window[1] ?? null,
@@ -770,38 +777,42 @@ class ConversionBoard
     }
 
     /**
-     * The strategy's own inflation rate, then its projection's, then the
-     * profile's: the average a Monte Carlo market varies around.
+     * The tab's own inflation rate, then the projection's, then the
+     * profile's: the average a Monte Carlo market varies around. The same
+     * for every strategy, so the report compares what they do rather than
+     * what they assume.
      *
      * @param  array<string, mixed>  $world
      */
-    public function inflationRate(ConversionStrategy $strategy, array $world, ?Scenario $scenario = null): float
+    public function inflationRate(array $world, ?Scenario $scenario = null): float
     {
-        return $strategy->inflation_rate ?? $scenario?->bracket_inflation_rate ?? $world['profile']->inflation_rate;
+        return $world['profile']->conversion_inflation_rate ?? $scenario?->bracket_inflation_rate ?? $world['profile']->inflation_rate;
     }
 
     /**
-     * The strategy's own growth rate, or the fleet's: the one figure the page
-     * shows for it.
+     * The tab's own growth rate, or the fleet's: the one figure the page
+     * shows for a column.
      *
      * @param  array<string, mixed>  $world
      */
-    public function growthRate(ConversionStrategy $strategy, array $world): float
+    public function growthRate(array $world): float
     {
-        return $strategy->growth_rate ?? $world['growth_rate'];
+        return $world['profile']->conversion_growth_rate ?? $world['growth_rate'];
     }
 
     /**
-     * What each bucket grows at: the strategy's own rate for all three when
-     * it has one, otherwise each bucket's own holdings'.
+     * What each bucket grows at: the tab's own rate for all three when it
+     * has one, otherwise each bucket's own holdings'.
      *
      * @param  array<string, mixed>  $world
      * @return array{deferred: float, free: float, taxable: float}
      */
-    private function bucketRates(ConversionStrategy $strategy, array $world): array
+    private function bucketRates(array $world): array
     {
-        if ($strategy->growth_rate !== null) {
-            return array_fill_keys(['deferred', 'free', 'taxable'], $strategy->growth_rate);
+        $rate = $world['profile']->conversion_growth_rate;
+
+        if ($rate !== null) {
+            return array_fill_keys(['deferred', 'free', 'taxable'], $rate);
         }
 
         return $world['growth_rates'];
