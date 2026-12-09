@@ -156,6 +156,9 @@ const remove = (strategy) => {
 
 // The settings worth a line on the card, blanks left out.
 const details = (strategy) => {
+    // Converting nothing is what every other strategy is measured against.
+    if (strategy.kind === 'none') return 'Baseline';
+
     const kindOf = props.kinds[strategy.kind] ?? {};
     const from = strategy.convert_from_age;
     const until = strategy.convert_until_age;
@@ -222,16 +225,6 @@ const details = (strategy) => {
                     <div class="min-w-0">
                         <p class="truncate text-sm font-semibold text-fin-black" :title="strategy.label">{{ strategy.label }}</p>
                         <p v-if="details(strategy)" class="text-xs text-fin-grey-600">Specs: {{ details(strategy) }}</p>
-                        <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fin-grey-500">
-                            <template v-if="strategy.projections.length">
-                                In the report on
-                                <span v-for="id in strategy.projections" :key="id ?? 'none'" class="inline-flex items-center gap-1 text-fin-charcoal">
-                                    <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: projectionColor(id) }" aria-hidden="true" />
-                                    {{ projectionName(id) }}
-                                </span>
-                            </template>
-                            <template v-else>Not in the report</template>
-                        </p>
                     </div>
                 </div>
 
