@@ -5569,3 +5569,20 @@ How it's wired:
 - **Not modelled:**
   - In Monte Carlo, the Social Security amount excluded doesn't drift with a market's inflation.
   - Government pensions, which New York exempts in full, are treated like private pensions.
+
+## 2026-12-09 — A conversion's tax can be paid from taxable savings
+
+A new `tax_payment` option, `savings` ("From spare income, then taxable savings"), in
+`config('finance.conversion_tax_payments')`. No migration was needed, because the column is a
+string validated against the config keys.
+
+- **Why:** with `outside`, a conversion's tax came only from the year's spare income, and the
+  conversion was capped at what that income could pay. Nothing could model paying the tax from
+  nonqualified money already saved. Setting a year by hand avoided the cap, but no strategy could.
+- **How it works:**
+  - The year's spare income pays first, and taxable savings make up the rest.
+  - The cap becomes what the two can pay together. Traditional and Roth money never count toward
+    it.
+  - Selling the savings realises gains, taxed through the existing settle loop.
+  - That gains tax isn't in the cap, so a year that empties the savings may draw a little from
+    traditional to cover it. This is documented in `ConversionBoard`.

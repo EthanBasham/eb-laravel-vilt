@@ -298,7 +298,7 @@ const save = () => {
 
                 <div v-if="kind.ages" class="grid items-start gap-4 sm:grid-cols-3">
                     <div class="sm:col-span-2">
-                        <Field label="Pay the conversion's tax" hint="Spare income caps each conversion at what it can pay the tax on. Converted money has no cap, but less reaches the Roth." :error="form.errors.tax_payment">
+                        <Field label="Pay the conversion's tax" hint="Spare income caps each conversion at what it can pay the tax on; adding taxable savings raises the cap to what both can pay. Converted money has no cap, but less reaches the Roth." :error="form.errors.tax_payment">
                             <select v-model="form.tax_payment">
                                 <option v-for="(payment, key) in taxPayments" :key="key" :value="key">{{ payment.label }}</option>
                             </select>

@@ -39,8 +39,10 @@ use Closure;
  *    rate.
  *  - A conversion's tax paid "from outside" is paid from the year's own
  *    surplus — income less expenses, other tax, IRMAA and, while working,
- *    the year's contributions — and the conversion is capped at what that surplus can pay the tax on, so savings
- *    are never drawn down for it. A strategy may instead have some or all of
+ *    the year's contributions — and the conversion is capped at what that
+ *    surplus can pay the tax on, so savings are not drawn down for it. Paid
+ *    "from savings", taxable savings make up what the surplus cannot, and
+ *    the cap is what the two can pay together. A strategy may instead have some or all of
  *    the tax withheld from the converted money, which is not capped: then
  *    that much less reaches the Roth, and any part paid from outside is
  *    found like any other cost.
@@ -536,7 +538,7 @@ class ConversionBoard
             $pinnedConversion = isset($pinned['conversion']) ? (float) $pinned['conversion'] * $index : null;
             $pinnedWithheld = isset($pinned['withheld']) ? (float) $pinned['withheld'] * $index : null;
 
-            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $ordinary, $rmd, $gains, $gainShare, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
+            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
                 // The gain realised by what is sold from taxable savings.
                 $realised = $fromTaxable * $gainShare;
                 $taxWith = fn (float $extra): float => $taxOnYear($extra, $realised);
@@ -555,19 +557,28 @@ class ConversionBoard
                  * once its expenses, its other tax, any IRMAA and, while
                  * working, the year's contributions are met — and so is no
                  * bigger than that surplus can pay the tax on. Savings are
-                 * never drawn down to pay for a conversion, and a year with
-                 * nothing to spare converts nothing.
+                 * not drawn down to pay for it, and a year with nothing to
+                 * spare converts nothing.
+                 *
+                 * Paid from savings instead (`savings`), the surplus goes
+                 * first and taxable savings make up the rest, so the cap is
+                 * what the two can pay between them. Selling the savings
+                 * realises their gain, taxed like any other sale; that tax
+                 * is not in the cap, so a year that empties them may draw a
+                 * little from traditional to cover it. Traditional and Roth
+                 * money are never what the cap counts on.
                  *
                  * An amount set by hand is converted regardless, its tax
                  * found like any other shortfall. Tax set by hand to come
                  * out of the conversion is that much the surplus need not
                  * pay.
                  */
-                $paysFromSurplus = $strategy->tax_payment === 'outside' && $pinnedConversion === null;
+                $capped = in_array($strategy->tax_payment, ['outside', 'savings'], true) && $pinnedConversion === null;
 
-                if ($conversion > 0 && $paysFromSurplus) {
+                if ($conversion > 0 && $capped) {
                     $spare = $cashIncome + $rmd + $fromTraditional - $expenses - $taxWith($rmd + $fromTraditional) - $penaltyOn($fromTraditional) - $irmaa - $saving;
-                    $conversion = $this->affordable($conversion, $spare + ($pinnedWithheld ?? 0.0), fn (float $amount): float => $taxWith($rmd + $fromTraditional + $amount) - $taxWith($rmd + $fromTraditional));
+                    $savings = $strategy->tax_payment === 'savings' ? $taxable : 0.0;
+                    $conversion = $this->affordable($conversion, $spare + $savings + ($pinnedWithheld ?? 0.0), fn (float $amount): float => $taxWith($rmd + $fromTraditional + $amount) - $taxWith($rmd + $fromTraditional));
                 }
 
                 // The tax the conversion adds on top of everything else the

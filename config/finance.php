@@ -501,12 +501,16 @@ return [
      * Where the tax on a conversion is paid from. `outside` is the year's own
      * surplus — income less expenses, other tax and IRMAA — and caps the
      * conversion at what that surplus can pay the tax on; the whole of what
-     * is converted reaches the Roth. `conversion` takes the tax out of the converted money, so less
+     * is converted reaches the Roth. `savings` is the same surplus first and
+     * then taxable savings for the rest, capping the conversion at what the
+     * two can pay together: the way to model tax paid from nonqualified
+     * money already saved. `conversion` takes the tax out of the converted money, so less
      * reaches the Roth. The two split modes say how much comes from outside
      * (`amount` is what that figure is) and take the rest from the conversion.
      */
     'conversion_tax_payments' => [
         'outside' => ['label' => 'From the year\'s spare income (caps the conversion)', 'amount' => null],
+        'savings' => ['label' => 'From spare income, then taxable savings', 'amount' => null],
         'conversion' => ['label' => 'From the converted money itself', 'amount' => null],
         'percent' => ['label' => 'A percentage from outside, the rest from the conversion', 'amount' => 'percent'],
         'flat' => ['label' => 'A flat amount a year from outside, the rest from the conversion', 'amount' => 'dollars'],

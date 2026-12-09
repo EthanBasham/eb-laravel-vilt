@@ -396,6 +396,39 @@ it('converts at the start of the year and pays the tax at mid-year, whichever wa
 });
 
 /**
+ * $50,000 converted at 68 with no spare income to pay its tax from. Paid
+ * from spare income, nothing can be converted; paid from savings, the tax
+ * comes out of the brokerage and the whole $50,000 reaches the Roth. Growth
+ * is held at nothing, so the savings have no gain to tax on their sale.
+ */
+it('pays a conversion\'s tax out of taxable savings when the strategy says so', function () {
+    $settings = ['conversion_amount' => 50_000, 'convert_from_age' => 68, 'convert_until_age' => 68];
+
+    $fromSpare = atAge(runStrategy(conversionRetiree(brokerage: 100_000, spare: 0), 'fixed', [...$settings, 'tax_payment' => 'outside']), 68);
+    $fromSavings = atAge(runStrategy(conversionRetiree(brokerage: 100_000, spare: 0), 'fixed', [...$settings, 'tax_payment' => 'savings']), 68);
+
+    expect($fromSpare['conversion'])->toEqual(0)
+        ->and($fromSavings['conversion'])->toEqual(50_000)
+        ->and($fromSavings['tax'])->toBeGreaterThan(0)
+        ->and($fromSavings['conversion_tax_withheld'])->toEqual(0)
+        ->and($fromSavings['roth'])->toEqual(50_000)
+        ->and($fromSavings['taxable'])->toEqual(100_000 - $fromSavings['tax'])
+        ->and($fromSavings['withdrawal'])->toEqual(0);
+});
+
+/**
+ * With only $1,000 of savings, the conversion is cut back to what $1,000
+ * can pay the tax on, rather than selling traditional money to pay it.
+ */
+it('converts no more than spare income and savings can pay the tax on', function () {
+    $year = atAge(runStrategy(conversionRetiree(brokerage: 1_000, spare: 0), 'fixed', ['conversion_amount' => 50_000, 'convert_from_age' => 68, 'convert_until_age' => 68, 'tax_payment' => 'savings']), 68);
+
+    expect($year['conversion'])->toBeGreaterThan(0)->toBeLessThan(50_000)
+        ->and($year['tax'])->toBeLessThanOrEqual(1_000)
+        ->and($year['withdrawal'])->toEqual(0);
+});
+
+/**
  * The same one conversion of $68,550, and the same $5,800 of tax on it. What
  * differs is where the $5,800 comes from, and so how much reaches the Roth.
  */
@@ -957,8 +990,8 @@ it('adds, edits, copies and removes a strategy', function () {
     $strategy = ConversionStrategy::query()->onlyOwnedBy($user)->sole();
     expect($strategy->only(['name', 'kind', 'fill_rate', 'heir_income']))->toBe(['name' => 'Fill the 22%', 'kind' => 'fill_bracket', 'fill_rate' => 22.0, 'heir_income' => 90000.0]);
 
-    $this->actingAs($user)->patch(route('finance.retirement.strategies.update', $strategy), strategyPayload(['name' => 'Fill the 24%', 'fill_rate' => 24, 'heir_is_charity' => true]))->assertSessionHasNoErrors();
-    expect($strategy->fresh()->only(['name', 'fill_rate', 'heir_is_charity']))->toBe(['name' => 'Fill the 24%', 'fill_rate' => 24.0, 'heir_is_charity' => true]);
+    $this->actingAs($user)->patch(route('finance.retirement.strategies.update', $strategy), strategyPayload(['name' => 'Fill the 24%', 'fill_rate' => 24, 'heir_is_charity' => true, 'tax_payment' => 'savings']))->assertSessionHasNoErrors();
+    expect($strategy->fresh()->only(['name', 'fill_rate', 'heir_is_charity', 'tax_payment']))->toBe(['name' => 'Fill the 24%', 'fill_rate' => 24.0, 'heir_is_charity' => true, 'tax_payment' => 'savings']);
 
     $this->actingAs($user)->post(route('finance.retirement.strategies.duplicate', $strategy));
     expect(ConversionStrategy::query()->onlyOwnedBy($user)->where('name', 'Fill the 24% copy')->sole()->fill_rate)->toBe(24.0);
