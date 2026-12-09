@@ -119,6 +119,7 @@ Route::post('/retirement/strategies/starters', [ConversionStrategyController::cl
 // The report's columns, each a strategy on one projection. On the report as
 // a whole, PUT replaces it and DELETE empties it; POST adds a strategy's
 // columns and DELETE with an entry takes one out.
+Route::get('/retirement/report.csv', [ConversionReportController::class, 'export'])->name('retirement.report.export');
 Route::post('/retirement/report', [ConversionReportController::class, 'store'])->name('retirement.report.store');
 Route::put('/retirement/report', [ConversionReportController::class, 'replace'])->name('retirement.report.replace');
 Route::delete('/retirement/report', [ConversionReportController::class, 'clear'])->name('retirement.report.clear');

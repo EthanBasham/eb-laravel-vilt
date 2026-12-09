@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Finance;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\AddToReportRequest;
 use App\Http\Requests\Finance\ReplaceReportRequest;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
+use App\Services\Finance\ConversionReportCsv;
 
 /**
  * What is in the Roth report: its columns, each a conversion strategy on one
@@ -62,6 +64,22 @@ class ConversionReportController extends Controller
         $entry->delete();
 
         return back(fallback: route('finance.retirement'));
+    }
+
+    /**
+     * The report's year-by-year figures as a CSV download, in the dollars the
+     * page is showing: `?dollars=each_year` for each year's own, anything
+     * else for today's.
+     */
+    public function export(Request $request, ConversionReportCsv $csv): Response
+    {
+        $inTodaysDollars = $request->query('dollars') !== 'each_year';
+        $name = 'roth-report-'.now()->toDateString().($inTodaysDollars ? '-todays-dollars' : '-each-years-dollars').'.csv';
+
+        return response($csv->for($request->user(), $inTodaysDollars), 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => "attachment; filename=\"{$name}\"",
+        ]);
     }
 
     /**

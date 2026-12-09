@@ -1431,6 +1431,66 @@ it('refuses a report it cannot make', function (Closure $payload, string $field,
     'on another user\'s projection' => [fn (User $user) => ['strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->pluck('id')->all(), 'projections' => [Scenario::factory()->create()->id]], 'projections.0', 'The selected projections.0 is invalid.'],
 ]);
 
+// The CSV
+
+/**
+ * @return list<array<string, string>> The file's lines, each keyed by its heading.
+ */
+function reportCsv(string $csv): array
+{
+    $lines = array_map(fn (string $line): array => str_getcsv($line, escape: ''), explode("\n", trim($csv)));
+    $headings = array_shift($lines);
+
+    return array_map(fn (array $line): array => array_combine($headings, $line), $lines);
+}
+
+it('downloads the report\'s yearly figures as a CSV, a line per column per year, as the page shows them', function (string $dollars, string $key) {
+    $user = conversionRetiree();
+    ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+    ConversionStrategy::factory()->reported()->ofKind('fill_bracket', ['fill_rate' => 12])->create(['user_id' => $user->id]);
+
+    $response = $this->actingAs($user)->get(route('finance.retirement.report.export', ['dollars' => $dollars]))
+        ->assertOk()
+        ->assertHeader('Content-Type', 'text/csv; charset=UTF-8');
+
+    expect($response->headers->get('Content-Disposition'))->toContain('roth-report-2026-10-01');
+
+    $lines = reportCsv($response->getContent());
+    $report = app(ConversionBoard::class)->for($user)['report'];
+    $page = fn (int $column): array => $key === 'today' ? $report[$column]['today']['rows'] : $report[$column]['rows'];
+
+    expect($lines)->toHaveCount(count($page(0)) + count($page(1)))
+        ->and($lines[0]['Strategy'])->toBe($report[0]['strategy_label'])
+        ->and($lines[0]['Projection'])->toBe('As entered')
+        ->and((int) $lines[0]['Year'])->toBe($page(0)[0]['year'])
+        ->and((float) $lines[0]['Total balance'])->toEqual($page(0)[0]['total_balance']);
+
+    $firstOfSecond = $lines[count($page(0))];
+
+    expect($firstOfSecond['Strategy'])->toBe($report[1]['strategy_label'])
+        ->and((float) $firstOfSecond['Conversion'])->toEqual($page(1)[0]['conversion'])
+        ->and((float) $firstOfSecond['Tax'])->toEqual($page(1)[0]['tax'])
+        ->and((float) $firstOfSecond['Roth'])->toEqual($page(1)[0]['roth']);
+})->with([
+    'today\'s dollars' => ['today', 'today'],
+    'each year\'s' => ['each_year', 'rows'],
+]);
+
+it('puts only the user\'s own report in the CSV, and keeps a name from reading as a formula', function () {
+    $user = conversionRetiree();
+    ConversionStrategy::factory()->reported()->create(['user_id' => $user->id, 'name' => '=HYPERLINK("http://example.test")']);
+    $other = conversionRetiree();
+    ConversionStrategy::factory()->reported()->create(['user_id' => $other->id, 'name' => 'Someone else\'s']);
+
+    $response = $this->actingAs($user)->get(route('finance.retirement.report.export'))->assertOk();
+    $lines = reportCsv($response->getContent());
+
+    expect(collect($lines)->pluck('Strategy')->unique()->all())->toBe(['\'=HYPERLINK("http://example.test")']);
+
+    auth()->logout();
+    $this->get(route('finance.retirement.report.export'))->assertRedirect(route('login'));
+});
+
 // Starting with one of each kind
 
 it('puts one of each kind in the report on the projection named, each unnamed', function () {

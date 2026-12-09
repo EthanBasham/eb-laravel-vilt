@@ -5586,3 +5586,18 @@ string validated against the config keys.
   - Selling the savings realises gains, taxed through the existing settle loop.
   - That gains tax isn't in the cap, so a year that empties the savings may draw a little from
     traditional to cover it. This is documented in `ConversionBoard`.
+
+## 2026-12-09 — The Roth report's yearly figures download as a CSV
+
+`GET /finance/retirement/report.csv` (`finance.retirement.report.export`) returns the report's
+yearly figures as a CSV. The "Export CSV" button beside "Export PDF" links to it, in whichever
+dollars the page is showing (`?dollars=today|each_year`).
+
+- **Layout:** one line per report column per year, rather than a wide sheet, so it filters and
+  pivots by strategy in a spreadsheet. The figures come from `ConversionBoard::simulate()`, so they
+  match the page exactly. Each line also carries the column's inflation and growth rates, for
+  reconciling against another model.
+- **Code:** the rows are built in `App\Services\Finance\ConversionReportCsv`, which keeps the
+  controller thin.
+- **Safety:** a strategy or projection name that starts like a spreadsheet formula (`=`, `+`, `-`,
+  `@`) gets a leading `'`, so the name can't run as a formula.

@@ -1,6 +1,6 @@
 <script setup>
 import { Deferred, router, usePage } from '@inertiajs/vue3';
-import { IconCopy, IconFileTypePdf, IconPencil, IconPlus, IconSparkles, IconTableMinus, IconX } from '@tabler/icons-vue';
+import { IconCopy, IconFileTypeCsv, IconFileTypePdf, IconPencil, IconPlus, IconSparkles, IconTableMinus, IconX } from '@tabler/icons-vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
 import ConversionStrategyForm from '../Components/ConversionStrategyForm.vue';
@@ -171,6 +171,10 @@ const showDollars = (today) => {
 const dollars = computed(() => (inTodaysDollars.value ? 'in today\'s dollars' : 'in the dollars of each year, not today\'s'));
 
 // The columns with the figures of whichever dollars are being shown.
+// The yearly figures as a CSV, in whichever dollars are being shown. A plain
+// download, not an Inertia visit.
+const csvUrl = computed(() => `/finance/retirement/report.csv?dollars=${inTodaysDollars.value ? 'today' : 'each_year'}`);
+
 const reported = computed(() => props.report.map((strategy) => (inTodaysDollars.value ? { ...strategy, ...strategy.today } : strategy)));
 
 const { form, build, edit, selectedId, selectedIndex, selected, lines } = useStrategyBoard(() => reported.value, { label: (strategy) => strategy.label });
@@ -326,6 +330,7 @@ const convertsWhen = (strategy) => {
                 <Card v-if="isSingle" :title="selected.label" :subtitle="`${[selected.name ? selected.kind_label : '', convertsWhen(selected)].filter(Boolean).join(' ')} · ${assumptions(selected)}. Over the whole plan, ${dollars}.`">
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="printReport"><IconFileTypePdf :size="16" /> Export PDF</button>
+                        <a :href="csvUrl" class="fin-btn fin-btn-quiet" download><IconFileTypeCsv :size="16" /> Export CSV</a>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="edit(strategyOf(selected))"><IconPencil :size="16" /> Edit</button>
                         <button type="button" class="fin-icon-btn" :aria-label="`Copy ${selected.label}`" title="Copy" @click="duplicate(selected)"><IconCopy :size="15" /></button>
                         <button type="button" class="fin-icon-btn" :aria-label="`Take ${selected.label} out of the report`" title="Take out of the report" @click="takeOut(selected)"><IconX :size="15" /></button>
@@ -355,6 +360,7 @@ const convertsWhen = (strategy) => {
                     </template>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="printReport"><IconFileTypePdf :size="16" /> Export PDF</button>
+                        <a :href="csvUrl" class="fin-btn fin-btn-quiet" download><IconFileTypeCsv :size="16" /> Export CSV</a>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="clearReport"><IconTableMinus :size="16" /> Clear Report</button>
                     </template>
 
