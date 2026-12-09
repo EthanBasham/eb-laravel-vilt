@@ -1,7 +1,6 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
 import { IconCopy, IconPencil, IconPlus, IconSparkles, IconTrash } from '@tabler/icons-vue';
-import { computed } from 'vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
@@ -40,10 +39,6 @@ const props = defineProps({
 });
 
 const { form, build, edit, selectedId, selectedIndex, selected, lines } = useStrategyBoard(() => props.strategies);
-
-// What a blank inflation follows: one figure when every projection agrees
-// with the profile, otherwise the projections each have their own.
-const ownInflation = computed(() => props.scenarios.some((scenario) => scenario.bracket_inflation_rate !== null));
 
 const addStarters = () => router.post('/finance/retirement/withdrawals/strategies/starters', {}, { preserveScroll: true });
 const duplicate = (strategy) => router.post(`/finance/retirement/withdrawals/strategies/${strategy.id}/duplicate`, {}, { preserveScroll: true });
@@ -110,8 +105,8 @@ const assumptions = (strategy) => [
         <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
             <RetirementRates
                 tab="withdrawals" :rates="rates" :growth-rate="growth_rate"
-                :inflation-placeholder="ownInflation ? 'Projection' : String(profile.inflation_rate)"
-                :inflation-hint="`Raises prices, tax brackets and IRMAA tiers each year. Blank follows ${ownInflation ? 'each strategy\'s projection, or your profile\'s' : 'your profile\'s'} ${profile.inflation_rate}%.`"
+                :inflation-placeholder="String(profile.inflation_rate)"
+                :inflation-hint="`Raises prices, tax brackets and IRMAA tiers each year. Blank follows your profile's ${profile.inflation_rate}%.`"
             />
         </div>
 

@@ -106,7 +106,7 @@ class WithdrawalBoard
             // The classic figure on today's balance, to the nearest $100:
             // what a fixed-amount strategy opens on.
             'default_spending_amount' => round($total * $defaultPercent / 100, -2),
-            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'bracket_inflation_rate'])->values(),
+            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
             'strategies' => $strategies->map(fn (WithdrawalStrategy $strategy): array => [
                 ...$strategy->props,
                 ...$this->simulate($strategy, $world, $projections[$strategy->scenario_id ?? 0]),
@@ -128,7 +128,7 @@ class WithdrawalBoard
         // The tab's own rates, the same for every strategy, so the comparison
         // is of what the strategies do rather than what each assumes.
         $profile = $world['profile'];
-        $inflationRate = $profile->withdrawal_inflation_rate ?? $strategy->scenario?->bracket_inflation_rate ?? $profile->inflation_rate;
+        $inflationRate = $profile->withdrawal_inflation_rate ?? $profile->inflation_rate;
         $growthRates = $profile->withdrawal_growth_rate !== null
             ? array_fill_keys(['deferred', 'free', 'taxable'], $profile->withdrawal_growth_rate)
             : $world['growth_rates'];

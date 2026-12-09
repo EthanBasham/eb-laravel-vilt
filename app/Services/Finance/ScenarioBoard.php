@@ -78,7 +78,7 @@ class ScenarioBoard
             'has_flows' => $flows->isNotEmpty(),
             'baseline' => ['summary' => $this->summary($baseline), 'totals' => $baseline],
             'scenarios' => $scenarios->map(function (Scenario $scenario) use ($flows, $profile, $baselineNet, $flowIds, $itemIds): array {
-                $totals = $this->totals($this->rows($flows, $scenario->scenarioFlows, $profile), $profile, $scenario->bracket_inflation_rate);
+                $totals = $this->totals($this->rows($flows, $scenario->scenarioFlows, $profile), $profile);
                 $summary = $this->summary($totals);
 
                 return [
@@ -104,7 +104,7 @@ class ScenarioBoard
         $flows = $this->fleet->flows($user);
 
         $rows = $this->rows($flows, $scenario->scenarioFlows, $profile);
-        $totals = $this->totals($rows, $profile, $scenario->bracket_inflation_rate);
+        $totals = $this->totals($rows, $profile);
         $baseline = $this->summary($this->totals($this->rows($flows, collect(), $profile), $profile));
         $listed = $this->grouped($flows, $rows, $scenario->scenarioFlows);
         $holdings = $this->holdings($user, $rows, $totals, $scenario->scenarioHoldings, $profile);
@@ -112,13 +112,8 @@ class ScenarioBoard
         return [
             'scenario' => $scenario->props,
             'horizon' => $this->horizon($profile),
-            // The rate the tax tables rise by in this scenario, and the
-            // profile's, which it falls back to.
-            'bracket_inflation' => [
-                'rate' => $scenario->bracket_inflation_rate ?? $profile->inflation_rate,
-                'is_own' => $scenario->bracket_inflation_rate !== null,
-                'profile_rate' => $profile->inflation_rate,
-            ],
+            // What the tax tables rise by each year: the profile's inflation.
+            'inflation_rate' => $profile->inflation_rate,
             'income' => $listed->where('direction', 'income')->values(),
             'expenses' => $listed->where('direction', 'expense')->values(),
             'totals' => $totals,
@@ -489,16 +484,18 @@ class ScenarioBoard
      *
      * Public for ArmadaBoard, which needs the baseline's tax to run the ledger.
      *
+     * The tax tables rise at the profile's inflation rate. A retirement tab
+     * that runs a projection at another rate taxes it itself.
+     *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @param  float|null  $bracketInflationRate  A scenario's own rate for the tax tables; null uses the profile's inflation.
      * @return list<array{year: int, age: int, income: float, taxes: float, take_home: float, expenses: float, net: float}>
      */
-    public function totals(Collection $rows, Profile $profile, ?float $bracketInflationRate = null): array
+    public function totals(Collection $rows, Profile $profile): array
     {
         $totals = $this->yearly($rows);
 
         $taxOn = $this->tax->flowTaxFor($profile);
-        $inflation = 1 + ($bracketInflationRate ?? $profile->inflation_rate) / 100;
+        $inflation = 1 + $profile->inflation_rate / 100;
         $thisYear = now()->year;
 
         return array_values(array_map(function (array $year) use ($taxOn, $inflation, $thisYear): array {

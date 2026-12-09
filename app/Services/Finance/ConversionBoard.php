@@ -158,7 +158,7 @@ class ConversionBoard
             'defaults' => collect(config('finance.conversion_strategies'))
                 ->map(fn (array $kind, string $key): ?array => $this->window($key, null, null, $world['ages']))
                 ->all(),
-            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'bracket_inflation_rate'])->values(),
+            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
             'brackets' => $this->bracketLines($world),
             'irmaa_tiers' => $this->irmaaLines($world),
             // The report's columns. Each has its strategy's settings, with
@@ -335,14 +335,14 @@ class ConversionBoard
      * @param  array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>}>  $years  The projection, keyed by year.
      * @param  array{shocks: list<float>, inflation: list<float>}|null  $path  One market: for each year of the plan, in order, how many points the return lands above or below each bucket's average, and the inflation rate (percent). Null is the steady market the tab's rates describe.
      * @param  bool  $inTodaysDollars  Deflate every figure to today's prices, rather than leave each in its own year's.
-     * @param  Scenario|null  $scenario  The projection `$years` came from, for its name and its inflation rate. Null is the flows as entered.
+     * @param  Scenario|null  $scenario  The projection `$years` came from, for its name. Null is the flows as entered.
      * @return array{assumptions: array<string, mixed>, rows: list<array<string, float|int|null>>, summary: array<string, float|int|null>}
      */
     public function simulate(ConversionStrategy $strategy, array $world, array $years, ?array $path = null, bool $inTodaysDollars = false, ?Scenario $scenario = null): array
     {
         ['status' => $status, 'ages' => $ages, 'federal' => $federal, 'tax_on' => $taxOn, 'divisors' => $divisors] = $world;
 
-        $inflationRate = $this->inflationRate($world, $scenario);
+        $inflationRate = $this->inflationRate($world);
         $growthRates = $this->bucketRates($world);
         $window = $this->window($strategy->kind, $strategy->convert_from_age, $strategy->convert_until_age, $ages);
         // Read once: the cast decodes it afresh each time it is asked for.
@@ -777,16 +777,16 @@ class ConversionBoard
     }
 
     /**
-     * The tab's own inflation rate, then the projection's, then the
-     * profile's: the average a Monte Carlo market varies around. The same
-     * for every strategy, so the report compares what they do rather than
-     * what they assume.
+     * The tab's own inflation rate, or the profile's: what the tax tables
+     * and IRMAA tiers rise by, and the average a Monte Carlo market varies
+     * around. The same for every column, whatever its projection, so the
+     * report compares what the strategies do rather than what they assume.
      *
      * @param  array<string, mixed>  $world
      */
-    public function inflationRate(array $world, ?Scenario $scenario = null): float
+    public function inflationRate(array $world): float
     {
-        return $world['profile']->conversion_inflation_rate ?? $scenario?->bracket_inflation_rate ?? $world['profile']->inflation_rate;
+        return $world['profile']->conversion_inflation_rate ?? $world['profile']->inflation_rate;
     }
 
     /**

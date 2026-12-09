@@ -5410,3 +5410,22 @@ loses its Inflation and Growth fields, and the tab gets one pair, shown in a row
   used by both pages.
 - **No data lost.** Before dropping the columns, I checked every withdrawal strategy, both locally
   and in production: none had either rate set.
+
+## 2026-12-09 — Projections no longer set their own tax-bracket rate
+
+`fin_scenarios.bracket_inflation_rate` (added 2026-10-02) has been removed. Migration
+`drop_bracket_inflation_rate_from_fin_scenarios` drops the column, and the "Tax brackets rise …%
+/ yr" control is gone from a projection's "Year by year" card.
+
+- **Why:** the brackets should rise at the inflation of whatever is running the projection, not
+  at a rate stored on the projection itself:
+  - On the projection pages, they rise at the profile's inflation rate.
+  - On the Roth conversions and Withdrawals tabs, they rise at the tab's own rate, which falls
+    back to the profile's when blank.
+- **The blank-inflation rule on both retirement tabs is now two steps:** the tab's rate, then the
+  profile's. The projection is no longer consulted, so `ConversionBoard::inflationRate()` lost its
+  `$scenario` argument.
+- **No data lost.** Before dropping the column, I checked every projection, both locally and in
+  production: none had the rate set.
+- **Tests:** with the owner's approval, I deleted the one test that covered only saving the rate.
+  The tax-table test now checks that the tables rise at the profile's rate.

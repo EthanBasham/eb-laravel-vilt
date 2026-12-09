@@ -168,10 +168,6 @@ const showDollars = (today) => {
     }
 };
 
-// What a blank inflation follows: one figure when every projection agrees
-// with the profile, otherwise the projections each have their own.
-const ownInflation = computed(() => props.scenarios.some((scenario) => scenario.bracket_inflation_rate !== null));
-
 const dollars = computed(() => (inTodaysDollars.value ? 'in today\'s dollars' : 'in the dollars of each year, not today\'s'));
 
 // The columns with the figures of whichever dollars are being shown.
@@ -275,8 +271,8 @@ const convertsWhen = (strategy) => {
 
                 <RetirementRates
                     tab="conversions" :rates="rates" :growth-rate="growth_rate"
-                    :inflation-placeholder="ownInflation ? 'Projection' : String(profile.inflation_rate)"
-                    :inflation-hint="`Raises the brackets and IRMAA tiers each year. Blank follows ${ownInflation ? 'each projection\'s own rate, or your profile\'s' : 'your profile\'s'} ${profile.inflation_rate}%.`"
+                    :inflation-placeholder="String(profile.inflation_rate)"
+                    :inflation-hint="`Raises the brackets and IRMAA tiers each year. Blank follows your profile's ${profile.inflation_rate}%.`"
                 />
             </div>
 

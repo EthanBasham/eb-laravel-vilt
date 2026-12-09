@@ -148,12 +148,12 @@ function withdrawalPayload(array $overrides = []): array
 
 /**
  * The retiree's holdings grow at 6% and their profile's inflation is nothing;
- * one strategy is on a projection with inflation of its own.
+ * one strategy is on a projection, which has no say in either rate.
  */
 it('runs every strategy at the tab\'s inflation and growth, and follows the fallbacks again once they are cleared', function () {
     $user = retiree();
     Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'bracket_inflation_rate' => 3]);
+    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
     WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
     WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'scenario_id' => $scenario->id]);
 
@@ -170,8 +170,8 @@ it('runs every strategy at the tab\'s inflation and growth, and follows the fall
 
     $this->actingAs($user)->put(route('finance.retirement.rates.update', 'withdrawals'), ['inflation_rate' => null, 'growth_rate' => null])->assertSessionHasNoErrors();
 
-    // The profile's inflation or the projection's, and the holdings' own growth.
-    expect($assumed())->toEqual([[0, 6], [3, 6]]);
+    // The profile's inflation, and the holdings' own growth.
+    expect($assumed())->toEqual([[0, 6], [0, 6]]);
 });
 
 it('has rates only for the tabs that run strategies at them', function () {

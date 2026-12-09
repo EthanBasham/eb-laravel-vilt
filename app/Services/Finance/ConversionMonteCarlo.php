@@ -18,7 +18,7 @@ use Random\Randomizer;
  *
  * Each market is a path of yearly returns and yearly inflation. A column's
  * growth and inflation rates (ConversionBoard::growthRate()/inflationRate():
- * the tab's own, or its projection's and holdings') are the averages; the
+ * the tab's own, or the holdings' and the profile's) are the averages; the
  * user's two volatility settings are the standard deviations either side,
  * drawn from a normal distribution — the plain "average plus volatility"
  * model, which ignores fat tails and the way bad years cluster.
@@ -164,7 +164,7 @@ class ConversionMonteCarlo
         $outcomes = [];
 
         foreach ($entries as $entry) {
-            $inflation = $this->board->inflationRate($world, $entry->scenario);
+            $inflation = $this->board->inflationRate($world);
 
             foreach ($draws as $run => [$returnScores, $inflationScores]) {
                 $path = [
@@ -316,7 +316,7 @@ class ConversionMonteCarlo
             $settings->only(['runs', 'return_volatility', 'inflation_volatility', 'seed']),
             collect($world)->except(['profile', 'federal', 'tax_on'])->all(),
             collect($world['profile']->getAttributes())->except(['id', 'created_at', 'updated_at'])->all(),
-            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($world, $entry->scenario)])->all(),
+            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($world)])->all(),
             $years,
             now()->year,
         ]));

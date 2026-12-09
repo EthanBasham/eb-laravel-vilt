@@ -1,7 +1,7 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
 import { IconArrowLeft } from '@tabler/icons-vue';
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
@@ -20,7 +20,8 @@ const props = defineProps({
     totals: Array,
     summary: Object,
     net_vs_baseline: Number,
-    bracket_inflation: Object,
+    // The profile's: what the tax tables rise by each year.
+    inflation_rate: Number,
     assets: Array,
     liabilities: Array,
     net_worth: Array,
@@ -66,27 +67,6 @@ const worthLines = computed(() => [
 
 const hasHoldings = computed(() => props.assets.length + props.liabilities.length > 0);
 
-/*
- * How fast this scenario's tax tables rise: every bracket threshold and the
- * standard deduction, by one flat rate a year. Saved with the scenario's name
- * and description, which the same request carries.
- */
-const bracketRate = ref(props.bracket_inflation.rate);
-
-watch(() => props.bracket_inflation.rate, (rate) => {
-    bracketRate.value = rate;
-});
-
-const saveBracketRate = (rate) => {
-    router.patch(`/finance/scenarios/${props.scenario.id}`, { name: props.scenario.name, description: props.scenario.description, bracket_inflation_rate: rate }, { preserveScroll: true, preserveState: true });
-};
-
-const applyBracketRate = () => {
-    if (bracketRate.value === null || bracketRate.value === '') return;
-
-    saveBracketRate(bracketRate.value);
-};
-
 // One rate for every flow on a side. Years set by hand stay as they are.
 const bulk = reactive({ income: null, expense: null });
 
@@ -120,26 +100,10 @@ const applyRate = (direction) => {
             </div>
 
             <Card title="Year by year" :subtitle="`In the dollars of each year, not today's. Left over is after tax and expenses.${horizon.has_birth_date ? '' : ' Your profile has no birth date, so the plan assumes you are 40.'}`">
-                <template #actions>
-                    <form class="flex flex-wrap items-center gap-2" @submit.prevent="applyBracketRate">
-                        <label class="flex items-center gap-2 text-xs text-fin-grey-600">
-                            Tax brackets rise
-                            <span class="relative block w-28">
-                                <input v-model.number="bracketRate" type="number" min="-5" max="15" step="0.1" required class="!pr-12" aria-label="Yearly rise in the tax brackets">
-                                <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-fin-grey-400">% / yr</span>
-                            </span>
-                        </label>
-                        <button type="submit" class="fin-btn fin-btn-quiet">Apply</button>
-                        <button v-if="bracket_inflation.is_own" type="button" class="fin-btn fin-btn-quiet" @click="saveBracketRate(null)">
-                            Use my inflation rate ({{ bracket_inflation.profile_rate }}%)
-                        </button>
-                    </form>
-                </template>
-
                 <LineChart :series="lines" :height="260" :x-ticks="6" :format-x="yearAndAge" />
 
                 <p class="mt-3 text-xs text-fin-grey-500">
-                    Tax is worked out each year on brackets and a standard deduction raised {{ bracket_inflation.rate }}% a year from today's{{ bracket_inflation.is_own ? '' : ', your profile\'s inflation rate' }}.
+                    Tax is worked out each year on brackets and a standard deduction raised {{ inflation_rate }}% a year from today's, your profile's inflation rate.
                     A lower rate lets growing income climb into higher brackets; a higher one keeps it in lower ones.
                 </p>
             </Card>

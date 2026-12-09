@@ -629,12 +629,12 @@ it('builds on the projection its column names, and on the flows as entered when 
         ->and($onScenario['assumptions']['scenario_name'])->toBe('Optimistic');
 });
 
-it('takes its inflation rate from the tab, then the projection, then the profile', function () {
+it('takes its inflation rate from the tab, then the profile, whatever the projection', function () {
     $user = conversionRetiree();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'bracket_inflation_rate' => 3]);
+    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
 
     expect(runStrategy($user, 'none', on: $scenario, rates: ['inflation_rate' => 4])['assumptions']['inflation_rate'])->toEqual(4)
-        ->and(runStrategy($user, 'none', on: $scenario)['assumptions']['inflation_rate'])->toEqual(3)
+        ->and(runStrategy($user, 'none', on: $scenario)['assumptions']['inflation_rate'])->toEqual(0)
         ->and(runStrategy($user, 'none')['assumptions']['inflation_rate'])->toEqual(0);
 });
 

@@ -156,46 +156,34 @@ it('takes each year\'s tax off what is left, on tables that move with inflation'
 });
 
 /**
- * The same flat pension as above. With the tables held still its tax is the
- * same $2,140 every year until 65, when the additional deduction for the aged
- * takes it to $1,894; left to the profile's 2.5% it falls; and a scenario
- * that raises the tables faster than that taxes it less again.
+ * The same flat pension as above. With the profile's inflation at nothing the
+ * tables hold still, so its tax is the same $2,140 every year until 65, when
+ * the additional deduction for the aged takes it to $1,894; at the profile's
+ * 2.5% it falls; and a higher profile rate taxes it less again.
  */
-it('raises the tax tables at the scenario\'s own rate when it has one', function () {
+it('raises the tax tables at the profile\'s inflation rate', function () {
     $user = scenarioUser();
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly']);
-    $profileRate = Scenario::factory()->create(['user_id' => $user->id]);
-    $heldStill = Scenario::factory()->create(['user_id' => $user->id, 'bracket_inflation_rate' => 0]);
-    $faster = Scenario::factory()->create(['user_id' => $user->id, 'bracket_inflation_rate' => 5]);
+    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $profile = Profile::query()->onlyOwnedBy($user)->sole();
 
-    $taxIn2036 = fn (Scenario $scenario): float => (float) $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))->inertiaProps('totals.10.taxes');
+    $taxIn2036 = function (float $inflation) use ($user, $scenario, $profile): float {
+        $profile->update(['inflation_rate' => $inflation]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $heldStill))
+        return (float) $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))->inertiaProps('totals.10.taxes');
+    };
+
+    $profile->update(['inflation_rate' => 0]);
+
+    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
         ->assertInertia(fn ($page) => $page
-            ->where('bracket_inflation', ['rate' => 0, 'is_own' => true, 'profile_rate' => 2.5])
+            ->where('inflation_rate', 0)
             ->where('totals.10.taxes', 2140)
             ->where('totals.14.taxes', 2140)
             ->where('totals.15.taxes', 1894));
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $profileRate))
-        ->assertInertia(fn ($page) => $page->where('bracket_inflation', ['rate' => 2.5, 'is_own' => false, 'profile_rate' => 2.5]));
-
-    expect($taxIn2036($profileRate))->toBeLessThan(2140)
-        ->and($taxIn2036($faster))->toBeLessThan($taxIn2036($profileRate));
-});
-
-it('saves a scenario\'s rate for the tax tables, and keeps it through a rename that does not mention it', function () {
-    $user = scenarioUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
-
-    $this->actingAs($user)->patch(route('finance.scenarios.update', $scenario), ['name' => 'Optimistic', 'description' => null, 'bracket_inflation_rate' => 3.2])->assertSessionHasNoErrors();
-    $this->actingAs($user)->patch(route('finance.scenarios.update', $scenario), ['name' => 'Renamed', 'description' => null])->assertSessionHasNoErrors();
-    expect($scenario->fresh()->only(['name', 'bracket_inflation_rate']))->toBe(['name' => 'Renamed', 'bracket_inflation_rate' => 3.2]);
-
-    $this->actingAs($user)->patch(route('finance.scenarios.update', $scenario), ['name' => 'Renamed', 'description' => null, 'bracket_inflation_rate' => null]);
-    expect($scenario->fresh()->bracket_inflation_rate)->toBeNull();
-
-    $this->actingAs($user)->patch(route('finance.scenarios.update', $scenario), ['name' => 'Renamed', 'bracket_inflation_rate' => 40])->assertSessionHasErrors('bracket_inflation_rate');
+    expect($taxIn2036(2.5))->toBeLessThan(2140)
+        ->and($taxIn2036(5))->toBeLessThan($taxIn2036(2.5));
 });
 
 it('taxes a pinned year on the pinned amount', function () {

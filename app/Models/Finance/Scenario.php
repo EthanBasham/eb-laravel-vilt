@@ -19,25 +19,13 @@ use Database\Factories\Finance\ScenarioFactory;
  *
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'description', 'bracket_inflation_rate'])]
+#[Fillable(['user_id', 'name', 'description'])]
 class Scenario extends OwnedModel
 {
     /** @use HasFactory<ScenarioFactory> */
     use HasFactory;
 
     protected $table = 'fin_scenarios';
-
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
-    protected function casts(): array
-    {
-        return [
-            'bracket_inflation_rate' => 'float',
-        ];
-    }
 
     /**
      * What this scenario says about one flow, written whole. A rate of null
@@ -153,8 +141,6 @@ class Scenario extends OwnedModel
             'id' => $this->id,
             'name' => $this->name,
             'description' => $this->description,
-            // Null follows the profile's inflation rate.
-            'bracket_inflation_rate' => $this->bracket_inflation_rate,
         ]);
     }
 
