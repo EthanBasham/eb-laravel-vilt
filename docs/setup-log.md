@@ -5343,3 +5343,26 @@ there; deleting ungroups its recruits rather than removing them. `RecruitGroupCo
 the groups; the group id is validated against the user's own account. `GuestGarage` now copies
 recruits through `copyRecruits()` — groups first, then recruits with their group ids remapped to
 the guest's copies — instead of listing `wot_recruits` in `ACCOUNT_TABLES`.
+
+## 2026-12-09 — Production → dev copy now takes only the owner's data
+
+Synced local from production again with `~/backups/eb-laravel-vilt/copy-prod-to-local.sh`, which
+had to be rewritten first. The 2026-10-10 version copied whole `fin_*`/`wot_*` tables on the
+assumption that the one account was id 1 on both sides. That stopped being true: production now
+has the guest as id 2 (it's id 5 locally) and a third user who exists only in production. Copying
+whole tables would have brought down rows pointing at users that don't exist locally, along with
+another person's real data.
+
+- **Owner only.** Each table is filtered to user 1: by `user_id`, through `wot_accounts` for the
+  per-account WoT tables, or through the parent row (`fin_positions` → holding,
+  `fin_scenario_*` → scenario, `wot_crew_members` → tank crew, `wot_crew_guide_roles` → guide).
+  The shared catalogue tables (`wot_vehicles`, `wot_vehicle_modules`, `wot_expected_values`,
+  `wot_articles`, `wot_events`) are copied whole.
+- **The guest is rebuilt, not copied.** The load truncates every `fin_*`/`wot_*` table, then runs
+  `php artisan guest:refresh` so the local guest is made from the freshly copied owner data.
+- **The table list is checked.** The script refuses to run unless its list matches the local
+  `fin_*`/`wot_*` tables exactly, so a table added by a later migration can't be skipped without
+  notice. It also picks up the recruit and crew-guide tables, which the old list didn't have.
+- Before running it, confirmed both sides were at the same 65 migrations and backed up local to
+  `~/backups/eb-laravel-vilt/local-20261209-120604.dump`. Afterwards, the row counts for user 1
+  matched production across the finance and WoT tables.
