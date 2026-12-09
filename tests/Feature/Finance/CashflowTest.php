@@ -277,7 +277,11 @@ it('leaves income that has not started out of the monthly run rate', function ()
             ->where('income.1.name', fn (string $name) => $name !== '')
             ->where('income.1.category', 'pension')
             ->where('income.1.is_running', false)
-            ->where('income.2.is_running', true));
+            ->where('income.2.is_running', true)
+            // What the table totals: only what is running now.
+            ->where('income.0.current_monthly_amount', 0)
+            ->where('income.1.current_monthly_amount', 0)
+            ->where('income.2.current_monthly_amount', 5000));
 });
 
 /**

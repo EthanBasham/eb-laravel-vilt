@@ -63,6 +63,16 @@ export const rateTone = (kind, rate) => {
     return 'bg-fin-red-100 text-fin-red-600';
 };
 
+/**
+ * rateTone() as a text colour alone, for a rate set inline rather than in a
+ * pill.
+ */
+export const rateTextTone = (kind, rate) => {
+    if (missing(rate) || Number(rate) === 0) return 'text-fin-grey-500';
+
+    return (Number(rate) > 0) === ['income', 'asset'].includes(kind) ? 'text-fin-green-600' : 'text-fin-red-600';
+};
+
 export const number = (value) => (missing(value) ? '—' : plain.format(value));
 
 /**

@@ -1,6 +1,6 @@
 <script setup>
-import { Link, router, usePage } from '@inertiajs/vue3';
-import { IconArrowRight, IconPencil, IconPlus, IconTimeline, IconTrash } from '@tabler/icons-vue';
+import { router, usePage } from '@inertiajs/vue3';
+import { IconArrowRight, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import BarList from '../Components/BarList.vue';
 import Card from '../Components/Card.vue';
@@ -51,7 +51,6 @@ const moves = (transfer) => {
 <template>
     <FinShell title="Income & expenses" subtitle="Everything that comes in or goes out on a schedule — a salary, an hourly contract, a pension that has not started yet, a streaming subscription.">
         <template #actions>
-            <Link href="/finance/scenarios" class="fin-btn fin-btn-quiet"><IconTimeline :size="16" /> Projections &amp; scenarios</Link>
             <button type="button" class="fin-btn fin-btn-quiet" @click="add('expense')"><IconPlus :size="16" /> Expense</button>
             <button type="button" class="fin-btn fin-btn-primary" @click="add('income')"><IconPlus :size="16" /> Income</button>
         </template>

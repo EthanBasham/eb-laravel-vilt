@@ -338,6 +338,8 @@ class Flow extends OwnedModel
             'ends_on' => $this->ends_on?->toDateString(),
             'monthly_amount' => round($this->monthly_amount, 2),
             'annual_amount' => round($this->annual_amount, 2),
+            // What it brings in or costs a month today, which a table totals.
+            'current_monthly_amount' => round($this->current_monthly_amount, 2),
             'is_running' => $this->is_compound || $this->frequency === 'once' || $this->current_monthly_amount > 0 || $this->amount == 0,
             // Not running because it has yet to begin, rather than because
             // it is over. Decided here, in app time: a browser's idea of
