@@ -1,8 +1,10 @@
 <?php
 
 use App\Models\Finance\ConversionStrategy;
+use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Scenario;
 use App\Models\User;
 use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\TaxCalculator;
@@ -204,4 +206,79 @@ it('counts state tax in the retirement strategizer', function () {
         ->and($with['rows'][0]['conversion'])->toEqual(18150)
         ->and($with['rows'][0]['tax'] - $without['rows'][0]['tax'])->toEqual(908)
         ->and($with['summary']['lifetime_tax'] - $without['summary']['lifetime_tax'])->toBeGreaterThan(908);
+});
+
+// New York's exclusions
+
+/**
+ * A flat 5% with no deduction, under New York or under a state of the user's
+ * own making with the very same brackets: only New York leaves anything out.
+ */
+function flatStateProfile(string $state): Profile
+{
+    return new Profile(['filing_status' => 'single', 'state' => $state, 'state_deduction' => 0, 'state_brackets' => [['rate' => 5, 'up_to' => null]], 'local_brackets' => []]);
+}
+
+it('leaves Social Security and up to $20,000 of retirement income out of New York tax, and only New York\'s', function (string $state, array $amounts, array $kinds, int $age, float $index, float $stateTax) {
+    $tax = (new TaxCalculator)->flowTaxFor(flatStateProfile($state))($amounts, $index, $age, $kinds);
+
+    expect($tax['state_local'])->toEqualWithDelta($stateTax, 0.01);
+})->with([
+    'New York: no Social Security' => ['NY', ['income_only' => 30_000], ['social_security' => 30_000], 68, 1.0, 0],
+    'elsewhere: all of it' => ['other', ['income_only' => 30_000], ['social_security' => 30_000], 68, 1.0, 1500],
+    'New York: the first $20,000 of an IRA distribution' => ['NY', ['income_only' => 50_000], ['retirement' => 50_000], 65, 1.0, 1500],
+    'New York: still $20,000 when the tables have doubled' => ['NY', ['income_only' => 50_000], ['retirement' => 50_000], 65, 2.0, 1500],
+    'New York: not before the year turning 60' => ['NY', ['income_only' => 50_000], ['retirement' => 50_000], 59, 1.0, 2500],
+    'New York: not on wages' => ['NY', ['w2' => 50_000], [], 65, 1.0, 2500],
+    'elsewhere: no exclusion' => ['other', ['income_only' => 50_000], ['retirement' => 50_000], 65, 1.0, 2500],
+]);
+
+/**
+ * A single 68-year-old with no other income, converting a set amount in one
+ * year and paying the tax out of it. New York takes nothing from the first
+ * $20,000, so the state charges $1,000 less than the same 5% elsewhere —
+ * however much more is converted.
+ */
+it('leaves New York\'s exclusion out of a conversion\'s state tax', function (int $converted) {
+    test()->travelTo('2026-10-01 09:00:00');
+
+    $tax = function (string $state) use ($converted): float {
+        $user = User::factory()->create();
+        Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80, 'inflation_rate' => 0, 'state' => $state, 'state_brackets' => [['rate' => 5, 'up_to' => null]]]);
+        Holding::factory()->retirement('traditional')->create(['user_id' => $user->id, 'balance' => 1_000_000, 'annual_rate' => 0]);
+        ConversionStrategy::factory()->reported()->ofKind('fixed', ['conversion_amount' => $converted, 'convert_from_age' => 68, 'convert_until_age' => 68, 'tax_payment' => 'conversion'])->create(['user_id' => $user->id]);
+
+        $year = app(ConversionBoard::class)->for($user)['report'][0]['rows'][0];
+        expect($year['conversion'])->toEqual($converted);
+
+        return $year['tax'];
+    };
+
+    expect($tax('other') - $tax('NY'))->toEqual(1000);
+})->with([20_000, 50_000]);
+
+/**
+ * $2,000 a month of Social Security, 85% of it taxed federally. Elsewhere a
+ * flat 5% takes 5% of the $20,400 taxed a year; New York takes none of it.
+ */
+it('leaves Social Security out of New York tax on the income page and in a projection', function () {
+    test()->travelTo('2026-10-01 09:00:00');
+
+    $run = function (string $state): array {
+        $user = User::factory()->create();
+        Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80, 'inflation_rate' => 0, 'state' => $state, 'state_brackets' => [['rate' => 5, 'up_to' => null]]]);
+        Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 2000, 'taxation' => 'income_only', 'taxed_portion' => 85]);
+        $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+
+        $monthly = $this->actingAs($user)->get(route('finance.cashflow'))->viewData('page')['props']['cashflow']['taxes'];
+        $yearly = $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))->viewData('page')['props']['totals'][1]['taxes'];
+
+        return [$monthly, $yearly];
+    };
+
+    [$elsewhereMonthly, $elsewhereYearly] = $run('other');
+    [$newYorkMonthly, $newYorkYearly] = $run('NY');
+
+    expect($elsewhereMonthly - $newYorkMonthly)->toEqualWithDelta(85, 0.01)
+        ->and($elsewhereYearly - $newYorkYearly)->toEqualWithDelta(1020, 0.01);
 });

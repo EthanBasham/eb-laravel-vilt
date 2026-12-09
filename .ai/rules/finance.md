@@ -2,6 +2,7 @@
 paths:
   - 'app/Services/Finance/**'
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard}.php'
+  - 'app/Services/Finance/{TaxCalculator,ScenarioBoard,ConversionBoard,WithdrawalBoard}.php'
 ---
 
 # Finance
@@ -17,3 +18,6 @@ In ConversionBoard::simulate() and WithdrawalBoard::simulate(), a year's opening
 
 ## Taxable savings are taxed yearly: yield and realised gains
 Both retirement tabs pay the taxable bucket's yield (ConversionBoard::taxableYields(), from config yields via Holding::income_yield) out of the opening balance, which grows by price alone. The yield is added to the year's cash income and $taxed: interest goes to income_only, dividends to capital_gains. Whatever is sold from taxable realises its gain share (1 − basis / mid-year balance) as a capital gain, and the settle loop iterates on that draw too. gainsTax() at the end covers only gain still unsold. Don't add taxable growth back as untaxed, and don't charge dividends again in the end-of-plan tax.
+
+## State exclusions apply only for the profile's chosen state, through $kinds
+State-specific income exclusions (e.g. NY: all Social Security, $20k of pension/IRA income from 60, never indexed) live in config finance.tax.states.{code}.exclusions. flowTaxFor() reads them only for $profile->state. Callers must pass the 4th $kinds argument ['social_security' => taxed SS, 'retirement' => pensions + anything drawn from traditional] or nothing is excluded: ScenarioBoard::yearly() gives 'kinds' per year, and the retirement tabs add RMDs, conversions and withdrawals to 'retirement'. A new tax caller that skips $kinds silently over-taxes NY households.

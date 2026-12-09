@@ -5539,3 +5539,33 @@ market luck. The Monte Carlo card shows these as two new rows, "Ahead of not con
 "When it falls behind". It's null for the baseline itself, and for a column whose projection has
 no no-conversion column. This answers how big an underperformance could be, which the existing
 "beats not converting" percentage didn't.
+
+## 2026-12-09 — New York's Social Security and retirement-income exclusions
+
+When a profile's chosen state is New York (`profile.state === 'NY'`), state tax now leaves out
+two kinds of income:
+
+- **All Social Security.** New York taxes none of it.
+- **Up to $20,000 a year of pension and IRA income,** from 59½. This covers distributions, RMDs
+  and Roth conversions.
+  - It's counted from the year the owner turns 60.
+  - It's a nominal figure, unchanged since 1981, so it is **not** raised with inflation.
+  - It's per person on their own accounts. The fleet doesn't record whose account is whose, so
+    only one is counted, the profile owner's. A joint household where both spouses have
+    qualifying income could get up to $40k, so the model understates that case.
+
+How it's wired:
+
+- **Config:** the rules live under `finance.tax.states.NY.exclusions`. `TaxCalculator::flowTaxFor()`
+  reads them only for the profile's own state, so a custom state with the same brackets
+  excludes nothing.
+- **Tax calculation:** the closure takes a new fourth argument, `$kinds`, giving the Social
+  Security and retirement amounts already counted in its income.
+  - `ScenarioBoard::yearly()` supplies them from flow categories (`social_security`, `pension`).
+  - The Roth and Withdrawals tabs add everything drawn from traditional as retirement income.
+  - `monthlyRunRateTax()` uses the same split, via `TaxCalculator::kindsOf()`.
+- **Local tax:** figured on the same reduced income, which is right for NYC because it follows
+  New York's own taxable income.
+- **Not modelled:**
+  - In Monte Carlo, the Social Security amount excluded doesn't drift with a market's inflation.
+  - Government pensions, which New York exempts in full, are treated like private pensions.

@@ -126,12 +126,21 @@ class TaxCalculator
      *    the deduction ordinary income did not use;
      *  - payroll tax is a flat share of the profile's self-employment rate on
      *    the whole amount: all of it for the self-employed, half for a wage;
-     *  - state and local tax treat gains as ordinary income.
+     *  - state and local tax treat gains as ordinary income, less what the
+     *    profile's own state excludes (config `finance.tax.states.*.exclusions`,
+     *    only ever the chosen state's): its Social Security, and up to a set
+     *    amount of retirement income from an age. Local tax is figured on the
+     *    same income, as New York City's is on New York's.
      *
      * `$age` is the filer's age that year, for the additional deduction from
-     * 65; null leaves it out.
+     * 65 and a state's retirement exclusion; null leaves both out.
      *
-     * @return Closure(array<string, float>, float=, int|null=): array{income: float, capital_gains: float, payroll: float, state_local: float, total: float}
+     * `$kinds` says how much of the taxed income is of the kinds a state may
+     * exclude, already counted in `$amounts`: `social_security` (its taxed
+     * part) and `retirement` (pensions, and anything from a traditional
+     * account). Left out, nothing is excluded.
+     *
+     * @return Closure(array<string, float>, float=, int|null=, array{social_security?: float, retirement?: float}=): array{income: float, capital_gains: float, payroll: float, state_local: float, total: float}
      */
     public function flowTaxFor(Profile $profile): Closure
     {
@@ -142,8 +151,10 @@ class TaxCalculator
         $stateAndLocal = $this->stateAndLocalTaxFor($profile);
         $payrollRate = $profile->se_tax_rate / 100;
         $taxations = config('finance.flow_taxations');
+        // Only the chosen state's: none, with no state chosen.
+        $exclusions = $profile->state === null ? [] : config("finance.tax.states.{$profile->state}.exclusions", []);
 
-        return function (array $amounts, float $index = 1.0, ?int $age = null) use ($status, $federal, $brackets, $gainsBrackets, $stateAndLocal, $payrollRate, $taxations): array {
+        return function (array $amounts, float $index = 1.0, ?int $age = null, array $kinds = []) use ($status, $federal, $brackets, $gainsBrackets, $stateAndLocal, $payrollRate, $taxations, $exclusions): array {
             $ordinary = 0.0;
             $gains = 0.0;
             $payroll = 0.0;
@@ -168,7 +179,18 @@ class TaxCalculator
 
             $income = $this->progressive($taxableOrdinary, $brackets, $index);
             $capitalGains = $this->progressive($taxableOrdinary + $taxableGains, $gainsBrackets, $index) - $this->progressive($taxableOrdinary, $gainsBrackets, $index);
-            $stateLocal = $stateAndLocal($ordinary + $gains, $index);
+            $stateIncome = $ordinary + $gains;
+
+            if ($exclusions['social_security'] ?? false) {
+                $stateIncome -= $kinds['social_security'] ?? 0.0;
+            }
+
+            // A nominal figure: not raised with the tables.
+            if (isset($exclusions['retirement']) && $age !== null && $age >= $exclusions['retirement']['from_age']) {
+                $stateIncome -= min($kinds['retirement'] ?? 0.0, $exclusions['retirement']['amount']);
+            }
+
+            $stateLocal = $stateAndLocal(max(0.0, $stateIncome), $index);
 
             return [
                 'income' => $income,
@@ -188,12 +210,41 @@ class TaxCalculator
      */
     public function monthlyRunRateTax(Collection $flows, Profile $profile): float
     {
-        $amounts = $flows->where('direction', 'income')->whereNotNull('taxation')
-            ->groupBy('taxation')
-            ->map(fn (Collection $group): float => (float) $group->sum(fn (Flow $flow): float => $flow->current_monthly_amount * 12 * $flow->taxable_share))
+        $taxed = $flows->where('direction', 'income')->whereNotNull('taxation');
+        $yearly = fn (Flow $flow): float => $flow->current_monthly_amount * 12 * $flow->taxable_share;
+
+        $amounts = $taxed->groupBy('taxation')
+            ->map(fn (Collection $group): float => (float) $group->sum($yearly))
             ->all();
 
-        return $this->flowTaxFor($profile)($amounts, 1.0, $profile->age)['total'] / 12;
+        return $this->flowTaxFor($profile)($amounts, 1.0, $profile->age, self::kindsOf($taxed, $yearly))['total'] / 12;
+    }
+
+    /**
+     * How much of some taxed incomes is of the kinds a state may exclude,
+     * for flowTaxFor()'s `$kinds`: Social Security, and pensions.
+     *
+     * @param  iterable<Flow|array<string, mixed>>  $incomes  Flows, or ScenarioBoard rows.
+     * @param  Closure(mixed): float  $taxedAmount  What one of them comes to, taxed part only.
+     * @return array{social_security: float, retirement: float}
+     */
+    public static function kindsOf(iterable $incomes, Closure $taxedAmount): array
+    {
+        $kinds = ['social_security' => 0.0, 'retirement' => 0.0];
+
+        foreach ($incomes as $income) {
+            $kind = match (data_get($income, 'category')) {
+                'social_security' => 'social_security',
+                'pension' => 'retirement',
+                default => null,
+            };
+
+            if ($kind !== null) {
+                $kinds[$kind] += $taxedAmount($income);
+            }
+        }
+
+        return $kinds;
     }
 
     /**

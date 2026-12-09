@@ -498,11 +498,14 @@ class ConversionBoard
 
             // Everything from the retirement accounts is ordinary income.
             // A gain realised by selling taxable savings is a capital gain.
+            // Everything from traditional is retirement income, which a
+            // state may exclude some of, as it may Social Security.
+            $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
             $taxOnYear = fn (float $extra, float $realised): float => $taxOn([
                 ...$taxed,
                 'income_only' => ($taxed['income_only'] ?? 0.0) + $extra,
                 'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
-            ], $index, $age)['total'];
+            ], $index, $age, [...$kinds, 'retirement' => $kinds['retirement'] + $extra])['total'];
 
             // The 10% additional tax on money taken out of a traditional
             // account before 59½ — counted from the year of turning 60, to

@@ -221,11 +221,14 @@ class WithdrawalBoard
             // Everything from the retirement accounts is ordinary income, and
             // traditional money taken before 59½ owes the penalty besides.
             // What is sold from taxable savings realises its share of gain.
+            // Everything from traditional is retirement income, which a
+            // state may exclude some of, as it may Social Security.
+            $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
             $taxWith = fn (array $draw): float => $taxOn([
                 ...$taxed,
                 'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $draw['deferred'],
                 'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $draw['taxable'] * $gainShare,
-            ], $index, $age)['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
+            ], $index, $age, [...$kinds, 'retirement' => $kinds['retirement'] + $rmd + $draw['deferred']])['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
 
             // How much traditional money still fits under the top of the
             // bracket a bracket-filling order draws up to.

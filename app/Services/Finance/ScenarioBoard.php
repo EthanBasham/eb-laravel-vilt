@@ -475,10 +475,12 @@ class ScenarioBoard
      * to a year's income before taxing it and so cannot use totals().
      *
      * `indexed_income` and `indexed_taxed` are the part of `income` and
-     * `taxed` that rises with inflation, already counted in both.
+     * `taxed` that rises with inflation, already counted in both. `kinds` is
+     * how much of what is taxed is Social Security or a pension, for a state
+     * that excludes them (TaxCalculator::flowTaxFor()).
      *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float}}>
      */
     public function yearly(Collection $rows): array
     {
@@ -490,7 +492,7 @@ class ScenarioBoard
             $indexed = $row['direction'] === 'income' && ($row['follows_inflation'] ?? false);
 
             foreach ($row['series'] as $point) {
-                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => []];
+                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0]];
                 $years[$point['year']][$row['direction'] === 'income' ? 'income' : 'expenses'] += $point['amount'];
 
                 if ($indexed) {
@@ -503,6 +505,10 @@ class ScenarioBoard
 
                     if ($indexed) {
                         $years[$point['year']]['indexed_taxed'][$row['taxation']] = ($years[$point['year']]['indexed_taxed'][$row['taxation']] ?? 0.0) + $taxed;
+                    }
+
+                    foreach (TaxCalculator::kindsOf([$row], fn (): float => $taxed) as $kind => $amount) {
+                        $years[$point['year']]['kinds'][$kind] += $amount;
                     }
                 }
             }
@@ -534,7 +540,7 @@ class ScenarioBoard
         return array_values(array_map(function (array $year) use ($taxOn, $inflation, $thisYear): array {
             // The tables rise each year, as the IRS raises them; held still,
             // a growing income would drift up the brackets for nothing.
-            $taxes = $taxOn($year['taxed'], $inflation ** ($year['year'] - $thisYear), $year['age'])['total'];
+            $taxes = $taxOn($year['taxed'], $inflation ** ($year['year'] - $thisYear), $year['age'], $year['kinds'])['total'];
 
             return [
                 'year' => $year['year'],

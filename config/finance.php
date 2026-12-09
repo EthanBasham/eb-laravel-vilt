@@ -339,6 +339,17 @@ return [
         | thresholds were not. The high-income "recapture" that claws back the
         | benefit of the lower brackets is not modelled.
         |
+        | `exclusions` are income a state leaves out before its brackets, read
+        | only for the state a profile has chosen (TaxCalculator::flowTaxFor()):
+        |  - `social_security`: the state taxes none of it.
+        |  - `retirement`: up to `amount` a year of pension and IRA income —
+        |    distributions, RMDs and Roth conversions alike — is left out from
+        |    `from_age`. New York's is $20,000 from 59½, counted here from the
+        |    year turned 60, and has been the same nominal figure since 1981,
+        |    so it is not raised with inflation. It is each person's own, on
+        |    their own pensions and IRAs; the fleet does not record whose an
+        |    account is, so one is counted, the profile owner's.
+        |
         */
 
         'states' => [
@@ -352,7 +363,11 @@ return [
 
             'NY' => [
                 'label' => 'New York',
-                'note' => 'New York, tax year 2026. Check the figures against your own return.',
+                'note' => 'New York, tax year 2026: Social Security is left out, and up to $20,000 a year of pension and IRA income (conversions too) from 59½. Check the figures against your own return.',
+                'exclusions' => [
+                    'social_security' => true,
+                    'retirement' => ['amount' => 20000, 'from_age' => 60],
+                ],
                 'deduction' => ['single' => 8000, 'married_joint' => 16050, 'head_of_household' => 11200],
                 'brackets' => [
                     'single' => [[3.9, 8500], [4.4, 11700], [5.15, 13900], [5.4, 80650], [5.9, 215400], [6.85, 1077550], [9.65, 5000000], [10.3, 25000000], [10.9, null]],
