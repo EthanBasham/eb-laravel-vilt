@@ -156,11 +156,57 @@ it('measures how often a strategy beats not converting, against the first that d
         ->and($results['strategies'][columnOf($even)]['beats_baseline'])->toBeGreaterThanOrEqual(0)->toBeLessThanOrEqual(100);
 });
 
+/**
+ * With no volatility every market is the steady one, so the strategy is
+ * ahead of not converting by the same amount in all of them, and behind in
+ * none.
+ */
+it('measures how far ahead of not converting a strategy finishes, market for market', function () {
+    $user = monteCarloRetiree();
+    $none = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+    $lump = ConversionStrategy::factory()->reported()->ofKind('lump')->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steady = fn (ConversionStrategy $strategy): float => $board->simulate($strategy, $world, $years[columnOf($strategy)], inTodaysDollars: true)['summary']['inheritable'];
+    $difference = $steady($lump) - $steady($none);
+
+    $results = monteCarlo($user, ['runs' => 5, 'return_volatility' => 0, 'inflation_volatility' => 0])['strategies'];
+
+    expect($difference)->toBeGreaterThan(0)
+        ->and($results[columnOf($none)]['versus_baseline'])->toBeNull()
+        ->and($results[columnOf($lump)]['versus_baseline'])->toEqual([
+            'p10' => $difference,
+            'p50' => $difference,
+            'p90' => $difference,
+            'average_shortfall' => null,
+            'behind_rate' => 0.0,
+        ]);
+});
+
+it('averages the shortfall over only the markets a strategy falls behind in', function () {
+    $user = monteCarloRetiree();
+    ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+    $even = ConversionStrategy::factory()->reported()->ofKind('even')->create(['user_id' => $user->id]);
+
+    $result = monteCarlo($user, ['runs' => 200, 'return_volatility' => 15])['strategies'][columnOf($even)];
+    $versus = $result['versus_baseline'];
+
+    expect($versus['behind_rate'])->toBeGreaterThan(0)->toBeLessThan(100)
+        ->and($versus['behind_rate'] + $result['beats_baseline'])->toEqual(100)
+        ->and($versus['average_shortfall'])->toBeLessThan(0)
+        // An average of losses only sits below the typical difference.
+        ->and($versus['average_shortfall'])->toBeLessThan($versus['p50'])
+        ->and($versus['p10'])->toBeLessThan($versus['p50'])
+        ->and($versus['p50'])->toBeLessThan($versus['p90']);
+});
+
 it('has nothing to beat when no strategy leaves the money where it is', function () {
     $user = monteCarloRetiree();
     $even = ConversionStrategy::factory()->reported()->ofKind('even')->create(['user_id' => $user->id]);
 
-    expect(monteCarlo($user)['strategies'][columnOf($even)]['beats_baseline'])->toBeNull();
+    expect(monteCarlo($user)['strategies'][columnOf($even)]['beats_baseline'])->toBeNull()
+        ->and(monteCarlo($user)['strategies'][columnOf($even)]['versus_baseline'])->toBeNull();
 });
 
 it('measures a strategy only against not converting on its own projection', function () {

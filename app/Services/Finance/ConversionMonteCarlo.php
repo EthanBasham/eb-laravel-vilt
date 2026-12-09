@@ -213,12 +213,26 @@ class ConversionMonteCarlo
         $lasts = count(array_filter($runs, fn (array $run): bool => $run['summary']['short_at_age'] === null));
 
         $beats = null;
+        $versusBaseline = null;
 
         // Measured on what can be inherited, the report's own bottom line:
         // the balance less the heirs' tax and the tax on the savings' gains.
         if ($baseline !== null) {
-            $wins = count(array_filter(array_keys($runs), fn (int $run): bool => $runs[$run]['summary']['inheritable'] > $baseline[$run]['summary']['inheritable']));
+            // Market for market, what the strategy leaves over not
+            // converting: negative where it does worse. The same markets
+            // either side, so the spread is the strategy's, not the luck's.
+            $differences = array_map(fn (int $run): float => $runs[$run]['summary']['inheritable'] - $baseline[$run]['summary']['inheritable'], array_keys($runs));
+            $wins = count(array_filter($differences, fn (float $difference): bool => $difference > 0));
             $beats = round($wins / count($runs) * 100, 1);
+            $losses = array_values(array_filter($differences, fn (float $difference): bool => $difference < 0));
+
+            $versusBaseline = [
+                ...$this->percentiles($differences),
+                // How far behind it falls, on average, in the markets it
+                // falls behind in — and the share of markets that is.
+                'average_shortfall' => $losses === [] ? null : round(array_sum($losses) / count($losses)),
+                'behind_rate' => round(count($losses) / count($runs) * 100, 1),
+            ];
         }
 
         $shortAges = array_filter(array_map(fn (array $run): ?int => $run['summary']['short_at_age'], $runs));
@@ -229,6 +243,9 @@ class ConversionMonteCarlo
             // short, when any do.
             'typical_short_age' => $shortAges === [] ? null : (int) round($this->percentile(array_values($shortAges), 50)),
             'beats_baseline' => $beats,
+            // Null for not converting itself, and for a column whose
+            // projection has no no-conversion column to set it against.
+            'versus_baseline' => $versusBaseline,
             'inheritable' => $figure('inheritable'),
             'leftover_tax' => $figure('leftover_tax'),
             'lifetime_tax' => $figure('lifetime_tax'),

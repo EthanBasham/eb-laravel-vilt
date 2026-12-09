@@ -5522,3 +5522,20 @@ things each year.
   fingerprint changes.
 - **Rows** gain `savings_income` and `realised_gain`. Rows' `income` now includes the savings
   income.
+
+## 2026-12-09 — Monte Carlo reports how far behind a strategy can fall
+
+Each strategy in `ConversionMonteCarlo::describe()` now gets a `versus_baseline` result, comparing
+it with not converting on the same projection. In each market it takes the strategy's inheritable
+wealth less the baseline's in that same market, then reports:
+
+- the p10, p50 and p90 of that difference;
+- `average_shortfall`, the mean of the differences in the markets where the strategy finishes
+  behind (null when it never does);
+- `behind_rate`, the share of markets where it finishes behind.
+
+Both columns already ran through the same draws, so the spread is the strategy's own risk, not
+market luck. The Monte Carlo card shows these as two new rows, "Ahead of not converting" and
+"When it falls behind". It's null for the baseline itself, and for a column whose projection has
+no no-conversion column. This answers how big an underperformance could be, which the existing
+"beats not converting" percentage didn't.

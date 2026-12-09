@@ -4,7 +4,7 @@ import { IconArrowsShuffle, IconPlayerPlay } from '@tabler/icons-vue';
 import { computed, watch } from 'vue';
 import Card from './Card.vue';
 import Field from './Field.vue';
-import { moneyBrief, money, number } from '../lib/format';
+import { moneyBrief, moneyBriefSigned, money, moneySigned, number } from '../lib/format';
 
 /**
  * The Monte Carlo settings and results on the conversion tab.
@@ -149,6 +149,36 @@ const successTone = (rate) => {
                             </template>
                         </td>
                     </tr>
+                    <tr class="border-b border-fin-grey-100">
+                        <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">Ahead of not converting</th>
+                        <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
+                            <template v-if="!resultFor(strategy).versus_baseline">—</template>
+                            <template v-else>
+                                <span :class="resultFor(strategy).versus_baseline.p50 < 0 ? 'text-fin-red-600' : 'text-fin-green-600'" :title="moneySigned(resultFor(strategy).versus_baseline.p50)">
+                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p50) }}
+                                </span>
+                                <span class="block text-[11px] text-fin-grey-500">
+                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p10) }} to {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p90) }}, market for market
+                                </span>
+                            </template>
+                        </td>
+                    </tr>
+                    <tr class="border-b border-fin-grey-100">
+                        <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">When it falls behind</th>
+                        <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
+                            <template v-if="!resultFor(strategy).versus_baseline">—</template>
+                            <template v-else-if="resultFor(strategy).versus_baseline.average_shortfall === null">
+                                <span class="text-fin-green-600">Never</span>
+                                <span class="block text-[11px] text-fin-grey-500">in these markets</span>
+                            </template>
+                            <template v-else>
+                                <span class="text-fin-red-600" :title="moneySigned(resultFor(strategy).versus_baseline.average_shortfall)">
+                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.average_shortfall) }}
+                                </span>
+                                <span class="block text-[11px] text-fin-grey-500">on average, in the {{ resultFor(strategy).versus_baseline.behind_rate }}% of markets it does</span>
+                            </template>
+                        </td>
+                    </tr>
                     <tr v-for="outcome in outcomeRows" :key="outcome.key" class="border-b border-fin-grey-100" :class="{ 'bg-fin-cream-50/60': outcome.strong }">
                         <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left" :class="outcome.strong ? 'font-semibold text-fin-black' : 'font-medium text-fin-charcoal'">
                             Est. Inheritable Amount <span class="font-normal text-fin-grey-500">· {{ outcome.label.toLowerCase() }}</span>
@@ -181,7 +211,7 @@ const successTone = (rate) => {
                 </tbody>
             </table>
             <p class="border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-500 printing:px-0">
-                Ranges run from a bad market (10th percentile) to a good one (90th). Returns and inflation are drawn from a bell curve around the report's rates, so they understate how lopsided real crashes are. These are always in today's dollars, whichever the rest of the report is in: each market has its own inflation, so only one year's prices let them be compared.
+                Ranges run from a bad market (10th percentile) to a good one (90th). "Ahead of not converting" compares each strategy with not converting in the same market, on what can be inherited, so its range is the strategy's own risk rather than the market's. Returns and inflation are drawn from a bell curve around the report's rates, so they understate how lopsided real crashes are. These are always in today's dollars, whichever the rest of the report is in: each market has its own inflation, so only one year's prices let them be compared.
             </p>
         </div>
     </Card>
