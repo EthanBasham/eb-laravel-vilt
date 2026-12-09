@@ -78,19 +78,14 @@ const lines = computed(() => [
 </script>
 
 <template>
-    <FinShell title="Projections & scenarios" :subtitle="`Different futures for the same incomes and expenses, from ${horizon.from} to ${horizon.to}: give each a rate of its own, then move individual years by hand.`">
-        <template #actions>
-            <Link href="/finance/cashflow" class="fin-btn fin-btn-quiet">Income &amp; expenses</Link>
-            <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Scenario</button>
-        </template>
-
+    <FinShell title="Projections" :subtitle="`Different futures for the same incomes and expenses, from ${horizon.from} to ${horizon.to}: give each a rate of its own, then move individual years by hand.`">
         <div class="flex flex-col gap-5">
             <p v-if="!has_flows" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
-                There are no incomes or expenses to project yet. <Link href="/finance/cashflow" class="font-medium underline">Add some</Link> and every scenario picks them up.
+                There are no incomes or expenses to project yet. <Link href="/finance/cashflow" class="font-medium underline">Add some</Link> and every projection picks them up.
             </p>
 
-            <EmptyState v-if="!scenarios.length" title="No scenarios yet" body="Start with one — Optimistic, say, with raises every year — then copy it and change what differs.">
-                <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Add a scenario</button>
+            <EmptyState v-if="!scenarios.length" title="No projections yet" body="Start with one — Optimistic, say, with raises every year — then copy it and change what differs.">
+                <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Add a projection</button>
             </EmptyState>
 
             <template v-else>
@@ -98,7 +93,11 @@ const lines = computed(() => [
                     <LineChart :series="lines" :height="260" :x-ticks="6" :format-x="yearAndAge" zero-bands />
                 </Card>
 
-                <Card title="Scenarios" :subtitle="`Over the whole plan, ${horizon.from}–${horizon.to}. Left over is income less tax and expenses.`" flush>
+                <Card title="Projections" :subtitle="`Over the whole plan, ${horizon.from}–${horizon.to}. Left over is income less tax and expenses.`" flush>
+                    <template #actions>
+                        <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Projection</button>
+                    </template>
+
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm">
                             <thead>
@@ -150,7 +149,7 @@ const lines = computed(() => [
             </template>
         </div>
 
-        <FinDialog ref="dialog" :open="open" :title="editing ? `Rename ${editing.name}` : 'Add a scenario'" @close="open = false">
+        <FinDialog ref="dialog" :open="open" :title="editing ? `Rename ${editing.name}` : 'Add a projection'" @close="open = false">
             <form class="flex flex-col gap-4" @submit.prevent="save">
                 <Field label="Name" :error="form.errors.name">
                     <input v-model="form.name" type="text" required maxlength="80" placeholder="e.g. Optimistic">
@@ -161,7 +160,7 @@ const lines = computed(() => [
 
                 <div class="mt-2 flex justify-end gap-2">
                     <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
-                    <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ editing ? 'Save changes' : 'Add scenario' }}</button>
+                    <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ editing ? 'Save changes' : 'Add projection' }}</button>
                 </div>
             </form>
         </FinDialog>
