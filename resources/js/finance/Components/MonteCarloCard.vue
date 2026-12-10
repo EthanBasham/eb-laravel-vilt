@@ -1,7 +1,7 @@
 <script setup>
 import { router, useForm, usePoll } from '@inertiajs/vue3';
 import { IconArrowsShuffle, IconPlayerPlay } from '@tabler/icons-vue';
-import { computed, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import Card from './Card.vue';
 import Field from './Field.vue';
 import { moneyBrief, moneyBriefSigned, money, moneySigned, number } from '../lib/format';
@@ -47,6 +47,48 @@ const resultFor = (strategy) => results.value?.strategies?.[strategy.id] ?? null
 
 // The strategies the stored results cover: one added since has none yet.
 const covered = computed(() => props.strategies.filter((strategy) => resultFor(strategy)));
+
+/*
+ * Which of the report's two bottom lines the runs are measured on: what can
+ * be inherited with the savings' gains taxed as you draw on them, or with
+ * the savings held until death and their basis stepped up. The choice is
+ * remembered in this browser, as the report's dollars are.
+ */
+const SAVINGS_KEY = 'finance.roth.savings';
+const heldUntilDeath = ref(false);
+
+onMounted(() => {
+    try {
+        heldUntilDeath.value = window.localStorage.getItem(SAVINGS_KEY) === 'held';
+    } catch {
+        // No storage: measured with the savings drawn on.
+    }
+});
+
+const measureSavings = (held) => {
+    heldUntilDeath.value = held;
+
+    try {
+        window.localStorage.setItem(SAVINGS_KEY, held ? 'held' : 'drawn');
+    } catch {
+        // The switch still works for this visit.
+    }
+};
+
+// A strategy's results on the chosen measure. Results kept from before the
+// stepped-up figures existed have only the drawn-on ones.
+const measured = (strategy) => {
+    const result = resultFor(strategy);
+    const held = heldUntilDeath.value && result.inheritable_stepped_up !== undefined;
+
+    return {
+        beats: held ? result.beats_baseline_stepped_up : result.beats_baseline,
+        versus: held ? result.versus_baseline_stepped_up : result.versus_baseline,
+        inheritable: held ? result.inheritable_stepped_up : result.inheritable,
+        // Held until death, only the heirs' tax on traditional is left.
+        leftover: held ? result.heir_tax : result.leftover_tax,
+    };
+};
 
 const outcomeRows = [
     { key: 'p10', label: 'In a bad market', hint: '10th percentile' },
@@ -116,6 +158,18 @@ const successTone = (rate) => {
             <button type="button" class="fin-btn fin-btn-quiet" @click="runNow"><IconPlayerPlay :size="16" /> Run in the background</button>
         </div>
 
+        <div v-if="results && covered.length" class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-600">
+            <span class="font-medium">What is inherited, with taxable savings</span>
+            <div class="flex gap-1.5" role="group" aria-label="How taxable savings' gains are treated">
+                <button
+                    v-for="choice in [{ held: false, label: 'Drawn on — gains taxed' }, { held: true, label: 'Held until death — stepped up' }]" :key="choice.label" type="button"
+                    class="fin-pill" :aria-pressed="choice.held === heldUntilDeath" @click="measureSavings(choice.held)"
+                >
+                    {{ choice.label }}
+                </button>
+            </div>
+        </div>
+
         <div v-if="results && covered.length" class="overflow-x-auto" :class="{ 'opacity-60': !monteCarlo.is_current }">
             <table class="w-full text-sm">
                 <thead>
@@ -142,9 +196,9 @@ const successTone = (rate) => {
                     <tr class="border-b border-fin-grey-100">
                         <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">Beats not converting</th>
                         <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
-                            <template v-if="resultFor(strategy).beats_baseline === null">—</template>
+                            <template v-if="measured(strategy).beats === null">—</template>
                             <template v-else>
-                                {{ resultFor(strategy).beats_baseline }}%
+                                {{ measured(strategy).beats }}%
                                 <span class="block text-[11px] text-fin-grey-500">of markets, on what can be inherited</span>
                             </template>
                         </td>
@@ -152,13 +206,13 @@ const successTone = (rate) => {
                     <tr class="border-b border-fin-grey-100">
                         <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">Ahead of not converting</th>
                         <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
-                            <template v-if="!resultFor(strategy).versus_baseline">—</template>
+                            <template v-if="!measured(strategy).versus">—</template>
                             <template v-else>
-                                <span :class="resultFor(strategy).versus_baseline.p50 < 0 ? 'text-fin-red-600' : 'text-fin-green-600'" :title="moneySigned(resultFor(strategy).versus_baseline.p50)">
-                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p50) }}
+                                <span :class="measured(strategy).versus.p50 < 0 ? 'text-fin-red-600' : 'text-fin-green-600'" :title="moneySigned(measured(strategy).versus.p50)">
+                                    {{ moneyBriefSigned(measured(strategy).versus.p50) }}
                                 </span>
                                 <span class="block text-[11px] text-fin-grey-500">
-                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p10) }} to {{ moneyBriefSigned(resultFor(strategy).versus_baseline.p90) }}, market for market
+                                    {{ moneyBriefSigned(measured(strategy).versus.p10) }} to {{ moneyBriefSigned(measured(strategy).versus.p90) }}, market for market
                                 </span>
                             </template>
                         </td>
@@ -166,16 +220,16 @@ const successTone = (rate) => {
                     <tr class="border-b border-fin-grey-100">
                         <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">When it falls behind</th>
                         <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
-                            <template v-if="!resultFor(strategy).versus_baseline">—</template>
-                            <template v-else-if="resultFor(strategy).versus_baseline.average_shortfall === null">
+                            <template v-if="!measured(strategy).versus">—</template>
+                            <template v-else-if="measured(strategy).versus.average_shortfall === null">
                                 <span class="text-fin-green-600">Never</span>
                                 <span class="block text-[11px] text-fin-grey-500">in these markets</span>
                             </template>
                             <template v-else>
-                                <span class="text-fin-red-600" :title="moneySigned(resultFor(strategy).versus_baseline.average_shortfall)">
-                                    {{ moneyBriefSigned(resultFor(strategy).versus_baseline.average_shortfall) }}
+                                <span class="text-fin-red-600" :title="moneySigned(measured(strategy).versus.average_shortfall)">
+                                    {{ moneyBriefSigned(measured(strategy).versus.average_shortfall) }}
                                 </span>
-                                <span class="block text-[11px] text-fin-grey-500">on average, in the {{ resultFor(strategy).versus_baseline.behind_rate }}% of markets it does</span>
+                                <span class="block text-[11px] text-fin-grey-500">on average, in the {{ measured(strategy).versus.behind_rate }}% of markets it does</span>
                             </template>
                         </td>
                     </tr>
@@ -183,15 +237,15 @@ const successTone = (rate) => {
                         <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left" :class="outcome.strong ? 'font-semibold text-fin-black' : 'font-medium text-fin-charcoal'">
                             Est. Inheritable Amount <span class="font-normal text-fin-grey-500">· {{ outcome.label.toLowerCase() }}</span>
                         </th>
-                        <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black" :class="{ 'font-semibold': outcome.strong }" :title="money(resultFor(strategy).inheritable[outcome.key])">
-                            {{ moneyBrief(resultFor(strategy).inheritable[outcome.key]) }}
+                        <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black" :class="{ 'font-semibold': outcome.strong }" :title="money(measured(strategy).inheritable[outcome.key])">
+                            {{ moneyBrief(measured(strategy).inheritable[outcome.key]) }}
                         </td>
                     </tr>
                     <tr class="border-b border-fin-grey-100">
                         <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">Est. Leftover Taxes</th>
                         <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
-                            {{ moneyBrief(resultFor(strategy).leftover_tax.p50) }}
-                            <span class="block text-[11px] text-fin-grey-500">{{ moneyBrief(resultFor(strategy).leftover_tax.p10) }} – {{ moneyBrief(resultFor(strategy).leftover_tax.p90) }}</span>
+                            {{ moneyBrief(measured(strategy).leftover.p50) }}
+                            <span class="block text-[11px] text-fin-grey-500">{{ moneyBrief(measured(strategy).leftover.p10) }} – {{ moneyBrief(measured(strategy).leftover.p90) }}</span>
                         </td>
                     </tr>
                     <tr class="border-b border-fin-grey-100">
@@ -211,7 +265,7 @@ const successTone = (rate) => {
                 </tbody>
             </table>
             <p class="border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-500 printing:px-0">
-                Ranges run from a bad market (10th percentile) to a good one (90th). "Ahead of not converting" compares each strategy with not converting in the same market, on what can be inherited, so its range is the strategy's own risk rather than the market's. Returns and inflation are drawn from a bell curve around the report's rates, so they understate how lopsided real crashes are. These are always in today's dollars, whichever the rest of the report is in: each market has its own inflation, so only one year's prices let them be compared.
+                Ranges run from a bad market (10th percentile) to a good one (90th). "Ahead of not converting" compares each strategy with not converting in the same market, on what can be inherited, so its range is the strategy's own risk rather than the market's. The switch above says whether that is with taxable savings drawn on, their gains taxed, or held until death, their basis stepped up; the heirs' tax on traditional money counts either way. Returns and inflation are drawn from a bell curve around the report's rates, so they understate how lopsided real crashes are. These are always in today's dollars, whichever the rest of the report is in: each market has its own inflation, so only one year's prices let them be compared.
             </p>
         </div>
     </Card>

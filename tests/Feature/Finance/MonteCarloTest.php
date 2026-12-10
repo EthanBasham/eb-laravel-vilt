@@ -203,6 +203,32 @@ it('measures how far ahead of not converting a strategy finishes, market for mar
         ]);
 });
 
+/**
+ * Held until death, the savings' gains are stepped up and never taxed, so
+ * the comparison is made again on what is left after the heirs' tax alone.
+ * Not converting leaves the most in savings and so loses the most to their
+ * gains tax: on this measure a conversion's lead is smaller.
+ */
+it('measures a strategy against not converting with the savings held until death, too', function () {
+    $user = monteCarloRetiree();
+    $none = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+    $lump = ConversionStrategy::factory()->reported()->ofKind('lump')->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steady = fn (ConversionStrategy $strategy): array => $board->simulate($strategy, $world, $years[columnOf($strategy)], inTodaysDollars: true)['summary'];
+    $difference = $steady($lump)['inheritable_stepped_up'] - $steady($none)['inheritable_stepped_up'];
+
+    $results = monteCarlo($user, ['runs' => 5, 'return_volatility' => 0, 'inflation_volatility' => 0])['strategies'];
+
+    expect($difference)->toBeLessThan($steady($lump)['inheritable'] - $steady($none)['inheritable'])
+        ->and($results[columnOf($none)]['versus_baseline_stepped_up'])->toBeNull()
+        ->and($results[columnOf($lump)]['versus_baseline_stepped_up'])->toMatchArray(['p10' => $difference, 'p50' => $difference, 'p90' => $difference])
+        ->and($results[columnOf($lump)]['beats_baseline_stepped_up'])->toEqual($difference > 0 ? 100 : 0)
+        ->and($results[columnOf($lump)]['inheritable_stepped_up'])->toEqual(array_fill_keys(['p10', 'p50', 'p90'], $steady($lump)['inheritable_stepped_up']))
+        ->and($results[columnOf($lump)]['heir_tax']['p50'])->toEqual($steady($lump)['heir_tax']);
+});
+
 it('averages the shortfall over only the markets a strategy falls behind in', function () {
     $user = monteCarloRetiree();
     ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);

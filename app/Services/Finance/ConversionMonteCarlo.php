@@ -40,7 +40,14 @@ class ConversionMonteCarlo
     private const WORST_INFLATION = -5.0;
 
     /** The figures of a run's summary that describe() reports on. */
-    private const REPORTED = ['short_at_age', 'inheritable', 'leftover_tax', 'lifetime_tax', 'irmaa', 'converted'];
+    private const REPORTED = ['short_at_age', 'inheritable', 'inheritable_stepped_up', 'leftover_tax', 'heir_tax', 'lifetime_tax', 'irmaa', 'converted'];
+
+    /**
+     * Raised whenever describe() returns something new, so background
+     * results kept from before read as out of date rather than as missing
+     * figures. 2: the stepped-up figures (2026-12-10).
+     */
+    private const RESULTS_VERSION = 2;
 
     /** The outcomes reported for each figure: a bad, a typical and a good one. */
     private const PERCENTILES = ['p10' => 10, 'p50' => 50, 'p90' => 90];
@@ -212,28 +219,12 @@ class ConversionMonteCarlo
         $figure = fn (string $key): array => $this->percentiles(array_map(fn (array $run): float => (float) $run['summary'][$key], $runs));
         $lasts = count(array_filter($runs, fn (array $run): bool => $run['summary']['short_at_age'] === null));
 
-        $beats = null;
-        $versusBaseline = null;
-
-        // Measured on what can be inherited, the report's own bottom line:
-        // the balance less the heirs' tax and the tax on the savings' gains.
-        if ($baseline !== null) {
-            // Market for market, what the strategy leaves over not
-            // converting: negative where it does worse. The same markets
-            // either side, so the spread is the strategy's, not the luck's.
-            $differences = array_map(fn (int $run): float => $runs[$run]['summary']['inheritable'] - $baseline[$run]['summary']['inheritable'], array_keys($runs));
-            $wins = count(array_filter($differences, fn (float $difference): bool => $difference > 0));
-            $beats = round($wins / count($runs) * 100, 1);
-            $losses = array_values(array_filter($differences, fn (float $difference): bool => $difference < 0));
-
-            $versusBaseline = [
-                ...$this->percentiles($differences),
-                // How far behind it falls, on average, in the markets it
-                // falls behind in — and the share of markets that is.
-                'average_shortfall' => $losses === [] ? null : round(array_sum($losses) / count($losses)),
-                'behind_rate' => round(count($losses) / count($runs) * 100, 1),
-            ];
-        }
+        // Measured on what can be inherited, the report's own bottom line,
+        // both ways the report gives it: with the savings' gains taxed as the
+        // owner draws on them (`inheritable`), and held until death, their
+        // basis stepped up (`inheritable_stepped_up`).
+        $drawn = $this->againstBaseline($runs, $baseline, 'inheritable');
+        $held = $this->againstBaseline($runs, $baseline, 'inheritable_stepped_up');
 
         $shortAges = array_filter(array_map(fn (array $run): ?int => $run['summary']['short_at_age'], $runs));
 
@@ -242,12 +233,18 @@ class ConversionMonteCarlo
             // The age the money runs out at in the typical market that runs
             // short, when any do.
             'typical_short_age' => $shortAges === [] ? null : (int) round($this->percentile(array_values($shortAges), 50)),
-            'beats_baseline' => $beats,
+            'beats_baseline' => $drawn['beats'],
             // Null for not converting itself, and for a column whose
             // projection has no no-conversion column to set it against.
-            'versus_baseline' => $versusBaseline,
+            'versus_baseline' => $drawn['versus'],
+            'beats_baseline_stepped_up' => $held['beats'],
+            'versus_baseline_stepped_up' => $held['versus'],
             'inheritable' => $figure('inheritable'),
+            'inheritable_stepped_up' => $figure('inheritable_stepped_up'),
             'leftover_tax' => $figure('leftover_tax'),
+            // What is left to pay with the savings held until death: the
+            // heirs' tax on traditional money alone.
+            'heir_tax' => $figure('heir_tax'),
             'lifetime_tax' => $figure('lifetime_tax'),
             'irmaa' => $figure('irmaa'),
             'converted' => $figure('converted'),
@@ -256,6 +253,40 @@ class ConversionMonteCarlo
                 'age' => $age,
                 ...$this->percentiles(array_column(array_column($runs, 'balances'), $step)),
             ], $ages, array_keys($ages)),
+        ];
+    }
+
+    /**
+     * How a strategy's runs compare with not converting's on one figure:
+     * how often it finishes ahead, and by how much, market for market.
+     * Nothing to compare when there is no baseline.
+     *
+     * @param  list<array{summary: array<string, mixed>, balances: list<float>}>  $runs
+     * @param  list<array{summary: array<string, mixed>, balances: list<float>}>|null  $baseline
+     * @return array{beats: float|null, versus: array<string, float|null>|null}
+     */
+    private function againstBaseline(array $runs, ?array $baseline, string $key): array
+    {
+        if ($baseline === null) {
+            return ['beats' => null, 'versus' => null];
+        }
+
+        // Market for market, what the strategy leaves over not converting:
+        // negative where it does worse. The same markets either side, so the
+        // spread is the strategy's, not the luck's.
+        $differences = array_map(fn (int $run): float => $runs[$run]['summary'][$key] - $baseline[$run]['summary'][$key], array_keys($runs));
+        $wins = count(array_filter($differences, fn (float $difference): bool => $difference > 0));
+        $losses = array_values(array_filter($differences, fn (float $difference): bool => $difference < 0));
+
+        return [
+            'beats' => round($wins / count($runs) * 100, 1),
+            'versus' => [
+                ...$this->percentiles($differences),
+                // How far behind it falls, on average, in the markets it
+                // falls behind in — and the share of markets that is.
+                'average_shortfall' => $losses === [] ? null : round(array_sum($losses) / count($losses)),
+                'behind_rate' => round(count($losses) / count($runs) * 100, 1),
+            ],
         ];
     }
 
@@ -336,6 +367,7 @@ class ConversionMonteCarlo
             $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($world)])->all(),
             $years,
             now()->year,
+            self::RESULTS_VERSION,
         ]));
     }
 }
