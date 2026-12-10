@@ -685,6 +685,19 @@ it('adds the heir\'s tax on traditional money to the tax on savings\' gains, and
         ->and($summary['inheritable'])->toEqual($summary['ending_balance'] - $summary['leftover_tax']);
 });
 
+/**
+ * Held until death, taxable savings pass with their basis stepped up, so
+ * their gain is never taxed. An inherited traditional balance gets no
+ * step-up: its heirs' tax is taken off either way.
+ */
+it('leaves out the tax on savings\' gains when they are held until death, but not the heirs\' tax on traditional money', function () {
+    $summary = runStrategy(conversionRetiree(), 'none', ['heir_income' => 100_000], rates: ['growth_rate' => 5])['summary'];
+
+    expect($summary['gains_tax'])->toBeGreaterThan(0)
+        ->and($summary['inheritable_stepped_up'])->toEqual($summary['ending_balance'] - $summary['heir_tax'])
+        ->and($summary['inheritable_stepped_up'] - $summary['inheritable'])->toEqual($summary['gains_tax']);
+});
+
 it('still counts the owner\'s tax on savings\' gains when a charity inherits', function () {
     $summary = runStrategy(conversionRetiree(), 'none', ['heir_is_charity' => true], rates: ['growth_rate' => 5])['summary'];
 

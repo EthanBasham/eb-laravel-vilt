@@ -244,7 +244,12 @@ const figureGroups = [
             key: 'leftover_tax', label: 'Est. Leftover Taxes', best: 'low',
             note: (summary, strategy) => `${strategy.heir_is_charity ? 'charity' : moneyBrief(summary.heir_tax)} on traditional · ${moneyBrief(summary.gains_tax)} on savings' gains`,
         },
-        { key: 'inheritable', label: 'Est. Inheritable Amount', best: 'high', strong: true },
+        // Both ends of the one thing the plan cannot know: whether the gain
+        // left in taxable savings is ever taxed. Held until death, its basis
+        // steps up and it never is; drawn on first, you pay it. Traditional
+        // money has no step-up, so its heirs' tax comes off both.
+        { key: 'inheritable_stepped_up', label: 'Est. Inheritable, held until death', best: 'high', strong: true, note: () => 'savings\' gains stepped up, never taxed' },
+        { key: 'inheritable', label: 'Est. Inheritable, if you draw on it', best: 'high', strong: true, note: (summary) => `after ${moneyBrief(summary.gains_tax)} of gains tax you pay` },
     ],
 ];
 
@@ -535,7 +540,7 @@ const convertsWhen = (strategy) => {
 
                 <p class="fin-keep text-xs text-fin-grey-500">
                     A planning model, not tax advice. It uses the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the report's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
-                    IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Money taken from traditional before 59½ pays the 10% penalty. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. That second part is yours rather than an heir's on purpose, and ignores the stepped-up basis an heir would get: it is what you would pay to draw on that money, in an emergency or otherwise. Neither part includes state tax.
+                    IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Money taken from traditional before 59½ pays the 10% penalty. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. Neither part includes state tax. Est. Inheritable is shown both ways, because only the second part depends on what you do: held until death, taxable savings pass with their basis stepped up and their gain is never taxed; drawn on first — a longer life, an emergency — you pay it. Whatever the plan itself sells along the way is already taxed in its year. An inherited traditional balance gets no step-up, so the heir's tax comes off both.
                     Taxable savings are taxed as they go: their interest and dividends each year, and the gain on whatever is sold from them, with what you hold today counted as all cost basis.
                     Social Security is taxed by the IRS's provisional-income test each year, so a conversion, an RMD or a withdrawal can make more of it taxable — up to 85 cents for each dollar — and the bracket-filling strategies count that.
                     It leaves out the net investment income tax, the temporary senior deduction, a survivor moving to single brackets and the Roth five-year rules. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.

@@ -845,13 +845,20 @@ class ConversionBoard
                 'ending_after_heir_tax' => $last['traditional'] + $last['roth'] + $last['taxable'] - $heirTax,
                 // The tax still owed on what is left: the heirs' income tax
                 // on the traditional balance, and the owner's capital gains
-                // tax on the growth in the taxable bucket, which the plan
-                // never charged along the way. What is left after both is what can
-                // actually be inherited.
+                // tax on the gain still unsold in the taxable bucket. What is
+                // left after both is what can be inherited if the owner draws
+                // on the savings first (`inheritable`).
+                //
+                // Held until death instead, the savings pass with their basis
+                // stepped up and the gain is never taxed; the traditional
+                // balance gets no step-up, so its heirs' tax stands either way
+                // (`inheritable_stepped_up`). The two bracket the answer: what
+                // the plan sells along the way is already taxed in its year.
                 'taxable_gain' => $taxableGain,
                 'gains_tax' => $gainsTax,
                 'leftover_tax' => $heirTax + $gainsTax,
                 'inheritable' => $endingBalance - $heirTax - $gainsTax,
+                'inheritable_stepped_up' => $endingBalance - $heirTax,
                 'short_at_age' => $shortAtAge,
             ],
         ];
@@ -1204,7 +1211,9 @@ class ConversionBoard
      * money. Dividends and sales are taxed along the way since 2026-12-09,
      * so it is now the gain still unsold at the end and nothing else. The
      * stepped-up basis an heir would get is ignored, and who inherits makes
-     * no difference to it. Don't "correct" it to zero.
+     * no difference to it. Don't "correct" it to zero: since 2026-12-10 the
+     * stepped-up case is reported beside it (`inheritable_stepped_up`), not
+     * instead of it.
      *
      * @param  array<string, mixed>  $world
      * @param  array{ordinary: float, gains: float, age: int}  $income  The owner's final-year income.
