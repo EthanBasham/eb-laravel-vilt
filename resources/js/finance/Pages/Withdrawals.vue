@@ -243,7 +243,8 @@ const assumptions = (strategy) => [
                 <p class="text-xs text-fin-grey-500">
                     A planning model, not tax advice, and the same one the Roth conversions tab runs with the conversions taken out: the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the strategy's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
                     While you are working a year covers its expenses, tax and contributions from income, saves what is spare and draws any shortfall in the strategy's order. Money taken from traditional before 59½ pays the 10% penalty.
-                    It leaves out tax on growth and sales in the taxable account, the net investment income tax, a survivor moving to single brackets, the Roth five-year rules and Social Security's real taxation formula. Those bear on every order alike, so the comparison holds up better than any single figure does.
+                    Taxable savings are taxed as they go: their interest and dividends each year, and the gain on whatever is sold from them, with what you hold today counted as all cost basis.
+                    It leaves out the net investment income tax, a survivor moving to single brackets, the Roth five-year rules and Social Security's real taxation formula. Those bear on every order alike, so the comparison holds up better than any single figure does.
                 </p>
             </template>
         </div>
