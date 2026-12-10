@@ -213,24 +213,46 @@ const irmaaPoints = computed(() => selected.value.rows.map((row) => ({
  * for one alone. `best` names which end of the row is the one to want, and
  * marks whichever strategies reach it — only where the figure is one a
  * person would actually choose a strategy by. `alone` is the label for a
- * figure whose own only reads beneath the row above it.
+ * figure whose own only reads beneath the row above it. `format` shows a
+ * figure that is not dollars, and `warning` is a note that needs to be seen.
+ *
+ * Grouped so the side-by-side table reads in parts: what was converted, what
+ * it cost along the way, what is left, and what is left after tax.
  */
-const figures = [
-    { key: 'converted', label: 'Converted to Roth' },
-    { key: 'total_rmd', label: 'RMDs taken' },
-    { key: 'lifetime_tax', label: 'Tax you pay', best: 'low', note: (summary) => (summary.penalties ? `${moneyBrief(summary.penalties)} early-withdrawal penalty` : '') },
-    { key: 'conversion_tax', label: 'of it, on the conversions', alone: 'Tax on the conversions', note: (summary) => (summary.conversion_tax_withheld ? `${moneyBrief(summary.conversion_tax_withheld)} from the converted money` : '') },
-    { key: 'irmaa', label: 'IRMAA surcharges', best: 'low', note: (summary) => (summary.irmaa_years ? `${summary.irmaa_years} ${summary.irmaa_years === 1 ? 'year' : 'years'}` : '') },
-    { key: 'ending_traditional', label: 'Traditional at the end' },
-    { key: 'ending_roth', label: 'Roth at the end' },
-    { key: 'ending_taxable', label: 'Taxable savings at the end' },
-    { key: 'ending_balance', label: 'All three together' },
-    {
-        key: 'leftover_tax', label: 'Est. Leftover Taxes', best: 'low',
-        note: (summary, strategy) => `${strategy.heir_is_charity ? 'charity' : moneyBrief(summary.heir_tax)} on traditional · ${moneyBrief(summary.gains_tax)} on savings' gains`,
-    },
-    { key: 'inheritable', label: 'Est. Inheritable Amount', best: 'high', strong: true },
+const figureGroups = [
+    [
+        { key: 'converted', label: 'Converted to Roth' },
+    ],
+    [
+        { key: 'total_rmd', label: 'RMDs taken' },
+        { key: 'lifetime_tax', label: 'Tax you pay', best: 'low', note: (summary) => (summary.penalties ? `${moneyBrief(summary.penalties)} early-withdrawal penalty` : '') },
+        { key: 'conversion_tax', label: 'of it, on the conversions', alone: 'Tax on the conversions', note: (summary) => (summary.conversion_tax_withheld ? `${moneyBrief(summary.conversion_tax_withheld)} from the converted money` : '') },
+        {
+            key: 'peak_marginal_rate', label: 'Highest bracket reached', format: (rate) => `${rate}%`,
+            warning: (summary) => (summary.short_at_age ? `Money runs out at ${summary.short_at_age}` : ''),
+        },
+        { key: 'irmaa', label: 'IRMAA surcharges', best: 'low', note: (summary) => (summary.irmaa_years ? `${summary.irmaa_years} ${summary.irmaa_years === 1 ? 'year' : 'years'}` : '') },
+    ],
+    [
+        { key: 'ending_traditional', label: 'Traditional at the end' },
+        { key: 'ending_roth', label: 'Roth at the end' },
+        { key: 'ending_taxable', label: 'Taxable savings at the end' },
+        { key: 'ending_balance', label: 'All three together' },
+    ],
+    [
+        {
+            key: 'leftover_tax', label: 'Est. Leftover Taxes', best: 'low',
+            note: (summary, strategy) => `${strategy.heir_is_charity ? 'charity' : moneyBrief(summary.heir_tax)} on traditional · ${moneyBrief(summary.gains_tax)} on savings' gains`,
+        },
+        { key: 'inheritable', label: 'Est. Inheritable Amount', best: 'high', strong: true },
+    ],
 ];
+
+const figures = figureGroups.flat();
+
+// A figure as shown, and in full on hover.
+const shown = (figure, summary) => (figure.format ? figure.format(summary[figure.key]) : moneyBrief(summary[figure.key]));
+const inFull = (figure, summary) => (figure.format ? null : money(summary[figure.key]));
 
 const bestOf = (figure) => {
     if (!figure.best || props.report.length < 2) return null;
@@ -339,16 +361,10 @@ const convertsWhen = (strategy) => {
                     <dl class="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4 printing:grid-cols-4">
                         <div v-for="figure in figures" :key="figure.key">
                             <dt class="text-xs text-fin-grey-500">{{ figure.alone ?? figure.label }}</dt>
-                            <dd class="mt-0.5 text-fin-black" :class="figure.strong ? 'text-lg font-bold' : 'text-base font-semibold'" :title="money(selected.summary[figure.key])">
-                                {{ moneyBrief(selected.summary[figure.key]) }}
+                            <dd class="mt-0.5 text-fin-black" :class="figure.strong ? 'text-lg font-bold' : 'text-base font-semibold'" :title="inFull(figure, selected.summary)">
+                                {{ shown(figure, selected.summary) }}
                                 <span v-if="figure.note?.(selected.summary, selected)" class="block text-[11px] font-normal text-fin-grey-500">{{ figure.note(selected.summary, selected) }}</span>
-                            </dd>
-                        </div>
-                        <div>
-                            <dt class="text-xs text-fin-grey-500">Highest bracket reached</dt>
-                            <dd class="mt-0.5 text-base font-semibold text-fin-black">
-                                {{ selected.summary.peak_marginal_rate }}%
-                                <span v-if="selected.summary.short_at_age" class="block text-[11px] font-semibold text-fin-red-600">Money runs out at {{ selected.summary.short_at_age }}</span>
+                                <span v-if="figure.warning?.(selected.summary)" class="block text-[11px] font-semibold text-fin-red-600">{{ figure.warning(selected.summary) }}</span>
                             </dd>
                         </div>
                     </dl>
@@ -364,7 +380,8 @@ const convertsWhen = (strategy) => {
                         <button type="button" class="fin-btn fin-btn-quiet" @click="clearReport"><IconTableMinus :size="16" /> Clear Report</button>
                     </template>
 
-                    <div class="overflow-x-auto">
+                    <!-- Room between the last row and the scrollbar beneath it. -->
+                    <div class="overflow-x-auto pb-3">
                         <table class="w-full text-sm">
                             <thead>
                                 <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left align-top text-xs text-fin-grey-500">
@@ -385,25 +402,20 @@ const convertsWhen = (strategy) => {
                                     </th>
                                 </tr>
                             </thead>
-                            <tbody>
-                                <tr v-for="figure in figures" :key="figure.key" class="border-b border-fin-grey-100 last:border-0" :class="{ 'bg-fin-cream-50/60': figure.strong }">
+                            <!-- A body per group, a band of cream between them. -->
+                            <tbody v-for="(group, position) in figureGroups" :key="position" class="border-fin-cream-100 [&:not(:first-of-type)]:border-t-[6px]">
+                                <tr v-for="figure in group" :key="figure.key" class="border-b border-fin-grey-100 last:border-0" :class="{ 'bg-fin-cream-50/60': figure.strong }">
                                     <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left" :class="figure.strong ? 'font-semibold text-fin-black' : 'font-medium text-fin-charcoal'">
                                         {{ figure.label }}
                                     </th>
                                     <td
                                         v-for="strategy in reported" :key="strategy.id" class="whitespace-nowrap px-3 py-2.5 text-right"
                                         :class="[figure.strong ? 'font-semibold' : '', strategy.summary[figure.key] === bestOf(figure) ? 'text-fin-green-600' : 'text-fin-black']"
-                                        :title="money(strategy.summary[figure.key])"
+                                        :title="inFull(figure, strategy.summary)"
                                     >
-                                        {{ moneyBrief(strategy.summary[figure.key]) }}
+                                        {{ shown(figure, strategy.summary) }}
                                         <span v-if="figure.note?.(strategy.summary, strategy)" class="block text-[11px] font-normal text-fin-grey-500">{{ figure.note(strategy.summary, strategy) }}</span>
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">Highest bracket reached</th>
-                                    <td v-for="strategy in reported" :key="strategy.id" class="px-3 py-2.5 text-right text-fin-black">
-                                        {{ strategy.summary.peak_marginal_rate }}%
-                                        <span v-if="strategy.summary.short_at_age" class="block text-[11px] font-semibold text-fin-red-600">Money runs out at {{ strategy.summary.short_at_age }}</span>
+                                        <span v-if="figure.warning?.(strategy.summary)" class="block text-[11px] font-semibold text-fin-red-600">{{ figure.warning(strategy.summary) }}</span>
                                     </td>
                                 </tr>
                             </tbody>
