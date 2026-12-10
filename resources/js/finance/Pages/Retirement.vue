@@ -481,6 +481,7 @@ const convertsWhen = (strategy) => {
                                         <tr class="bg-fin-cream-50 text-left text-xs text-fin-grey-500">
                                             <th class="px-4 py-2.5 font-medium">Age</th>
                                             <th class="px-3 py-2.5 text-right font-medium" title="What your projection brings in, before tax">Income</th>
+                                            <th class="px-3 py-2.5 text-right font-medium" title="How much of the year's Social Security is taxable income: the IRS's provisional-income test, on everything else the year brings in">Soc. Sec. taxed</th>
                                             <th class="px-3 py-2.5 text-right font-medium">RMD</th>
                                             <th class="px-3 py-2.5 text-right font-medium" title="The most a qualified charitable distribution could come to that year, from 70½. Set in Profile &amp; settings; the plan makes none.">QCD limit</th>
                                             <th class="px-3 py-2.5 text-right font-medium">Converted</th>
@@ -497,6 +498,7 @@ const convertsWhen = (strategy) => {
                                         <tr v-for="row in selected.rows" :key="row.age" class="border-t border-fin-grey-100">
                                             <td class="px-4 py-2 font-medium text-fin-black">{{ row.age }} <span class="font-normal text-fin-grey-500">· {{ row.year }}</span></td>
                                             <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.income) }}</td>
+                                            <td class="px-3 py-2 text-right" :class="row.social_security ? 'text-fin-charcoal' : 'text-fin-grey-400'" :title="row.social_security ? `${Math.round(row.social_security_taxed / row.social_security * 100)}% of ${money(row.social_security)}` : null">{{ row.social_security ? money(row.social_security_taxed) : '—' }}</td>
                                             <td class="px-3 py-2 text-right text-fin-charcoal">{{ row.rmd ? money(row.rmd) : '—' }}</td>
                                             <td class="px-3 py-2 text-right" :class="row.qcd_limit === null ? 'text-fin-grey-400' : 'text-fin-charcoal'">{{ row.qcd_limit === null ? '—' : money(row.qcd_limit) }}</td>
                                             <td class="px-3 py-2 text-right font-medium" :class="row.conversion ? 'text-fin-gold-600' : 'text-fin-grey-400'">{{ row.conversion ? money(row.conversion) : '—' }}</td>
@@ -523,7 +525,8 @@ const convertsWhen = (strategy) => {
                     A planning model, not tax advice. It uses the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the report's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
                     IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Money taken from traditional before 59½ pays the 10% penalty. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. That second part is yours rather than an heir's on purpose, and ignores the stepped-up basis an heir would get: it is what you would pay to draw on that money, in an emergency or otherwise. Neither part includes state tax.
                     Taxable savings are taxed as they go: their interest and dividends each year, and the gain on whatever is sold from them, with what you hold today counted as all cost basis.
-                    It leaves out the net investment income tax, the temporary senior deduction, a survivor moving to single brackets, the Roth five-year rules and Social Security's real taxation formula. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.
+                    Social Security is taxed by the IRS's provisional-income test each year, so a conversion, an RMD or a withdrawal can make more of it taxable — up to 85 cents for each dollar — and the bracket-filling strategies count that.
+                    It leaves out the net investment income tax, the temporary senior deduction, a survivor moving to single brackets and the Roth five-year rules. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.
                 </p>
             </template>
         </div>

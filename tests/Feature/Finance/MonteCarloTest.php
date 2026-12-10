@@ -92,6 +92,25 @@ it('moves inflation-adjusted income with a market\'s own inflation, and leaves t
 });
 
 /**
+ * Social Security is taxed by the provisional-income test on its whole
+ * benefit, so the benefit has to keep pace with a market's inflation as the
+ * income beside it does, or the test reads a benefit that has fallen behind.
+ */
+it('moves an inflation-adjusted Social Security benefit with a market\'s own inflation', function () {
+    $user = monteCarloRetiree();
+    Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 24_000, 'frequency' => 'annual', 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true, 'taxation' => 'income_only']);
+    $strategy = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steps = 13;
+
+    $rows = $board->simulate($strategy, $world, $years[columnOf($strategy)], ['shocks' => array_fill(0, $steps, 0.0), 'inflation' => array_fill(0, $steps, 10.0)], inTodaysDollars: true)['rows'];
+
+    expect($rows[5]['social_security'])->toEqual(24_000);
+});
+
+/**
  * With no volatility every market is the steady one, so every run is the
  * single run the rest of the page shows — in today's dollars, as the runs
  * are — and every percentile agrees with it.

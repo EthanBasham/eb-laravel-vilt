@@ -479,10 +479,19 @@ class ScenarioBoard
      * how much of what is taxed is Social Security or a pension, for a state
      * that excludes them (TaxCalculator::flowTaxFor()).
      *
+     * With `$socialSecurityWhole`, a taxed Social Security benefit is left out
+     * of `taxed`, `indexed_taxed` and `kinds` and given in full as
+     * `social_security` (`indexed_social_security` the part of it that rises
+     * with inflation), for a caller that works out how much of it is taxed
+     * by the provisional-income test, on everything else the year brings in.
+     * The retirement tabs do: a conversion or an RMD makes more of the
+     * benefit taxable, which one fixed share cannot show. A benefit whose
+     * flow is not taxed at all is still left untaxed.
+     *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float}}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float}, social_security: float, indexed_social_security: float}>
      */
-    public function yearly(Collection $rows): array
+    public function yearly(Collection $rows, bool $socialSecurityWhole = false): array
     {
         $years = [];
 
@@ -490,16 +499,23 @@ class ScenarioBoard
             // Income that rises with inflation, counted again on its own so a
             // Monte Carlo market can move it with that market's inflation.
             $indexed = $row['direction'] === 'income' && ($row['follows_inflation'] ?? false);
+            $isWholeBenefit = $socialSecurityWhole && $row['direction'] === 'income' && $row['category'] === 'social_security' && $row['taxation'] !== null;
 
             foreach ($row['series'] as $point) {
-                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0]];
+                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0], 'social_security' => 0.0, 'indexed_social_security' => 0.0];
                 $years[$point['year']][$row['direction'] === 'income' ? 'income' : 'expenses'] += $point['amount'];
 
                 if ($indexed) {
                     $years[$point['year']]['indexed_income'] += $point['amount'];
                 }
 
-                if ($row['taxation'] !== null) {
+                if ($isWholeBenefit) {
+                    $years[$point['year']]['social_security'] += $point['amount'];
+
+                    if ($indexed) {
+                        $years[$point['year']]['indexed_social_security'] += $point['amount'];
+                    }
+                } elseif ($row['taxation'] !== null) {
                     $taxed = $point['amount'] * $row['taxable_share'];
                     $years[$point['year']]['taxed'][$row['taxation']] = ($years[$point['year']]['taxed'][$row['taxation']] ?? 0.0) + $taxed;
 

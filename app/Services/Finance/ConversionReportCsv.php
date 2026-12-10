@@ -23,6 +23,8 @@ class ConversionReportCsv
     private const FIGURES = [
         'Income' => 'income',
         'Expenses' => 'expenses',
+        'Social Security' => 'social_security',
+        'Social Security taxed' => 'social_security_taxed',
         'Savings income' => 'savings_income',
         'RMD' => 'rmd',
         'Conversion' => 'conversion',

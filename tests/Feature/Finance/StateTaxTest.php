@@ -258,6 +258,31 @@ it('leaves New York\'s exclusion out of a conversion\'s state tax', function (in
 })->with([20_000, 50_000]);
 
 /**
+ * A single 68-year-old with $30,000 of other income and $24,000 of Social
+ * Security, converting nothing. The provisional-income test taxes $11,300 of
+ * the benefit; a flat 5% elsewhere takes $565 of that, and New York none.
+ */
+it('leaves the Social Security a retirement tab taxes out of New York tax', function () {
+    test()->travelTo('2026-10-01 09:00:00');
+
+    $tax = function (string $state): float {
+        $user = User::factory()->create();
+        Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80, 'inflation_rate' => 0, 'state' => $state, 'state_brackets' => [['rate' => 5, 'up_to' => null]]]);
+        Holding::factory()->retirement('traditional')->create(['user_id' => $user->id, 'balance' => 1_000_000, 'annual_rate' => 0]);
+        Flow::factory()->income('other_income')->create(['user_id' => $user->id, 'amount' => 30_000, 'frequency' => 'annual', 'taxation' => 'income_only']);
+        Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 24_000, 'frequency' => 'annual', 'taxation' => 'income_only']);
+        ConversionStrategy::factory()->reported()->ofKind('none')->create(['user_id' => $user->id]);
+
+        $year = app(ConversionBoard::class)->for($user)['report'][0]['rows'][0];
+        expect($year['social_security_taxed'])->toEqual(11_300);
+
+        return $year['tax'];
+    };
+
+    expect($tax('other') - $tax('NY'))->toEqual(565);
+});
+
+/**
  * $2,000 a month of Social Security, 85% of it taxed federally. Elsewhere a
  * flat 5% takes 5% of the $20,400 taxed a year; New York takes none of it.
  */

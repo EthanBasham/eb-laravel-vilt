@@ -377,6 +377,54 @@ it('taxes a conversion as ordinary income, in the year it is made', function () 
 });
 
 /**
+ * A $20,000 pension and $24,000 of Social Security, which the flow says is
+ * 85% taxed — a share the tab sets aside for the provisional-income test.
+ * Provisional income is $20,000 + half the benefit = $32,000, between the
+ * single thresholds of $25,000 and $34,000: half the excess, $3,500, is
+ * taxed. Converting $10,000 lifts it to $42,000: 85% of the $8,000 over
+ * $34,000 plus $4,500 from the band below, $11,300. So the conversion adds
+ * $17,800 of income, not $10,000.
+ */
+it('taxes more of Social Security as a conversion adds to the year\'s income', function () {
+    $user = conversionRetiree(brokerage: 0, spare: 0);
+    Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 20_000, 'frequency' => 'annual']);
+    Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 24_000, 'frequency' => 'annual', 'taxation' => 'income_only', 'taxed_portion' => 85]);
+
+    $none = atAge(runStrategy($user, 'none'), 68);
+    $converted = atAge(runStrategy($user, 'fixed', ['conversion_amount' => 10_000, 'convert_from_age' => 68, 'convert_until_age' => 68, 'tax_payment' => 'conversion']), 68);
+
+    expect($none)->toMatchArray(['social_security' => 24_000.0, 'social_security_taxed' => 3_500.0, 'bracket_income' => 23_500.0]);
+    expect($converted)->toMatchArray(['social_security_taxed' => 11_300.0, 'bracket_income' => 41_300.0, 'taxable_income_before' => 5_350.0]);
+});
+
+/**
+ * A $10,000 pension and $24,000 of Social Security: provisional income of
+ * $22,000, so none of the benefit is taxed yet. The 10% bracket tops out at
+ * $30,550 of income. Each dollar converted past $3,000 makes 50 cents of the
+ * benefit taxable, and past $12,000, 85 cents: 10,000 + C + 0.85 × (C −
+ * 12,000) + 4,500 = 30,550 at C = $14,189, with $6,361 of the benefit taxed.
+ */
+it('fills a bracket only as far as the Social Security a conversion makes taxable leaves room for', function () {
+    $user = conversionRetiree(brokerage: 0, spare: 0);
+    Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 10_000, 'frequency' => 'annual']);
+    Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 24_000, 'frequency' => 'annual', 'taxation' => 'income_only']);
+
+    $year = atAge(runStrategy($user, 'fill_bracket', ['fill_rate' => 10]), 68);
+
+    expect($year)->toMatchArray(['conversion' => 14_189.0, 'social_security_taxed' => 6_361.0, 'bracket_income' => 30_550.0, 'marginal_rate' => 10]);
+});
+
+it('leaves Social Security untaxed when its flow is not taxed at all', function () {
+    $user = conversionRetiree(brokerage: 0, spare: 0);
+    Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 50_000, 'frequency' => 'annual']);
+    Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 24_000, 'frequency' => 'annual', 'taxation' => null]);
+
+    $year = atAge(runStrategy($user, 'none'), 68);
+
+    expect($year)->toMatchArray(['social_security' => 0.0, 'social_security_taxed' => 0.0, 'bracket_income' => 50_000.0]);
+});
+
+/**
  * The same conversion of $68,550 and $5,800 of tax, at 10% growth. The
  * conversion is made at the start of the year, so what reaches the Roth grows
  * the whole year; the tax leaves at mid-year however it is paid, so the money

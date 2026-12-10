@@ -37,6 +37,14 @@ use Closure;
  *    withdrawal are added as ordinary income, and the year is taxed whole by
  *    TaxCalculator::flowTaxFor() on tables raised by the column's inflation
  *    rate.
+ *  - Social Security is not taxed at a fixed share, as the projection's
+ *    flows carry it, but by the provisional-income test, year by year, on
+ *    everything else the year is taxed on — the RMD, the conversion, any
+ *    withdrawal and realised gains included (since 2026-12-10). In the
+ *    test's bands a dollar converted makes 50 or 85 cents more of the
+ *    benefit taxable, and the strategies that fill a bracket or an IRMAA
+ *    tier count that, so they stop at the line rather than past it. The
+ *    thresholds are never indexed, so rising prices tax more of it in time.
  *  - A conversion's tax paid "from outside" is paid from the year's own
  *    surplus — income less expenses, other tax, IRMAA and, while working,
  *    the year's contributions — and the conversion is capped at what that
@@ -132,6 +140,7 @@ class ConversionBoard
         private Fleet $fleet,
         private TaxCalculator $tax,
         private ScenarioBoard $scenarios,
+        private SocialSecurityBoard $socialSecurity,
     ) {}
 
     /**
@@ -222,6 +231,7 @@ class ConversionBoard
         $world = $this->world($user);
         $years = $this->scenarios->yearly(
             $this->scenarios->rows($this->fleet->flows($user), $scenario?->scenarioFlows ?? collect(), $world['profile'], $this->inflationRate($world)),
+            socialSecurityWhole: true,
         );
 
         return array_map(
@@ -316,6 +326,9 @@ class ConversionBoard
             // today's dollars. Shown beside each year; nothing is given.
             'qcd_limit' => $profile->qcd_limit_in_force,
             'irmaa' => config("finance.irmaa.tiers.{$status}") ?? config('finance.irmaa.tiers.single'),
+            // The provisional incomes above which half, then 85%, of Social
+            // Security is taxed. Never indexed: read in each year's dollars.
+            'social_security_thresholds' => config("finance.social_security.taxation.{$status}") ?? config('finance.social_security.taxation.single'),
             'persons' => $status === 'married_joint' ? 2 : 1,
         ];
     }
@@ -349,6 +362,7 @@ class ConversionBoard
         foreach ($entries as $entry) {
             $projections[$entry->scenario_id ?? 0] ??= $this->scenarios->yearly(
                 $this->scenarios->rows($flows, $entry->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
+                socialSecurityWhole: true,
             );
         }
 
@@ -435,6 +449,9 @@ class ConversionBoard
                 $taxed[$taxation] += $amount * ($drift - 1);
             }
 
+            // Social Security in full, before any of it is taxed.
+            $benefit = ($years[$year]['social_security'] ?? 0.0) + ($years[$year]['indexed_social_security'] ?? 0.0) * ($drift - 1);
+
             // The year's interest and dividends on the taxable balance it
             // opened with: income like any other, taxed this year — interest
             // as ordinary income, qualified dividends as capital gains — and
@@ -462,6 +479,11 @@ class ConversionBoard
                 }
             }
 
+            // How much of the benefit is taxed once `$extra` more ordinary
+            // income and `$realised` more gain are added to the year's: every
+            // dollar of either can make up to 85 cents more of it taxable.
+            $taxedBenefit = fn (float $extra, float $realised): float => $this->taxedSocialSecurity($benefit, $ordinary + $gains + $extra + $realised, $world);
+
             // The RMD is worked on the balance the year opened with, which is
             // what `$traditional` still holds at this point in the loop.
             $rmd = 0.0;
@@ -473,7 +495,7 @@ class ConversionBoard
             // The two years before the plan are taken to have looked like
             // its first — RMD and all, or someone already drawing one would
             // open in a lower IRMAA tier than their income puts them in.
-            $openingMagi ??= ($ordinary + $gains + $rmd) / $index;
+            $openingMagi ??= ($ordinary + $gains + $rmd + $taxedBenefit($rmd, 0.0)) / $index;
 
             $traditional -= $rmd;
 
@@ -501,13 +523,18 @@ class ConversionBoard
             // Everything from the retirement accounts is ordinary income.
             // A gain realised by selling taxable savings is a capital gain.
             // Everything from traditional is retirement income, which a
-            // state may exclude some of, as it may Social Security.
+            // state may exclude some of, as it may Social Security — whose
+            // taxed part moves with the rest.
             $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
-            $taxOnYear = fn (float $extra, float $realised): float => $taxOn([
-                ...$taxed,
-                'income_only' => ($taxed['income_only'] ?? 0.0) + $extra,
-                'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
-            ], $index, $age, [...$kinds, 'retirement' => $kinds['retirement'] + $extra])['total'];
+            $taxOnYear = function (float $extra, float $realised) use ($taxOn, $taxed, $kinds, $taxedBenefit, $index, $age): float {
+                $fromBenefit = $taxedBenefit($extra, $realised);
+
+                return $taxOn([
+                    ...$taxed,
+                    'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit,
+                    'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
+                ], $index, $age, ['social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
+            };
 
             // The 10% additional tax on money taken out of a traditional
             // account before 59½ — counted from the year of turning 60, to
@@ -538,7 +565,7 @@ class ConversionBoard
             $pinnedConversion = isset($pinned['conversion']) ? (float) $pinned['conversion'] * $index : null;
             $pinnedWithheld = isset($pinned['withheld']) ? (float) $pinned['withheld'] * $index : null;
 
-            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
+            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $benefit, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome): array {
                 // The gain realised by what is sold from taxable savings.
                 $realised = $fromTaxable * $gainShare;
                 $taxWith = fn (float $extra): float => $taxOnYear($extra, $realised);
@@ -548,7 +575,7 @@ class ConversionBoard
                     // Whatever the window or the kind: as much of what was
                     // asked for as there is.
                     $pinnedConversion !== null => min(max(0.0, $traditional - $fromTraditional), $pinnedConversion),
-                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $fromTraditional, $gains + $realised, $world, $index, $irmaaIndex),
+                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $fromTraditional, $gains + $realised, $benefit, $world, $index, $irmaaIndex),
                 };
 
                 /*
@@ -631,8 +658,9 @@ class ConversionBoard
             [$fromTraditional, ['conversion' => $conversion, 'conversionTax' => $conversionTax, 'withheld' => $withheld, 'penalty' => $penalty, 'tax' => $tax, 'shortfall' => $shortfall, 'realised' => $realised]] = $settle(true);
 
             // The same year had it not converted, for the charts' dashed line:
-            // without the conversion there may be less to withdraw, too.
-            $withdrawalWithout = $conversion > 0 ? $settle(false)[0] : $fromTraditional;
+            // without the conversion there may be less to withdraw, and less
+            // savings to sell, too.
+            [$withdrawalWithout, ['realised' => $realisedWithout]] = $conversion > 0 ? $settle(false) : [$fromTraditional, ['realised' => $realised]];
 
             $fromTaxable = min($taxable, max(0.0, $shortfall));
             $fromRoth = min($roth + $conversion - $withheld, max(0.0, $shortfall - $fromTaxable - $fromTraditional));
@@ -675,13 +703,17 @@ class ConversionBoard
             // grows half a year's whole return, its small yield untaxed.
             $taxable = max(0.0, $taxable * $priceGrowth + $moved['taxable'] * $halfGrowth['taxable']);
 
-            $bracketIncome = $ordinary + $rmd + $conversion + $fromTraditional;
+            // The part of the benefit taxed, with the conversion and without.
+            $benefitTaxed = $taxedBenefit($rmd + $conversion + $fromTraditional, $realised);
+            $benefitTaxedWithout = $taxedBenefit($rmd + $withdrawalWithout, $realisedWithout);
+
+            $bracketIncome = $ordinary + $rmd + $conversion + $fromTraditional + $benefitTaxed;
 
             // The owner's income in the plan's last year, apart from any
             // conversion, in today's dollars: what the gains left in the
             // taxable bucket are taken to be realised on top of.
-            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional) / $index, 'gains' => ($gains + $realised) / $index, 'age' => $age];
-            $incomeBefore = $ordinary + $rmd + $withdrawalWithout;
+            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional + $taxedBenefit($rmd + $fromTraditional, $realised)) / $index, 'gains' => ($gains + $realised) / $index, 'age' => $age];
+            $incomeBefore = $ordinary + $rmd + $withdrawalWithout + $benefitTaxedWithout;
             $deduction = $federal->deduction($status, $index, $age);
             $magi[$year] = $bracketIncome + $gains + $realised;
 
@@ -701,6 +733,10 @@ class ConversionBoard
                 'year' => $year,
                 'income' => round($cashIncome / $level),
                 'expenses' => round($expenses / $level),
+                // Social Security in full, counted in `income`, and how much
+                // of it the provisional-income test taxes this year.
+                'social_security' => round($benefit / $level),
+                'social_security_taxed' => round($benefitTaxed / $level),
                 'rmd' => round($rmd / $level),
                 // The year's limit on charitable distributions, raised with
                 // prices as the brackets are; null before 70½. For reading
@@ -728,7 +764,7 @@ class ConversionBoard
                 // year whose premium it sets, two years on (`irmaa_lines`).
                 // `irmaa` is the surcharge paid this year.
                 'magi' => round($magi[$year] / $irmaaLevel),
-                'magi_before' => round(($incomeBefore + $gains) / $irmaaLevel),
+                'magi_before' => round(($incomeBefore + $gains + $realisedWithout) / $irmaaLevel),
                 'magi_tier' => $this->irmaaTier($magi[$year] / $irmaaIndex, $world['irmaa']),
                 'irmaa_tier' => $irmaaTier,
                 'irmaa' => round($irmaa / $level),
@@ -1003,7 +1039,7 @@ class ConversionBoard
      * @param  array<string, mixed>  $world
      * @param  float  $irmaaIndex  The price level of the year whose premium this year's income sets.
      */
-    private function conversion(ConversionStrategy $strategy, ?array $window, int $age, float $traditional, float $ordinaryIncome, float $gains, array $world, float $index, float $irmaaIndex): float
+    private function conversion(ConversionStrategy $strategy, ?array $window, int $age, float $traditional, float $ordinaryIncome, float $gains, float $benefit, array $world, float $index, float $irmaaIndex): float
     {
         if ($window === null || $age < $window[0] || $age > $window[1] || $traditional <= 0) {
             return 0.0;
@@ -1025,13 +1061,17 @@ class ConversionBoard
             return min($traditional, ($strategy->conversion_amount ?? 0.0) * $index);
         }
 
+        // The Social Security the year's income already makes taxable,
+        // which is ordinary income like the rest.
+        $taxedBenefit = $this->taxedSocialSecurity($benefit, $ordinaryIncome + $gains, $world);
+
         // The bracket to fill: named outright, or read off this year's
         // income. The open top bracket has no top, so nothing is converted.
-        $rate = $strategy->fill_rate ?? $world['federal']->marginalRate($ordinaryIncome, $world['status'], $index, $age);
+        $rate = $strategy->fill_rate ?? $world['federal']->marginalRate($ordinaryIncome + $taxedBenefit, $world['status'], $index, $age);
         $top = $world['federal']->grossCeiling($rate, $world['status'], $index, $age);
 
         // Room left in the bracket; none to speak of in the top one.
-        $room = $top === null ? INF : $top - $ordinaryIncome;
+        $room = $top === null ? INF : $top - $ordinaryIncome - $taxedBenefit;
 
         /*
          * The IRMAA-aware kind also stops at the top of the IRMAA tier the
@@ -1044,7 +1084,7 @@ class ConversionBoard
          * inside that margin converts nothing.
          */
         if ($strategy->kind === 'fill_bracket_irmaa' && $age >= self::MEDICARE_AGE - self::IRMAA_LOOKBACK) {
-            $income = $ordinaryIncome + $gains;
+            $income = $ordinaryIncome + $taxedBenefit + $gains;
             $ceiling = $world['irmaa'][$this->irmaaTier($income / $irmaaIndex, $world['irmaa'])][0];
 
             if ($ceiling !== null) {
@@ -1056,7 +1096,50 @@ class ConversionBoard
             return 0.0;
         }
 
-        return max(0.0, min($traditional, $room));
+        // The room is income; a converted dollar may bring more than a
+        // dollar of it, once the benefit it makes taxable is counted.
+        return $this->fitUnder($traditional, $room, $benefit, $ordinaryIncome + $gains, $world);
+    }
+
+    /**
+     * How much of a year's Social Security is taxable, by the
+     * provisional-income test (SocialSecurityBoard::taxable()), given
+     * everything else taxed that year: ordinary income and capital gains
+     * alike, in the year's own dollars, as the test's thresholds are never
+     * indexed.
+     *
+     * Public for WithdrawalBoard, which taxes the same benefit.
+     *
+     * @param  array<string, mixed>  $world
+     */
+    public function taxedSocialSecurity(float $benefit, float $otherIncome, array $world): float
+    {
+        return $this->socialSecurity->taxable($benefit, $otherIncome, $world['social_security_thresholds']);
+    }
+
+    /**
+     * The most of `$wanted` more ordinary income that fits into `$room` once
+     * the Social Security it makes taxable is counted with it. In the
+     * provisional-income test's bands a dollar brings $1.50 or $1.85 of
+     * taxable income, so filling a bracket a dollar at a time would overshoot
+     * its top. With no benefit, or one already taxed as far as it can be, it
+     * is simply the room.
+     *
+     * Public for WithdrawalBoard, whose bracket-filling orders draw up to a
+     * bracket's top the same way.
+     *
+     * @param  float  $otherIncome  Everything else taxed that year, as taxedSocialSecurity() takes it.
+     * @param  array<string, mixed>  $world
+     */
+    public function fitUnder(float $wanted, float $room, float $benefit, float $otherIncome, array $world): float
+    {
+        $before = $this->taxedSocialSecurity($benefit, $otherIncome, $world);
+
+        return $this->affordable(
+            max(0.0, $wanted),
+            $room,
+            fn (float $amount): float => $amount + $this->taxedSocialSecurity($benefit, $otherIncome + $amount, $world) - $before,
+        );
     }
 
     /**

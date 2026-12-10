@@ -38,6 +38,9 @@ use App\Models\User;
  *    interest and dividends each year, on the balance the year opens with,
  *    and the gain in whatever is sold, against a basis that starts as the
  *    opening balance.
+ *  - Social Security is taxed as ConversionBoard taxes it: by the
+ *    provisional-income test, each year, on everything else that year
+ *    brings in, so a draw from traditional can make more of it taxable.
  *
  * Every figure returned is in today's dollars.
  */
@@ -81,6 +84,7 @@ class WithdrawalBoard
         foreach ($strategies as $strategy) {
             $projections[$strategy->scenario_id ?? 0] ??= $this->scenarios->yearly(
                 $this->scenarios->rows($flows, $strategy->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
+                socialSecurityWhole: true,
             );
         }
 
@@ -193,6 +197,12 @@ class WithdrawalBoard
                 }
             }
 
+            // Social Security in full, and how much of it is taxed once
+            // `$extra` more ordinary income and `$realised` more gain are
+            // added to the year's: see ConversionBoard::taxedSocialSecurity().
+            $benefit = $years[$year]['social_security'] ?? 0.0;
+            $taxedBenefit = fn (float $extra, float $realised): float => $this->conversions->taxedSocialSecurity($benefit, $ordinary + $gains + $extra + $realised, $world);
+
             $opening = array_sum($balances);
 
             // The RMD is worked on the balance the year opened with.
@@ -206,7 +216,7 @@ class WithdrawalBoard
 
             // As ConversionBoard: the years before the plan are taken to
             // have looked like its first, RMD included.
-            $openingMagi ??= ($ordinary + $gains + $rmd) / $index;
+            $openingMagi ??= ($ordinary + $gains + $rmd + $taxedBenefit($rmd, 0.0)) / $index;
 
             // This year's premium was set by the income of two years ago,
             // against this year's tiers. See ConversionBoard for the detail.
@@ -222,22 +232,30 @@ class WithdrawalBoard
             // traditional money taken before 59½ owes the penalty besides.
             // What is sold from taxable savings realises its share of gain.
             // Everything from traditional is retirement income, which a
-            // state may exclude some of, as it may Social Security.
+            // state may exclude some of, as it may Social Security — whose
+            // taxed part moves with the rest.
             $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
-            $taxWith = fn (array $draw): float => $taxOn([
-                ...$taxed,
-                'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $draw['deferred'],
-                'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $draw['taxable'] * $gainShare,
-            ], $index, $age, [...$kinds, 'retirement' => $kinds['retirement'] + $rmd + $draw['deferred']])['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
+            $taxWith = function (array $draw) use ($taxOn, $taxed, $kinds, $taxedBenefit, $rmd, $gainShare, $index, $age, $isPenalised): float {
+                $fromBenefit = $taxedBenefit($rmd + $draw['deferred'], $draw['taxable'] * $gainShare);
+
+                return $taxOn([
+                    ...$taxed,
+                    'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $draw['deferred'] + $fromBenefit,
+                    'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $draw['taxable'] * $gainShare,
+                ], $index, $age, ['social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $rmd + $draw['deferred']])['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
+            };
 
             // How much traditional money still fits under the top of the
-            // bracket a bracket-filling order draws up to.
+            // bracket a bracket-filling order draws up to, counting the
+            // Social Security each dollar drawn makes taxable. Read before
+            // anything is sold from taxable savings, whose gain is left out.
             $room = INF;
 
             if ($kind['fills'] ?? false) {
-                $rate = $strategy->fill_rate ?? $federal->marginalRate($ordinary + $rmd, $status, $index, $age);
+                $benefitTaxed = $taxedBenefit($rmd, 0.0);
+                $rate = $strategy->fill_rate ?? $federal->marginalRate($ordinary + $rmd + $benefitTaxed, $status, $index, $age);
                 $top = $federal->grossCeiling($rate, $status, $index, $age);
-                $room = $top === null ? INF : max(0.0, $top - $ordinary - $rmd);
+                $room = $top === null ? INF : $this->conversions->fitUnder($balances['deferred'], $top - $ordinary - $rmd - $benefitTaxed, $benefit, $ordinary + $gains + $rmd, $world);
             }
 
             $saving = $isRetired ? 0.0 : array_sum($contributions);
@@ -319,7 +337,7 @@ class WithdrawalBoard
                 $balances[$bucket] = max(0.0, $balance * $openingGrowth + $moved[$bucket] * $halfGrowth[$bucket]);
             }
 
-            $bracketIncome = $ordinary + $rmd + $draw['deferred'];
+            $bracketIncome = $ordinary + $rmd + $draw['deferred'] + $taxedBenefit($rmd + $draw['deferred'], $realised);
             $magi[$year] = $bracketIncome + $gains + $realised;
 
             // Year-end balances are deflated by the *next* year's index,

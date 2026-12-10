@@ -204,6 +204,23 @@ it('draws a year\'s spending at mid-year', function () {
 });
 
 /**
+ * $36,000 of expenses against $12,000 of Social Security, the rest drawn from
+ * traditional. Each dollar drawn past $19,000 lifts provisional income past
+ * $25,000 and makes 50 cents of the benefit taxable: T = 24,000 + 10% of
+ * (1.5T − 9,500 − 18,150), so $24,982 drawn, $2,991 of the benefit taxed and
+ * $982 of tax. Taxing the flow's own 85% instead would have drawn $25,783.
+ */
+it('taxes more of Social Security as a draw from traditional adds to the year\'s income', function () {
+    $user = retiree(monthlyExpenses: 3000);
+    Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 1000, 'taxation' => 'income_only', 'taxed_portion' => 85]);
+    $strategy = WithdrawalStrategy::factory()->ofKind('traditional_first')->create(['user_id' => $user->id]);
+
+    $first = withdrawn($user, $strategy)['rows'][0];
+
+    expect($first)->toMatchArray(['from_traditional' => 24_982.0, 'tax' => 982.0]);
+});
+
+/**
  * As on the Roth tab: the gain in what is sold is taxed as it is sold, and
  * crypto's 10% is all price. The year's $24,000 is drawn at mid-year from
  * $100,000 grown by √1.1.
