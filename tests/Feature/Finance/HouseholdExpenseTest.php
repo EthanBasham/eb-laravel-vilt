@@ -84,6 +84,21 @@ it('lists a household expense on the budget apart from the other expenses, item 
             ->where('totals.rows', 3));
 });
 
+it('lists a household expense\'s items needs first, then wants, the largest of each first', function () {
+    $user = User::factory()->create();
+    $household = household($user, ['Groceries' => 800, 'Water' => 60]);
+    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'entertainment', 'name' => 'Takeaway', 'amount' => 150, 'is_essential' => false]);
+    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'charity', 'name' => 'Church', 'amount' => 300, 'is_essential' => false]);
+    $household->children()->whereIn('name', ['Groceries', 'Water'])->update(['is_essential' => true]);
+
+    $this->actingAs($user)->get(route('finance.budget'))
+        ->assertInertia(fn ($page) => $page
+            ->where('households.0.items.0.name', 'Groceries')
+            ->where('households.0.items.1.name', 'Water')
+            ->where('households.0.items.2.name', 'Church')
+            ->where('households.0.items.3.name', 'Takeaway'));
+});
+
 it('budgets a household expense with no items as its one estimate', function () {
     $user = User::factory()->create();
     household($user);

@@ -116,6 +116,14 @@ it('adds a flow', function () {
     expect(Flow::query()->onlyOwnedBy($user)->sole())->name->toBe('Netflix')->amount->toBe(22.99);
 });
 
+it('adds a charitable donation as an expense', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['category' => 'charity', 'name' => 'Food bank']))->assertSessionHasNoErrors();
+
+    expect(Flow::query()->onlyOwnedBy($user)->sole())->category->toBe('charity')->category_label->toBe('Charitable donations');
+});
+
 it('refuses a flow it cannot make sense of', function (array $overrides, string $field) {
     $this->actingAs(User::factory()->create())
         ->post(route('finance.flows.store'), flowPayload($overrides))
@@ -170,6 +178,21 @@ it('budgets each flow at its monthly amount and splits needs from wants', functi
             ->where('split.0.share', 40)
             ->where('split.1.share', 10)
             ->where('split.2.share', 50));
+});
+
+it('lists the budget\'s expenses needs first, then wants, the largest of each first', function () {
+    $user = User::factory()->create();
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Cinema', 'amount' => 40, 'is_essential' => false]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 150, 'is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Travel', 'amount' => 400, 'is_essential' => false]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Rent', 'amount' => 2000, 'is_essential' => true]);
+
+    $this->actingAs($user)->get(route('finance.budget'))
+        ->assertInertia(fn ($page) => $page
+            ->where('expenses.0.name', 'Rent')
+            ->where('expenses.1.name', 'Insurance')
+            ->where('expenses.2.name', 'Travel')
+            ->where('expenses.3.name', 'Cinema'));
 });
 
 it('shows this month when the month asked for is unreadable', function () {

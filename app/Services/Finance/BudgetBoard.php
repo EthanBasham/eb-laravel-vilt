@@ -28,11 +28,14 @@ class BudgetBoard
     {
         $month = $month->copy()->startOfMonth();
 
-        $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
-
         $flows = $this->fleet->flows($user);
         // What a flow that follows inflation rises by, for a month in a later year.
         $inflationRate = Profile::for($user)->inflation_rate;
+
+        // Exact expenses fill in their months up to this one before any are read.
+        $this->fleet->flowLeaves($flows)->each->recordExactActuals($inflationRate);
+
+        $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
 
         $row = function (Flow $flow) use ($month, $actuals, $inflationRate): array {
             $planned = round($flow->plannedFor($month, $inflationRate), 2);
@@ -75,6 +78,11 @@ class BudgetBoard
         $needs = (float) $expenses->where('is_essential', true)->sum('planned');
         $wants = (float) $expenses->where('is_essential', false)->sum('planned');
 
+        // Needs before wants, and the largest planned amount first within each.
+        $inSpendingOrder = fn (Collection $rows): Collection => $rows
+            ->sortBy([['is_essential', 'desc'], ['planned', 'desc'], ['name', 'asc']])
+            ->values();
+
         $share = fn (float $amount): float => $plannedIncome > 0 ? round($amount / $plannedIncome * 100, 1) : 0.0;
 
         return [
@@ -83,7 +91,7 @@ class BudgetBoard
             'previous' => $month->copy()->subMonth()->format('Y-m'),
             'next' => $month->copy()->addMonth()->format('Y-m'),
             'income' => $income->values()->all(),
-            'expenses' => $expenses->where('is_household', false)->values()->all(),
+            'expenses' => $inSpendingOrder($expenses->where('is_household', false))->all(),
             /*
              * Household expenses are set up here. Each is one line on the
              * income & expenses page and, on this one, either its items —
@@ -98,7 +106,7 @@ class BudgetBoard
                 'actual' => $flow->is_compound
                     ? ($flow->children->contains(fn (Flow $item): bool => $actuals->has($item->id)) ? round((float) $flow->children->sum(fn (Flow $item): float => (float) ($actuals[$item->id] ?? 0)), 2) : null)
                     : $row($flow)['actual'],
-                'items' => $flow->children->map(fn (Flow $item): array => [...$row($item), 'flow' => $item->props])->values()->all(),
+                'items' => $inSpendingOrder($flow->children->map(fn (Flow $item): array => [...$row($item), 'flow' => $item->props]))->all(),
             ])->values()->all(),
             'categories' => $expenses->groupBy('category_label')
                 ->map(fn (Collection $group, string $label): array => ['label' => $label, 'value' => round((float) $group->sum('planned'), 2)])

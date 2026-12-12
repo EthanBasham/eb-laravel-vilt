@@ -182,6 +182,7 @@ return [
             'subscriptions' => ['label' => 'Subscriptions', 'essential' => false],
             'entertainment' => ['label' => 'Entertainment', 'essential' => false],
             'travel' => ['label' => 'Travel', 'essential' => false],
+            'charity' => ['label' => 'Charitable donations', 'essential' => false],
             'other_expense' => ['label' => 'Other', 'essential' => false],
         ],
     ],

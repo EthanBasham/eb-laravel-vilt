@@ -1,12 +1,14 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconChevronLeft, IconChevronRight, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconChevronLeft, IconChevronRight, IconHeartFilled, IconPencil, IconPigFilled, IconPlus, IconShieldFilled, IconTrash } from '@tabler/icons-vue';
 import { ref } from 'vue';
+import ActualInput from '../Components/ActualInput.vue';
 import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import FlowForm from '../Components/FlowForm.vue';
+import NeedWantMark from '../Components/NeedWantMark.vue';
 import StatTile from '../Components/StatTile.vue';
 import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
@@ -22,21 +24,6 @@ const props = defineProps({
     totals: Object,
     split: Array,
 });
-
-/*
- * Recording an actual is one small PUT per field, sent when the field is left
- * (the `change` event), not on every keystroke. An emptied field sends null,
- * which the server reads as "forget this figure" — distinct from typing 0,
- * which is a month where the bill really was nothing.
- */
-const record = (row, event) => {
-    const typed = event.target.value.trim();
-
-    router.put(`/finance/budget/actuals/${row.id}`, { month: props.month, amount: typed === '' ? null : Number(typed) }, {
-        preserveScroll: true,
-        preserveState: true,
-    });
-};
 
 /*
  * Household expenses are set up here. `parent` on the form makes a new flow
@@ -74,11 +61,11 @@ const splitTone = (part) => {
 </script>
 
 <template>
-    <FinShell title="Monthly budget" subtitle="Each income stream and expense at its planned monthly amount. Type what really happened beside it to see the difference.">
-        <template #actions>
-            <Link :href="`/finance/budget?month=${previous}`" class="fin-btn fin-btn-quiet" aria-label="Previous month"><IconChevronLeft :size="16" /></Link>
+    <FinShell title="Monthly Budget">
+        <template #title-aside>
+            <Link :href="`/finance/budget?month=${previous}`" class="fin-btn fin-btn-quiet printing:hidden" aria-label="Previous month"><IconChevronLeft :size="16" /></Link>
             <span class="min-w-32 text-center text-sm font-semibold text-fin-black">{{ label }}</span>
-            <Link :href="`/finance/budget?month=${next}`" class="fin-btn fin-btn-quiet" aria-label="Next month"><IconChevronRight :size="16" /></Link>
+            <Link :href="`/finance/budget?month=${next}`" class="fin-btn fin-btn-quiet printing:hidden" aria-label="Next month"><IconChevronRight :size="16" /></Link>
         </template>
 
         <EmptyState v-if="!income.length && !expenses.length && !households.length" title="Nothing planned for this month" body="The budget is built from your income and expenses. Add some and they appear here, or start with what the household spends.">
@@ -112,6 +99,7 @@ const splitTone = (part) => {
                                 <tbody>
                                     <tr v-for="row in section.rows()" :key="row.id" class="border-b border-fin-grey-100 last:border-0">
                                         <td class="px-5 py-2.5">
+                                            <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
                                             <span class="font-medium text-fin-black">{{ row.name }}</span>
                                             <span class="block text-xs text-fin-grey-500">
                                                 {{ row.category_label }}<template v-if="row.holding_name"> · {{ row.holding_name }}</template>
@@ -119,11 +107,7 @@ const splitTone = (part) => {
                                         </td>
                                         <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
                                         <td class="px-3 py-2.5">
-                                            <input
-                                                type="number" min="0" step="0.01" class="text-right"
-                                                :value="row.actual" :aria-label="`Actual for ${row.name}`" placeholder="—"
-                                                @change="record(row, $event)"
-                                            >
+                                            <ActualInput :row="row" :month="month" />
                                         </td>
                                         <td
                                             class="px-5 py-2.5 text-right font-medium"
@@ -161,29 +145,31 @@ const splitTone = (part) => {
                                 <tbody>
                                     <!-- Not itemised: the one estimate, recorded against like any line. -->
                                     <tr v-if="!household.is_itemised" class="border-b border-fin-grey-100">
-                                        <td class="px-5 py-2.5">
+                                        <td class="px-5 py-1.5">
+                                            <NeedWantMark :essential="household.is_essential" class="mr-2" />
                                             <span class="font-medium text-fin-black">Everything, estimated</span>
-                                            <span class="block text-xs text-fin-grey-500">Edit it to change the estimate</span>
+                                            <span class="ml-2 text-xs text-fin-grey-500">edit it to change the estimate</span>
                                         </td>
-                                        <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(household.planned) }}</td>
-                                        <td class="px-3 py-2.5">
-                                            <input type="number" min="0" step="0.01" class="text-right" :value="household.actual" :aria-label="`Actual for ${household.name}`" placeholder="—" @change="record(household, $event)">
+                                        <td class="px-3 py-1.5 text-right text-fin-charcoal">{{ moneyExact(household.planned) }}</td>
+                                        <td class="px-3 py-1.5">
+                                            <ActualInput :row="household" :month="month" />
                                         </td>
-                                        <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(household.variance)">{{ household.variance === null ? '—' : moneySigned(household.variance) }}</td>
-                                        <td class="px-5 py-2.5" />
+                                        <td class="px-3 py-1.5 text-right font-medium" :class="varianceClass(household.variance)">{{ household.variance === null ? '—' : moneySigned(household.variance) }}</td>
+                                        <td class="px-5 py-1.5" />
                                     </tr>
 
                                     <tr v-for="row in household.items" :key="row.id" class="border-b border-fin-grey-100" :class="{ 'opacity-55': row.planned === 0 && row.actual === null }">
-                                        <td class="px-5 py-2.5">
+                                        <td class="px-5 py-1.5">
+                                            <NeedWantMark :essential="row.is_essential" class="mr-2" />
                                             <span class="font-medium text-fin-black">{{ row.name }}</span>
-                                            <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.planned === 0"> · not this month</template></span>
+                                            <span class="ml-2 text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.planned === 0"> · not this month</template></span>
                                         </td>
-                                        <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
-                                        <td class="px-3 py-2.5">
-                                            <input type="number" min="0" step="0.01" class="text-right" :value="row.actual" :aria-label="`Actual for ${row.name}`" placeholder="—" @change="record(row, $event)">
+                                        <td class="px-3 py-1.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
+                                        <td class="px-3 py-1.5">
+                                            <ActualInput :row="row" :month="month" />
                                         </td>
-                                        <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
-                                        <td class="whitespace-nowrap px-5 py-2.5 text-right">
+                                        <td class="px-3 py-1.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
+                                        <td class="whitespace-nowrap px-5 py-1.5 text-right">
                                             <button type="button" class="fin-icon-btn" :aria-label="`Edit ${row.name}`" @click="edit(row.flow)"><IconPencil :size="16" /></button>
                                             <button type="button" class="fin-icon-btn" :aria-label="`Remove ${row.name}`" @click="remove(row)"><IconTrash :size="16" /></button>
                                         </td>
@@ -193,7 +179,7 @@ const splitTone = (part) => {
                                     <tr class="bg-fin-cream-50/60 font-semibold text-fin-black">
                                         <td class="px-5 py-2.5">Total</td>
                                         <td class="px-3 py-2.5 text-right">{{ moneyExact(household.planned) }}</td>
-                                        <td class="px-3 py-2.5 pr-6 text-right">{{ household.actual === null ? '—' : moneyExact(household.actual) }}</td>
+                                        <td class="px-3 py-2.5 pr-5 text-right">{{ household.actual === null ? '—' : moneyExact(household.actual) }}</td>
                                         <td colspan="2" />
                                     </tr>
                                 </tfoot>
@@ -215,7 +201,12 @@ const splitTone = (part) => {
                         <ul class="flex flex-col gap-4">
                             <li v-for="part in split" :key="part.key">
                                 <div class="flex items-baseline justify-between text-sm">
-                                    <span class="font-medium text-fin-black">{{ part.label }}</span>
+                                    <span class="inline-flex items-center gap-1.5 font-medium text-fin-black">
+                                        <IconShieldFilled v-if="part.key === 'needs'" :size="14" class="text-fin-navy-500" aria-hidden="true" />
+                                        <IconHeartFilled v-else-if="part.key === 'wants'" :size="14" class="text-fin-purple-500" aria-hidden="true" />
+                                        <IconPigFilled v-else-if="part.key === 'savings'" :size="14" class="text-fin-pink-500" aria-hidden="true" />
+                                        {{ part.label }}
+                                    </span>
                                     <span class="tabular-nums text-fin-grey-500">
                                         <span class="font-medium text-fin-black">{{ percent(part.share, 1) }}</span> · {{ money(part.amount) }}
                                     </span>

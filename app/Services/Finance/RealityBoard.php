@@ -114,6 +114,7 @@ class RealityBoard
         // would be counted beside the items' own.
         $leaves = $this->fleet->flowLeaves($this->fleet->flows($user))->keyBy('id');
         $inflationRate = Profile::for($user)->inflation_rate;
+        $leaves->each->recordExactActuals($inflationRate);
 
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', '>=', $from)->whereIn('flow_id', $leaves->keys())->get()
             ->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'));

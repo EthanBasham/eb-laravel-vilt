@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveFlowRequest;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Profile;
 use App\Services\Finance\CashflowBoard;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -24,6 +25,7 @@ class FlowController extends Controller
     public function store(SaveFlowRequest $request): RedirectResponse
     {
         $flow = Flow::query()->create([...$request->flowAttributes(), 'user_id' => $request->user()->id]);
+        $flow->recordExactActuals(Profile::for($request->user())->inflation_rate);
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} added.");
     }
@@ -32,7 +34,7 @@ class FlowController extends Controller
     {
         abort_unless($flow->isOwnedBy($request->user()), 404);
 
-        $flow->update($request->flowAttributes());
+        $flow->revise($request->flowAttributes(), Profile::for($request->user())->inflation_rate);
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} updated.");
     }

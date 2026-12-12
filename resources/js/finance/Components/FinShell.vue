@@ -100,7 +100,13 @@ const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.
         <div class="flex min-w-0 flex-1 flex-col printing:block">
             <header class="flex flex-wrap items-end justify-between gap-4 px-6 pb-2 pt-8 lg:px-10 printing:px-0 printing:pt-0">
                 <div>
-                    <h1 class="text-2xl font-semibold tracking-tight text-fin-black">{{ title }}</h1>
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <h1 class="text-2xl font-semibold tracking-tight text-fin-black">{{ title }}</h1>
+                        <!-- Controls that belong with the title itself, such as which month it shows. -->
+                        <div v-if="$slots['title-aside']" class="flex items-center gap-2">
+                            <slot name="title-aside" />
+                        </div>
+                    </div>
                     <p v-if="subtitle" class="mt-1 max-w-2xl text-sm text-fin-grey-500 printing:hidden">{{ subtitle }}</p>
                 </div>
 

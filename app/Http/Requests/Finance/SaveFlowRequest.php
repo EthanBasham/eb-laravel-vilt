@@ -42,6 +42,9 @@ class SaveFlowRequest extends FinanceRequest
             // it has a treatment; an expense carries the default and ignores it.
             'taxed_portion' => ['required', 'numeric', 'between:0,100'],
             'is_essential' => ['required', 'boolean'],
+            // An expense that costs exactly what it is planned at, so the
+            // budget records it each month. Left out, it stays as it was.
+            'is_exact' => ['sometimes', 'boolean'],
             'starts_on' => ['nullable', 'date'],
             'ends_on' => ['nullable', 'date', 'after_or_equal:starts_on'],
             'holding_id' => ['nullable', 'integer', $this->owned(Holding::class)],
@@ -120,6 +123,10 @@ class SaveFlowRequest extends FinanceRequest
      * given no date is dated today: left undated it would land in whatever
      * year and month it is looked at in, every time.
      *
+     * Only an expense can be exact. It is recorded from the month it was
+     * first marked exact: an edit that keeps it exact keeps that month, and
+     * marking it again starts afresh from this one.
+     *
      * @return array<string, mixed>
      */
     public function flowAttributes(): array
@@ -127,6 +134,8 @@ class SaveFlowRequest extends FinanceRequest
         $validated = $this->validated();
         $parentId = $validated['parent_id'] ?? null;
         $holdingId = $parentId ? null : ($validated['holding_id'] ?? null);
+        $editing = $this->route('flow');
+        $isExact = $validated['direction'] === 'expense' && ($validated['is_exact'] ?? $editing?->is_exact ?? false);
 
         return [
             ...$validated,
@@ -135,6 +144,8 @@ class SaveFlowRequest extends FinanceRequest
             'armada_id' => $parentId || $holdingId ? null : ($validated['armada_id'] ?? null),
             'account_id' => $validated['account_id'] ?? null,
             'starts_on' => $validated['starts_on'] ?? ($validated['frequency'] === 'once' ? now()->toDateString() : null),
+            'is_exact' => $isExact,
+            'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
         ];
     }
 

@@ -40,7 +40,10 @@ const accounts = computed(() => (usePage().props.accounts ?? []).filter((account
 const inflationRate = computed(() => usePage().props.inflation_rate);
 const dialog = ref(null);
 
-const form = useForm({
+// Given as a function so form.reset() always starts from these blanks. With a
+// plain object, Inertia makes each successful submit the new defaults, and the
+// next "Add" would open on the item just saved.
+const form = useForm(() => ({
     direction: 'expense',
     category: '',
     name: '',
@@ -54,13 +57,15 @@ const form = useForm({
     taxation: null,
     taxed_portion: 100,
     is_essential: false,
+    // Costs exactly the amount, so the budget records it each month.
+    is_exact: false,
     starts_on: null,
     ends_on: null,
     holding_id: null,
     armada_id: null,
     account_id: null,
     parent_id: null,
-});
+}));
 
 const isItem = computed(() => form.parent_id !== null);
 
@@ -171,9 +176,15 @@ const save = () => {
                         <option v-for="(frequency, key) in lists.frequencies" :key="key" :value="key">{{ frequency.label }}</option>
                     </select>
                 </Field>
-                <Field :label="amountLabel" prefix="$" :error="form.errors.amount">
-                    <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
-                </Field>
+                <div>
+                    <Field :label="amountLabel" prefix="$" :error="form.errors.amount || form.errors.is_exact">
+                        <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
+                    </Field>
+                    <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
+                        <input v-model="form.is_exact" type="checkbox">
+                        Exact
+                    </label>
+                </div>
                 <Field v-if="form.frequency === 'hourly'" label="Hours a week" :error="form.errors.hours_per_week">
                     <input v-model.number="form.hours_per_week" type="number" min="0" max="168" step="0.25">
                 </Field>

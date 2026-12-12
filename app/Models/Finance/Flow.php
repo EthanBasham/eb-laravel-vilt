@@ -40,7 +40,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $category_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'account_id', 'direction', 'category', 'name', 'amount', 'frequency', 'hours_per_week', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'account_id', 'direction', 'category', 'name', 'amount', 'frequency', 'hours_per_week', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -71,6 +71,8 @@ class Flow extends OwnedModel
             'is_inflation_adjusted' => 'boolean',
             'taxed_portion' => 'float',
             'is_essential' => 'boolean',
+            'is_exact' => 'boolean',
+            'exact_from' => 'date',
             'starts_on' => 'date',
             'ends_on' => 'date',
         ];
@@ -184,6 +186,58 @@ class Flow extends OwnedModel
         }
 
         return $this->annual_growth_rate;
+    }
+
+    /**
+     * Saves changes to the flow without rewriting what an exact flow has
+     * already recorded. Its months so far are recorded first, at the amount
+     * they were planned at, so a new amount reaches only this month onward —
+     * and this month only if its figure is still the one filled in for it,
+     * not one typed over it.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function revise(array $attributes, ?float $inflationRate): void
+    {
+        $this->recordExactActuals($inflationRate);
+
+        $month = now()->startOfMonth();
+        $wasPlanned = round($this->plannedFor($month, $inflationRate), 2);
+
+        $this->update($attributes);
+
+        $current = $this->actuals()->whereDate('month', $month)->first();
+
+        if ($this->is_exact && $current && abs($current->amount - $wasPlanned) < 0.005) {
+            Actual::record($this, $month, round($this->plannedFor($month, $inflationRate), 2));
+        }
+
+        $this->recordExactActuals($inflationRate);
+    }
+
+    /**
+     * Records each month of an exact expense, from the month it was marked
+     * exact up to the current one, at what that month was planned at. A
+     * month that already has a figure keeps it, and one that plans nothing
+     * — before it starts, after it ends, an annual bill's other months — is
+     * left empty. Months still to come are never filled: they have not
+     * happened yet.
+     */
+    public function recordExactActuals(?float $inflationRate): void
+    {
+        if (! $this->is_exact || $this->exact_from === null || $this->is_income || $this->is_compound) {
+            return;
+        }
+
+        $recorded = $this->actuals()->pluck('month')->map(fn (CarbonInterface $month): string => $month->format('Y-m'));
+
+        for ($month = $this->exact_from->copy()->startOfMonth(); $month <= now(); $month->addMonth()) {
+            $planned = round($this->plannedFor($month, $inflationRate), 2);
+
+            if ($planned != 0.0 && ! $recorded->contains($month->format('Y-m'))) {
+                Actual::record($this, $month->copy(), $planned);
+            }
+        }
     }
 
     protected function isIncome(): Attribute
@@ -334,6 +388,7 @@ class Flow extends OwnedModel
             'taxation_label' => config("finance.flow_taxations.{$this->taxation}.label"),
             'taxed_portion' => $this->taxed_portion,
             'is_essential' => $this->is_essential,
+            'is_exact' => $this->is_exact,
             'starts_on' => $this->starts_on?->toDateString(),
             'ends_on' => $this->ends_on?->toDateString(),
             'monthly_amount' => round($this->monthly_amount, 2),

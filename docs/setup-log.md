@@ -5669,3 +5669,23 @@ tells the form whether to show the name as typed or leave the field blank.
   `CashflowBoard` now do.
 - **Builder `pluck('name')`:** this has the same problem, which is why `UpdateBalancesRequest` calls
   `get()` before plucking.
+
+## 2026-12-11 — Monthly Budget: exact expenses, need/want marks, fill-from-planned
+
+An expense can be marked **Exact** (new `fin_flows.is_exact` and `exact_from`). Each month from
+`exact_from` up to the current one then has its actual recorded at that month's planned amount.
+
+- **Stored, not derived:** the months are written as `fin_actuals` rows, so a later change of
+  amount leaves earlier months alone. `Flow::revise()` records the months so far at the old amount
+  before saving. The current month follows the new amount only while its figure is still the
+  filled-in one.
+- **Filled lazily:** `Flow::recordExactActuals()` runs when the budget or reality page loads and
+  when a flow is saved. There is no scheduled job, so missed months catch up on the next visit.
+  Future months are never filled.
+- **Expenses only:** `SaveFlowRequest::flowAttributes()` forces `is_exact` off for an income.
+
+Also on the budget page: need/want marks (`NeedWantMark.vue`, with new `fin-purple` and `fin-pink`
+tokens in `@theme`), expenses sorted needs first and largest first, a fill-from-planned button
+beside each actual (`ActualInput.vue`), and a `title-aside` slot on `FinShell`. `FlowForm` now
+passes `useForm` a data function, so `reset()` no longer returns to the last submitted values.
+There is also a new "Charitable donations" expense category.
