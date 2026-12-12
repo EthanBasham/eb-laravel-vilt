@@ -120,6 +120,69 @@ class Fleet
     }
 
     /**
+     * Net worth split by what kind of money it is, so the parts add up to it:
+     *
+     * - `retirement` — the Retirement group (retirement accounts and HSAs);
+     * - `liquid` — the Cash group (checking, savings), and any asset whose
+     *   type offers the liquid choice (other assets) with it ticked;
+     * - `invested` — the Investments group (brokerage, crypto), and those
+     *   assets with it unticked;
+     * - `equity` — every remaining asset (property, vehicles, business)
+     *   less the debts borrowed against them: any debt secured against an
+     *   asset, and anything config groups as secured debt;
+     * - `unsecured_debt` — the debts left over (cards, student and personal
+     *   loans), which belong to no bucket and come off the total on their own.
+     *
+     * Read by config group, so a new type lands in a bucket by its group.
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @return array{retirement: float, liquid: float, invested: float, equity: float, unsecured_debt: float}
+     */
+    public function netWorthBreakdown(Collection $holdings): array
+    {
+        $assets = $holdings->where('side', 'asset');
+        $debts = $holdings->where('side', 'liability');
+        $isSecured = fn (Holding $debt): bool => $debt->secured_by_id !== null || $debt->group === 'Secured debt';
+
+        $retirement = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Retirement')->sum->value;
+        $choosesLiquidity = fn (Holding $holding): bool => (bool) config("finance.holding_types.{$holding->type}.has_liquidity_choice", false);
+
+        $liquid = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Cash' || ($choosesLiquidity($holding) && $holding->is_liquid))->sum->value;
+        $invested = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Investments' || ($choosesLiquidity($holding) && ! $holding->is_liquid))->sum->value;
+        $owned = (float) $assets->sum->value - $retirement - $liquid - $invested;
+
+        return [
+            'retirement' => round($retirement, 2),
+            'liquid' => round($liquid, 2),
+            'invested' => round($invested, 2),
+            'equity' => round($owned - (float) $debts->filter($isSecured)->sum->value, 2),
+            'unsecured_debt' => round((float) $debts->reject($isSecured)->sum->value, 2),
+        ];
+    }
+
+    /**
+     * What is left to borrow across every debt with a limit recorded, and the
+     * limits it is out of; null when no debt has one. Kept out of totals(),
+     * which a snapshot is written from column for column.
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @return array{available: float, limit: float}|null
+     */
+    public function credit(Collection $holdings): ?array
+    {
+        $limited = $holdings->whereNotNull('credit_limit');
+
+        if ($limited->isEmpty()) {
+            return null;
+        }
+
+        return [
+            'available' => round((float) $limited->sum->available_credit, 2),
+            'limit' => round((float) $limited->sum('credit_limit'), 2),
+        ];
+    }
+
+    /**
      * The monthly run rate of everything coming in and going out right now —
      * flows that have not started, or have ended, are left out.
      *

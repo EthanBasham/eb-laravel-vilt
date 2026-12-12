@@ -56,6 +56,9 @@ const rateHint = computed(() => {
     return isAsset.value && props.holding.positions_count ? 'Weighted across positions, net of fees' : 'A year';
 });
 
+// A debt with a limit recorded gets a fifth tile, for the credit left on it.
+const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
+
 const editing = ref(false);
 
 // The flow form: `flowForm.flow` is the one being edited, or null with
@@ -135,7 +138,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
         </template>
 
         <div class="flex flex-col gap-5">
-            <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div class="grid gap-4 sm:grid-cols-2" :class="hasCreditLimit ? 'xl:grid-cols-5' : 'xl:grid-cols-4'">
                 <StatTile
                     feature :label="isAsset ? 'Value' : 'Balance owed'" :value="money(holding.value)"
                     :hint="valueHint"
@@ -149,6 +152,11 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     :hint="`After ${money(summary.debt)} borrowed against it`"
                 />
                 <StatTile v-else :label="isAsset ? 'Monthly contribution' : 'Monthly payment'" :value="money(holding.contribution)" />
+                <StatTile
+                    v-if="hasCreditLimit" label="Available credit" :value="money(holding.available_credit)"
+                    :hint="holding.credit_utilization === null ? `Of a ${money(holding.credit_limit)} limit` : `Of a ${money(holding.credit_limit)} limit · ${percent(holding.credit_utilization)} used`"
+                    :tone="holding.credit_utilization > 30 ? 'bad' : 'neutral'"
+                />
                 <StatTile
                     label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
                     :hint="summary.cash_yield !== null && flows.length ? `${percent(summary.cash_yield)} cash yield a year` : 'From the income and costs below'"

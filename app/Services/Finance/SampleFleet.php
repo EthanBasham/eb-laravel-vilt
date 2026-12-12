@@ -140,7 +140,7 @@ class SampleFleet
 
             $car = $holding('vehicle', 'Outback', 24500, ['armada_id' => $foundational]);
             $holding('auto_loan', 'Car loan', 13800, ['annual_rate' => 6.9, 'monthly_contribution' => 410, 'secured_by_id' => $car->id, 'armada_id' => $foundational]);
-            $card = $holding('credit_card', 'Rewards card', 3250, ['annual_rate' => 23.9, 'monthly_contribution' => 250, 'armada_id' => $foundational]);
+            $card = $holding('credit_card', 'Rewards card', 3250, ['credit_limit' => 12000, 'annual_rate' => 23.9, 'monthly_contribution' => 250, 'armada_id' => $foundational]);
 
             // A side business, with its own money in and out
             $business = $holding('business', 'Basalt Consulting LLC', 60000, ['armada_id' => $businessArmada]);

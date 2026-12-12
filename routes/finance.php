@@ -40,6 +40,7 @@ Route::get('/', [OverviewController::class, 'index'])->name('overview');
 // The fleet: assets and liabilities, and what sits inside an account.
 Route::get('/fleet', [FleetController::class, 'index'])->name('fleet');
 Route::post('/fleet', [FleetController::class, 'store'])->name('fleet.store');
+Route::put('/fleet/balances', [FleetController::class, 'updateBalances'])->name('fleet.balances.update');
 Route::get('/fleet/{holding}', [FleetController::class, 'show'])->name('fleet.show');
 Route::patch('/fleet/{holding}', [FleetController::class, 'update'])->name('fleet.update');
 Route::delete('/fleet/{holding}', [FleetController::class, 'destroy'])->name('fleet.destroy');

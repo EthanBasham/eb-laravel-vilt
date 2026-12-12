@@ -5601,3 +5601,71 @@ dollars the page is showing (`?dollars=today|each_year`).
   controller thin.
 - **Safety:** a strategy or projection name that starts like a spreadsheet formula (`=`, `+`, `-`,
   `@`) gets a leading `'`, so the name can't run as a formula.
+
+## 2026-12-11 — Local: the guest account copies user 7, not user 1
+
+Locally, Ethan's Financial Fleet data was moved to a new test user, Sara Silverstone (id 7), which
+left user 1 with no finance data. `guest:refresh` copies `config('guest.source_user_id')`, which
+defaults to 1, so the next run would have emptied the guest's fleet. Local `.env` now sets
+`GUEST_SOURCE_USER_ID=7`.
+
+- **Scope:** only the local `.env` changed. Production still copies user 1.
+- **Trade-off:** the guest's WOT Hub data is copied from the same user. Sara has none, so locally
+  the guest's garage is now copied from an empty account too.
+
+## 2026-12-11 — Credit cards carry a credit limit, for the credit still available
+
+New nullable `fin_holdings.credit_limit`. A type takes one when config marks it
+`has_credit_limit` (only `credit_card` today). `SaveHoldingRequest` clears the limit on any other
+type, so a card changed to a loan doesn't keep counting as available credit.
+
+- **Display:** `Holding` gets `available_credit` (limit less what is owed, never below zero) and
+  `credit_utilization` (a percentage, past 100 when over the limit). The card's page shows them in an
+  "Available credit" tile, which turns red past 30% used. The fleet list shows each card's available
+  credit, and the Liabilities tile shows the total.
+- **Why the total isn't in `Fleet::totals()`:** `RealityBoard` writes a snapshot by spreading
+  `totals()` into the row, so the total is a separate `Fleet::credit()` instead.
+- **Guest copy:** `GuestFleet` scales the limit like every other amount.
+
+## 2026-12-11 — Fleet page: one net worth card, and a "Liquid" choice for other assets
+
+The Fleet page's three tiles are replaced by one card. It shows assets − liabilities = net worth,
+then `Fleet::netWorthBreakdown()`, then the credit still available.
+
+- **Buckets:** retirement, liquid, invested, equity and unsecured debt, which sum exactly to net
+  worth. Each holding is placed by its config group.
+- **Equity:** property, vehicles and business assets, less any debt secured against an asset or
+  grouped as secured debt.
+- **Unsecured debt:** a line of its own rather than being taken off a bucket.
+
+New `fin_holdings.is_liquid`, only kept on a type config marks `has_liquidity_choice` (only
+`other_asset` today). Ticked, the asset counts as liquid; unticked, as invested. Either way it is
+non-retirement. Existing other assets were migrated to ticked, matching how they had already been
+counted.
+
+## 2026-12-11 — Fleet page: quick balance update
+
+A "Quick balance update" button on the Fleet page's net worth card swaps the Assets and Liabilities
+cards for one form (`BalanceUpdateForm.vue`). The form has an input per holding, so a month's
+statements can be typed in at once. It saves through `PUT /finance/fleet/balances`
+(`UpdateBalancesRequest` → `Holding::recordBalances()`).
+
+- **Compound holdings:** a holding with accounts inside it gets no input of its own; each account
+  inside gets one. `FleetController::index` passes them as `accounts_inside`, keyed by parent id.
+- **Holdings with positions:** shown read-only, since their positions set the value.
+- **Validation:** the request refuses a balance for either kind of holding above, because it would be
+  stored and never read.
+- **What is written:** only balances that changed, so an untouched holding keeps its `updated_at`.
+
+## 2026-12-11 — Retirement accounts and HSAs may go unnamed
+
+`fin_holdings.name` is now nullable. A type config marks `builds_name` (`retirement`, `hsa`) may be
+saved without a name. The `Holding::name` accessor then builds one on each read from the institution
+and type label, e.g. "Fidelity Roth IRA", so it follows those facts when they change. `has_own_name`
+tells the form whether to show the name as typed or leave the field blank.
+
+- **Trap:** a query that selects only `['id', 'name']` reads a built name wrongly, because the type
+  and institution aren't loaded. Select `Holding::NAMING_COLUMNS` instead, as `HoldingBoard` and
+  `CashflowBoard` now do.
+- **Builder `pluck('name')`:** this has the same problem, which is why `UpdateBalancesRequest` calls
+  `get()` before plucking.

@@ -6,6 +6,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveHoldingRequest;
+use App\Http\Requests\Finance\UpdateBalancesRequest;
 use App\Models\Finance\Holding;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\HoldingBoard;
@@ -25,7 +26,24 @@ class FleetController extends Controller
             'assets' => $holdings->where('side', 'asset')->map->props->values(),
             'liabilities' => $holdings->where('side', 'liability')->map->props->values(),
             'totals' => $fleet->totals($holdings),
+            'breakdown' => $fleet->netWorthBreakdown($holdings),
+            'credit' => $fleet->credit($holdings),
+            // The accounts inside each compound holding, by its id, for the
+            // quick balance update: their balances are the ones to change.
+            'accounts_inside' => $holdings->filter->is_compound
+                ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map->props->values()]),
         ]);
+    }
+
+    /**
+     * The quick balance update: many balances at once, as a month's
+     * statements come in.
+     */
+    public function updateBalances(UpdateBalancesRequest $request): RedirectResponse
+    {
+        $count = Holding::recordBalances($request->user(), $request->balances());
+
+        return to_route('finance.fleet')->with('success', $count === 1 ? '1 balance updated.' : "{$count} balances updated.");
     }
 
     public function show(Request $request, Holding $holding, HoldingBoard $board): Response

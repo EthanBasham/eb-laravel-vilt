@@ -105,7 +105,9 @@ it('resets the guest password and replaces the copy rather than adding to it on 
 });
 
 it('scales every amount in the copied fleet', function () {
-    ownerFleet(guestSource());
+    $owner = guestSource();
+    ownerFleet($owner);
+    Holding::factory()->for($owner)->liability('credit_card')->create(['credit_limit' => 4000]);
 
     $this->artisan('guest:refresh');
 
@@ -114,6 +116,7 @@ it('scales every amount in the copied fleet', function () {
         ->and(Holding::query()->onlyOwnedBy($guest)->where('type', 'brokerage')->first())
         ->balance->toEqual(1500)
         ->monthly_contribution->toEqual(150)
+        ->and(Holding::query()->onlyOwnedBy($guest)->where('type', 'credit_card')->value('credit_limit'))->toEqual(6000)
         ->and(Position::query()->whereRelation('holding', 'user_id', $guest->id)->value('value'))->toEqual(600)
         ->and(Flow::query()->onlyOwnedBy($guest)->where('category', 'salary')->value('amount'))->toEqual(7500)
         ->and(Flow::query()->onlyOwnedBy($guest)->where('category', 'food')->value('amount'))->toEqual(34.49)

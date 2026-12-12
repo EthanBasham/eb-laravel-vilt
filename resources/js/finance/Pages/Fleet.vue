@@ -1,63 +1,172 @@
 <script setup>
-import { Link } from '@inertiajs/vue3';
-import { IconPlus } from '@tabler/icons-vue';
+import { Link, usePage } from '@inertiajs/vue3';
+import { IconPencil, IconPlus, IconRefresh } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
+import BalanceUpdateForm from '../Components/BalanceUpdateForm.vue';
 import Card from '../Components/Card.vue';
+import DonutChart from '../Components/DonutChart.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
-import StatTile from '../Components/StatTile.vue';
 import { money, moneyExact, percent } from '../lib/format';
 
 const props = defineProps({
     assets: Array,
     liabilities: Array,
     totals: Object,
+    // Net worth by kind of money: retirement, liquid, invested, equity, and
+    // the unsecured debt that belongs to none of them.
+    breakdown: Object,
+    // Across every debt with a limit recorded, as { available, limit }; null
+    // when none has one.
+    credit: Object,
+    // The accounts inside each compound holding, by its id.
+    accounts_inside: [Object, Array],
 });
 
 // `adding` is the side a new holding starts on, or null when the form is shut.
 const adding = ref(null);
 
-/*
- * Holdings arrive largest-first; this only buckets them under their group
- * heading ("Retirement", "Property") in the order each group first appears,
- * so the biggest group leads.
- */
-const grouped = (holdings) => holdings.reduce((groups, holding) => {
-    (groups[holding.group] ??= []).push(holding);
+// Whether the quick balance update stands in for the two lists.
+const updatingBalances = ref(false);
 
-    return groups;
-}, {});
+// The holding being edited from its row, or null.
+const editing = ref(null);
+
+// What the holding being edited can be secured against: every other asset.
+const securableAssets = computed(() => props.assets.filter((asset) => asset.id !== editing.value?.id));
+
+// Groups held in place whatever their size: cash always leads, retirement
+// always closes.
+const FIRST_GROUPS = ['Cash'];
+const LAST_GROUPS = ['Retirement'];
+
+// The holding types in the order config lists them — retirement accounts
+// before HSAs, checking before savings.
+const typeOrder = computed(() => Object.keys(usePage().props.lists.holding_types));
+
+/*
+ * Within a group, like sits with like: every Roth IRA together, every HSA
+ * together. Types go in config's order, so 401(k)s and IRAs come before the
+ * HSAs rather than around them. Within one type, each kind ("Roth IRA",
+ * "Traditional 401(k)") leads with its biggest account, and the sort is
+ * stable, so the accounts in a kind stay largest first.
+ */
+const byType = (holdings) => {
+    const kinds = [...new Set(holdings.map((holding) => holding.type_label))];
+    const rank = (holding) => [typeOrder.value.indexOf(holding.type), kinds.indexOf(holding.type_label)];
+
+    return [...holdings].sort((a, b) => {
+        const [typeA, kindA] = rank(a);
+        const [typeB, kindB] = rank(b);
+
+        return typeA - typeB || kindA - kindB;
+    });
+};
+
+/*
+ * Holdings arrive largest-first; this buckets them under their group heading
+ * ("Retirement", "Property"). Between the pinned groups above, the rest keep
+ * the order each first appears in, so the one with the biggest holding leads.
+ */
+const grouped = (holdings) => {
+    const groups = holdings.reduce((found, holding) => {
+        (found[holding.group] ??= []).push(holding);
+
+        return found;
+    }, {});
+
+    Object.keys(groups).forEach((group) => {
+        groups[group] = byType(groups[group]);
+    });
+
+    const middle = Object.keys(groups).filter((group) => !FIRST_GROUPS.includes(group) && !LAST_GROUPS.includes(group));
+
+    return Object.fromEntries([...FIRST_GROUPS, ...middle, ...LAST_GROUPS]
+        .filter((group) => groups[group])
+        .map((group) => [group, groups[group]]));
+};
 
 const sides = computed(() => [
-    { key: 'asset', title: 'Assets', total: props.totals.assets, groups: grouped(props.assets), rate: 'Growth', monthly: 'Adding', empty: 'No assets yet.' },
-    { key: 'liability', title: 'Liabilities', total: props.totals.liabilities, groups: grouped(props.liabilities), rate: 'APR', monthly: 'Paying', empty: 'No debts recorded.' },
+    { key: 'asset', title: 'Assets', add: 'Asset', total: props.totals.assets, groups: grouped(props.assets), rate: 'Growth', monthly: 'Adding', empty: 'No assets yet.' },
+    {
+        key: 'liability',
+        title: 'Liabilities',
+        add: 'Liability',
+        total: props.totals.liabilities,
+        // The credit left on cards with a limit, beside what is owed.
+        note: props.credit ? `${money(props.credit.available)} of ${money(props.credit.limit)} credit available` : null,
+        groups: grouped(props.liabilities),
+        rate: 'APR',
+        monthly: 'Paying',
+        empty: 'No debts recorded.',
+    },
+]);
+
+/*
+ * The parts of net worth the ring splits it into, non-retirement shown as its
+ * liquid and invested halves. A part at or below zero draws no arc; the
+ * ring's total is these parts, which is net worth before unsecured debt.
+ */
+const parts = computed(() => [
+    { label: 'Retirement', value: props.breakdown.retirement },
+    { label: 'Non-retirement · liquid', value: props.breakdown.liquid },
+    { label: 'Non-retirement · invested', value: props.breakdown.invested },
+    { label: 'Equity', value: props.breakdown.equity },
 ]);
 
 const isEmpty = computed(() => !props.assets.length && !props.liabilities.length);
 </script>
 
 <template>
-    <FinShell title="Fleet" subtitle="Every asset and every liability. Open one to itemise what is inside it and attach the income and costs that come with it.">
-        <template #actions>
-            <button type="button" class="fin-btn fin-btn-quiet" @click="adding = 'liability'"><IconPlus :size="16" /> Liability</button>
-            <button type="button" class="fin-btn fin-btn-primary" @click="adding = 'asset'"><IconPlus :size="16" /> Asset</button>
-        </template>
-
+    <FinShell title="Fleet">
         <EmptyState v-if="isEmpty" title="Nothing in the fleet yet" body="Start with whatever is easiest — a savings account is a name, a balance and a rate.">
             <button type="button" class="fin-btn fin-btn-primary" @click="adding = 'asset'"><IconPlus :size="16" /> Add an asset</button>
+            <button type="button" class="fin-btn fin-btn-quiet" @click="adding = 'liability'"><IconPlus :size="16" /> Add a liability</button>
             <Link href="/finance" class="fin-btn fin-btn-quiet">Or load the sample from the overview</Link>
         </EmptyState>
 
         <div v-else class="flex flex-col gap-5">
-            <div class="grid gap-4 sm:grid-cols-3">
-                <StatTile feature label="Net worth" :value="money(totals.net_worth)" />
-                <StatTile label="Assets" :value="money(totals.assets)" :hint="`${assets.length} holdings`" />
-                <StatTile label="Liabilities" :value="money(totals.liabilities)" :hint="`${liabilities.length} debts`" />
-            </div>
+            <Card>
+                <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:gap-20">
+                    <div class="flex shrink-0 flex-wrap items-end gap-x-5 gap-y-3">
+                        <div>
+                            <p class="text-xs font-medium text-fin-grey-500">Total assets</p>
+                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-black">{{ money(totals.assets) }}</p>
+                        </div>
+                        <span class="pb-1 text-xl text-fin-grey-400" aria-hidden="true">−</span>
+                        <div>
+                            <p class="text-xs font-medium text-fin-grey-500">Liabilities</p>
+                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-black">{{ money(totals.liabilities) }}</p>
+                        </div>
+                        <span class="pb-1 text-xl text-fin-grey-400" aria-hidden="true">=</span>
+                        <div>
+                            <p class="text-xs font-medium text-fin-grey-500">Net worth</p>
+                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-green-600">{{ money(totals.net_worth) }}</p>
+                        </div>
+                    </div>
 
-            <div class="grid items-start gap-5 xl:grid-cols-2">
-                <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="money(side.total)" flush>
+                    <div class="w-full min-w-0 max-w-[500px]">
+                        <DonutChart :items="parts" :center-label="breakdown.unsecured_debt ? 'Before debt' : 'Net worth'" />
+                        <p v-if="breakdown.unsecured_debt" class="mt-2 text-xs text-fin-grey-500">
+                            Less {{ money(breakdown.unsecured_debt) }} of unsecured debt, which belongs to none of these.
+                        </p>
+                    </div>
+
+                    <button v-if="!updatingBalances" type="button" class="fin-btn fin-btn-primary shrink-0 self-start lg:ml-auto" @click="updatingBalances = true">
+                        <IconRefresh :size="16" /> Quick balance update
+                    </button>
+                </div>
+            </Card>
+
+            <BalanceUpdateForm v-if="updatingBalances" :sides="sides" :accounts-inside="accounts_inside" @close="updatingBalances = false" />
+
+            <div v-else class="grid items-start gap-5 xl:grid-cols-2">
+                <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.note ? `${money(side.total)} · ${side.note}` : money(side.total)" flush>
+                    <template #actions>
+                        <button type="button" class="fin-btn fin-btn-primary" @click="adding = side.key"><IconPlus :size="16" /> {{ side.add }}</button>
+                    </template>
+
                     <p v-if="!Object.keys(side.groups).length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">{{ side.empty }}</p>
 
                     <table v-else class="w-full text-sm">
@@ -67,7 +176,8 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                     <th class="px-5 py-2 font-medium">{{ group }}</th>
                                     <th class="px-3 py-2 text-right font-medium">{{ side.rate }}</th>
                                     <th class="px-3 py-2 text-right font-medium">{{ side.monthly }}</th>
-                                    <th class="px-5 py-2 text-right font-medium">{{ side.key === 'asset' ? 'Value' : 'Owed' }}</th>
+                                    <th class="px-3 py-2 text-right font-medium">{{ side.key === 'asset' ? 'Value' : 'Owed' }}</th>
+                                    <th class="py-2 pr-3"><span class="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -78,11 +188,15 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                             {{ holding.type_label }}<template v-if="holding.institution"> · {{ holding.institution }}</template>
                                             <template v-if="holding.children_count"> · holds {{ holding.children_count }} {{ holding.children_count === 1 ? 'account' : 'accounts' }}</template>
                                             <template v-else-if="holding.positions_count"> · {{ holding.positions_count }} positions</template>
+                                            <template v-if="holding.credit_limit !== null"> · {{ money(holding.available_credit) }} available</template>
                                         </span>
                                     </td>
                                     <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
                                     <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.contribution ? moneyExact(holding.contribution) : '—' }}</td>
-                                    <td class="px-5 py-3 text-right font-medium text-fin-black">{{ money(holding.value) }}</td>
+                                    <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(holding.value) }}</td>
+                                    <td class="py-3 pr-3 text-right">
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Edit ${holding.name}`" @click="editing = holding"><IconPencil :size="16" /></button>
+                                    </td>
                                 </tr>
                             </tbody>
                         </template>
@@ -92,5 +206,6 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
         </div>
 
         <HoldingForm :open="adding !== null" :side="adding ?? 'asset'" :assets="assets" @close="adding = null" />
+        <HoldingForm :open="editing !== null" :holding="editing" :assets="securableAssets" @close="editing = null" />
     </FinShell>
 </template>

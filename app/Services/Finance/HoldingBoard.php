@@ -50,7 +50,7 @@ class HoldingBoard
             // What a debt can be secured against: the user's other assets.
             // Names only, so the fleet is not loaded for it.
             'assets' => Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->onlyAssets()->whereKeyNot($holding->id)
-                ->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values(),
+                ->inDefaultOrder()->get(Holding::NAMING_COLUMNS)->map->only(['id', 'name'])->values(),
         ];
     }
 }

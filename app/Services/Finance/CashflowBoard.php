@@ -35,7 +35,7 @@ class CashflowBoard
             'expenses_by_category' => $this->byCategory($flows->where('direction', 'expense')),
             // What a flow can belong to. Names only, so the fleet is not
             // loaded for it.
-            'holdings' => Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values(),
+            'holdings' => Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->inDefaultOrder()->get(Holding::NAMING_COLUMNS)->map->only(['id', 'name'])->values(),
             'transfers' => Transfer::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['from.parent', 'to.parent'])->get()->map->props->values(),
         ];
     }

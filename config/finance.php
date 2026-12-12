@@ -40,6 +40,17 @@ return [
     | year rather than left to grow in its price, for one with no positions
     | to tell — read as for a position class, below.
     |
+    | `has_credit_limit` marks a revolving debt whose limit may be recorded,
+    | so the fleet can show the credit still available on it. Only credit
+    | cards today; giving another liability the flag is all it takes.
+    |
+    | `builds_name` makes the name optional: left blank, the holding is called
+    | by its institution and type label — "Fidelity Roth IRA", "HSA".
+    |
+    | `has_liquidity_choice` gives an asset a "Liquid" checkbox, which decides
+    | whether the fleet's net worth breakdown counts it as liquid or invested
+    | money. Always non-retirement either way. Only "Other asset" today.
+    |
     */
 
     'holding_types' => [
@@ -47,20 +58,20 @@ return [
         'savings' => ['label' => 'Savings / HYSA', 'side' => 'asset', 'group' => 'Cash', 'rate' => 4.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 'all'],
         'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 1.5],
         'retirement' => [
-            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true, 'yield' => 1.5,
+            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true, 'yield' => 1.5, 'builds_name' => true,
             'holds' => ['brokerage', 'savings', 'cash', 'crypto'],
         ],
-        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true, 'yield' => 1.5],
+        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true, 'yield' => 1.5, 'builds_name' => true],
         'crypto' => ['label' => 'Crypto', 'side' => 'asset', 'group' => 'Investments', 'rate' => 8.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 0.0],
         'real_estate' => ['label' => 'Real estate', 'side' => 'asset', 'group' => 'Property', 'rate' => 3.5, 'tax' => 'taxable', 'investable' => false],
         'business' => ['label' => 'Business', 'side' => 'asset', 'group' => 'Business', 'rate' => 5.0, 'tax' => 'taxable', 'investable' => false],
         'vehicle' => ['label' => 'Vehicle', 'side' => 'asset', 'group' => 'Property', 'rate' => -12.0, 'tax' => 'taxable', 'investable' => false],
-        'other_asset' => ['label' => 'Other asset', 'side' => 'asset', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
+        'other_asset' => ['label' => 'Other asset', 'side' => 'asset', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_liquidity_choice' => true],
 
         'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false],
         'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false],
         'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false],
-        'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false],
+        'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
         'personal_loan' => ['label' => 'Personal loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 11.0, 'tax' => 'taxable', 'investable' => false],
         'other_liability' => ['label' => 'Other liability', 'side' => 'liability', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
     ],

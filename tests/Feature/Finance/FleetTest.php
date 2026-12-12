@@ -81,7 +81,142 @@ it('refuses a holding it cannot make sense of', function (array $overrides, stri
     'no name' => [['name' => ''], 'name'],
     'a negative balance' => [['balance' => -1], 'balance'],
     'a rate past 100%' => [['annual_rate' => 250], 'annual_rate'],
+    'an asset with no rate' => [['annual_rate' => null], 'annual_rate'],
+    'an asset with no contribution' => [['monthly_contribution' => null], 'monthly_contribution'],
+    'a negative credit limit' => [['type' => 'credit_card', 'credit_limit' => -1], 'credit_limit'],
 ]);
+
+it('saves a debt\'s blank rate and payment as 0', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('finance.fleet.store'), holdingPayload(['type' => 'personal_loan', 'annual_rate' => null, 'monthly_contribution' => null]))
+        ->assertSessionHasNoErrors();
+
+    expect(Holding::query()->onlyOwnedBy($user)->sole())
+        ->annual_rate->toBe(0.0)
+        ->monthly_contribution->toBe(0.0);
+});
+
+it('names an unnamed retirement account or HSA from its institution, tax treatment and plan', function (array $overrides, string $name) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('finance.fleet.store'), holdingPayload(['name' => '', ...$overrides]))
+        ->assertSessionHasNoErrors();
+
+    $holding = Holding::query()->onlyOwnedBy($user)->sole();
+
+    expect($holding->name)->toBe($name)
+        ->and($holding->has_own_name)->toBeFalse();
+})->with([
+    'a Roth IRA at an institution' => [['type' => 'retirement', 'plan_type' => 'ira', 'tax_type' => 'roth', 'institution' => 'Fidelity'], 'Fidelity Roth IRA'],
+    'a 401(k) with no institution' => [['type' => 'retirement', 'plan_type' => '401k', 'tax_type' => 'traditional'], 'Traditional 401(k)'],
+    'an HSA' => [['type' => 'hsa', 'institution' => 'HealthEquity'], 'HealthEquity HSA'],
+]);
+
+it('keeps a built name in step with the account and a typed one as typed', function () {
+    $user = User::factory()->create();
+    $built = Holding::factory()->for($user)->retirement('roth', 'ira')->create(['name' => null, 'institution' => 'Fidelity']);
+    $typed = Holding::factory()->for($user)->retirement('roth', 'ira')->create(['name' => 'Emergency Roth', 'institution' => 'Fidelity']);
+
+    $built->update(['institution' => 'Vanguard']);
+    $typed->update(['institution' => 'Vanguard']);
+
+    expect($built->fresh()->name)->toBe('Vanguard Roth IRA')
+        ->and($typed->fresh()->name)->toBe('Emergency Roth');
+});
+
+it('keeps the liquid choice only on a type that offers it', function (string $type, bool $kept) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('finance.fleet.store'), holdingPayload(['type' => $type, 'is_liquid' => true]))
+        ->assertSessionHasNoErrors();
+
+    expect(Holding::query()->onlyOwnedBy($user)->sole()->is_liquid)->toBe($kept);
+})->with([
+    'an other asset' => ['other_asset', true],
+    'a brokerage account' => ['brokerage', false],
+]);
+
+it('keeps a credit limit on a credit card and shows the credit still available', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('finance.fleet.store'), holdingPayload(['type' => 'credit_card', 'balance' => 2500, 'credit_limit' => 10000]))
+        ->assertSessionHasNoErrors();
+
+    $card = Holding::query()->onlyOwnedBy($user)->sole();
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))
+        ->assertInertia(fn ($page) => $page
+            ->where('holding.credit_limit', 10000)
+            ->where('holding.available_credit', 7500)
+            ->where('holding.credit_utilization', 25));
+});
+
+/**
+ * A card changed to a loan, or a limit posted with a brokerage account, must
+ * not leave a limit behind that the fleet then counts as credit available.
+ */
+it('drops a credit limit on a type that has none', function () {
+    $user = User::factory()->create();
+    $card = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'credit_limit' => 5000]);
+
+    $this->actingAs($user)
+        ->patch(route('finance.fleet.update', $card), holdingPayload(['type' => 'personal_loan', 'credit_limit' => 5000]))
+        ->assertSessionHasNoErrors();
+
+    expect($card->fresh()->credit_limit)->toBeNull();
+});
+
+it('breaks net worth into retirement, liquid, invested and equity, with unsecured debt left over', function () {
+    $user = User::factory()->create();
+    Holding::factory()->for($user)->ofType('savings')->create(['balance' => 5000]);
+    Holding::factory()->for($user)->ofType('other_asset')->create(['balance' => 2000, 'is_liquid' => true]);
+    Holding::factory()->for($user)->ofType('other_asset')->create(['balance' => 4000, 'is_liquid' => false]);
+    Holding::factory()->for($user)->ofType('brokerage')->create(['balance' => 10000]);
+    Holding::factory()->for($user)->retirement()->create(['balance' => 20000]);
+    Holding::factory()->for($user)->ofType('hsa')->create(['balance' => 3000]);
+    $house = Holding::factory()->for($user)->ofType('real_estate')->create(['balance' => 300000]);
+    Holding::factory()->for($user)->liability('mortgage')->create(['balance' => 200000, 'secured_by_id' => $house->id]);
+    Holding::factory()->for($user)->ofType('vehicle')->create(['balance' => 20000]);
+    // Secured debt by type, though nothing was picked to secure it.
+    Holding::factory()->for($user)->liability('auto_loan')->create(['balance' => 5000]);
+    Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 1000]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('totals.net_worth', 158000)
+            ->where('breakdown', [
+                'retirement' => 23000,
+                'liquid' => 7000,
+                'invested' => 14000,
+                'equity' => 115000,
+                'unsecured_debt' => 1000,
+            ]));
+});
+
+it('totals the credit available across the cards with a limit, counting a card over its limit as none', function () {
+    $user = User::factory()->create();
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'balance' => 1000, 'credit_limit' => 6000]);
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'balance' => 2500, 'credit_limit' => 2000]);
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'balance' => 400, 'credit_limit' => null]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('credit.available', 5000)
+            ->where('credit.limit', 8000));
+});
+
+it('reports no credit total when no debt has a limit', function () {
+    $user = User::factory()->create();
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'credit_limit' => null]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('credit', null));
+});
 
 it('secures a debt against one of the user\'s own assets only', function () {
     $user = User::factory()->create();
@@ -206,3 +341,67 @@ it('lists holdings largest first by what they are worth, not by their own balanc
             ->where('assets.0.name', 'Work plan')
             ->where('assets.1.name', 'Savings'));
 });
+
+it('updates many balances at once and leaves the rest alone', function () {
+    $user = User::factory()->create();
+    $savings = Holding::factory()->for($user)->ofType('savings')->create(['balance' => 5000]);
+    $card = Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 900]);
+    $untouched = Holding::factory()->for($user)->ofType('brokerage')->create(['balance' => 12000]);
+
+    $this->actingAs($user)
+        ->put(route('finance.fleet.balances.update'), ['balances' => [
+            ['id' => $savings->id, 'balance' => 5400.5],
+            ['id' => $card->id, 'balance' => 0],
+        ]])
+        ->assertRedirect(route('finance.fleet'))
+        ->assertSessionHas('success', '2 balances updated.');
+
+    expect($savings->fresh()->balance)->toBe(5400.5)
+        ->and($card->fresh()->balance)->toBe(0.0)
+        ->and($untouched->fresh()->balance)->toBe(12000.0);
+});
+
+it('updates the accounts inside a retirement account, and lists them for the form', function () {
+    $user = User::factory()->create();
+    $plan = Holding::factory()->for($user)->retirement()->create(['balance' => 0]);
+    $account = Holding::factory()->inside($plan)->create(['balance' => 1000]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where("accounts_inside.{$plan->id}.0.id", $account->id));
+
+    $this->actingAs($user)
+        ->put(route('finance.fleet.balances.update'), ['balances' => [['id' => $account->id, 'balance' => 1800]]])
+        ->assertSessionHasNoErrors();
+
+    expect($account->fresh()->balance)->toBe(1800.0);
+});
+
+it('refuses a balance it cannot apply, and writes none of the others', function (Closure $target, string $field) {
+    $user = User::factory()->create();
+    $savings = Holding::factory()->for($user)->ofType('savings')->create(['balance' => 5000]);
+    [$id, $balance] = $target($user);
+
+    $this->actingAs($user)
+        ->put(route('finance.fleet.balances.update'), ['balances' => [
+            ['id' => $savings->id, 'balance' => 6000],
+            ['id' => $id, 'balance' => $balance],
+        ]])
+        ->assertSessionHasErrors($field);
+
+    expect($savings->fresh()->balance)->toBe(5000.0);
+})->with([
+    'another user\'s holding' => [fn (User $user): array => [Holding::factory()->create()->id, 100], 'balances.1.id'],
+    'a negative balance' => [fn (User $user): array => [Holding::factory()->for($user)->create()->id, -1], 'balances.1.balance'],
+    'an account valued by the accounts inside it' => [function (User $user): array {
+        $plan = Holding::factory()->for($user)->retirement()->create();
+        Holding::factory()->inside($plan)->create();
+
+        return [$plan->id, 100];
+    }, 'balances'],
+    'an account valued by its positions' => [function (User $user): array {
+        $account = Holding::factory()->for($user)->create();
+        Position::query()->create(['holding_id' => $account->id, 'name' => 'Fund', 'asset_class' => 'index_fund', 'value' => 400]);
+
+        return [$account->id, 100];
+    }, 'balances'],
+]);

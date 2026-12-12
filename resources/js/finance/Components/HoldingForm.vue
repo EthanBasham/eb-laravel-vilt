@@ -45,6 +45,8 @@ const form = useForm({
     name: '',
     institution: '',
     balance: 0,
+    credit_limit: null,
+    is_liquid: true,
     annual_rate: 0,
     monthly_contribution: 0,
     secured_by_id: null,
@@ -90,9 +92,13 @@ watch(() => props.open, (open) => {
         form.tax_type = props.holding.tax_type;
         form.parent_id = props.holding.parent_id;
         form.armada_id = props.holding.armada_id;
-        form.name = props.holding.name;
+        // A built name is left out, so the field stays blank and the name
+        // keeps following the account's facts unless one is typed in.
+        form.name = props.holding.has_own_name ? props.holding.name : '';
         form.institution = props.holding.institution ?? '';
         form.balance = props.holding.balance;
+        form.credit_limit = props.holding.credit_limit;
+        form.is_liquid = props.holding.is_liquid;
         form.annual_rate = props.holding.annual_rate;
         form.monthly_contribution = props.holding.monthly_contribution;
         form.secured_by_id = props.holding.secured_by_id;
@@ -110,6 +116,22 @@ watch(() => props.open, (open) => {
 }, { immediate: true });
 
 const isLiability = computed(() => types.value[form.type]?.side === 'liability');
+/*
+ * A retirement account or HSA may go unnamed, and is then called by its
+ * institution and type, as the server builds it: "Fidelity Roth IRA". The
+ * placeholder shows the name it will get.
+ */
+const buildsName = computed(() => Boolean(types.value[form.type]?.builds_name));
+const builtName = computed(() => {
+    const label = form.type === 'retirement'
+        ? [lists.value.retirement_tax_types[form.tax_type]?.label, lists.value.retirement_plans[form.plan_type]?.label].filter(Boolean).join(' ')
+        : types.value[form.type]?.label;
+
+    return [form.institution?.trim(), label].filter(Boolean).join(' ');
+});
+
+const hasLiquidityChoice = computed(() => Boolean(types.value[form.type]?.has_liquidity_choice));
+const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit_limit));
 
 // Picking a type on a new holding offers that type's usual rate. Left alone
 // when editing, where the rate on screen is one somebody chose.
@@ -171,9 +193,12 @@ const save = () => {
 
             <div class="grid gap-4 sm:grid-cols-2">
                 <Field label="Name" :error="form.errors.name">
-                    <input v-model="form.name" type="text" required maxlength="80" placeholder="e.g. Joint brokerage">
+                    <input
+                        v-model="form.name" type="text" :required="!buildsName" maxlength="80"
+                        :placeholder="buildsName ? builtName : 'e.g. Joint brokerage'"
+                    >
                 </Field>
-                <Field label="Institution" hint="Optional" :error="form.errors.institution">
+                <Field label="Institution" :error="form.errors.institution">
                     <input v-model="form.institution" type="text" maxlength="80">
                 </Field>
             </div>
@@ -191,12 +216,21 @@ const save = () => {
                     <input v-model.number="form.balance" type="number" min="0" step="0.01" required>
                 </Field>
                 <Field :label="isLiability ? 'Interest rate (APR)' : 'Expected growth'" suffix="% / yr" :error="form.errors.annual_rate">
-                    <input v-model.number="form.annual_rate" type="number" step="0.001" required>
+                    <input v-model.number="form.annual_rate" type="number" step="0.001" :required="!isLiability">
                 </Field>
                 <Field :label="isLiability ? 'Monthly payment' : 'Monthly contribution'" prefix="$" :error="form.errors.monthly_contribution">
-                    <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" required>
+                    <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability">
                 </Field>
             </div>
+
+            <label v-if="hasLiquidityChoice" class="flex items-center gap-2 text-sm text-fin-charcoal">
+                <input v-model="form.is_liquid" type="checkbox">
+                Liquid
+            </label>
+
+            <Field v-if="hasCreditLimit && !isCompound" label="Credit limit" prefix="$" :error="form.errors.credit_limit">
+                <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
+            </Field>
 
             <Field v-if="isLiability && assets.length" label="Secured against" hint="The asset this debt is borrowed against, if any." :error="form.errors.secured_by_id">
                 <select v-model="form.secured_by_id">

@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use App\Models\User;
 use Database\Factories\Finance\HoldingFactory;
 
 /**
@@ -23,12 +25,15 @@ use Database\Factories\Finance\HoldingFactory;
  * positions, so load both before reading any of them across a list —
  * Fleet::holdings() does.
  *
+ * @property-read bool $has_own_name
  * @property-read bool $is_compound
  * @property-read float $contribution
  * @property-read string $full_name
  * @property-read bool $is_asset
  * @property-read float $value
  * @property-read float $signed_value
+ * @property-read ?float $available_credit
+ * @property-read ?float $credit_utilization
  * @property-read float $expected_rate
  * @property-read array{interest: float, dividends: float} $income_yield
  * @property-read string $type_label
@@ -38,13 +43,21 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'annual_rate', 'monthly_contribution', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'monthly_contribution', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
     use HasFactory;
 
     protected $table = 'fin_holdings';
+
+    /**
+     * The columns a holding's name is read from: a query that selects only
+     * these still reads a built name correctly.
+     *
+     * @var list<string>
+     */
+    public const NAMING_COLUMNS = ['id', 'name', 'type', 'plan_type', 'tax_type', 'institution'];
 
     /**
      * Get the attributes that should be cast.
@@ -55,9 +68,35 @@ class Holding extends OwnedModel
     {
         return [
             'balance' => 'float',
+            'credit_limit' => 'float',
+            'is_liquid' => 'boolean',
             'annual_rate' => 'float',
             'monthly_contribution' => 'float',
         ];
+    }
+
+    /**
+     * The name given, or for a type whose name is optional and was left
+     * blank, one built from what is known about it: its institution and its
+     * type label, which for a retirement account is its tax treatment and
+     * plan — "Fidelity Roth IRA", "Traditional 401(k)", "HSA". Built on each
+     * read, so it follows those facts when they change.
+     */
+    protected function name(): Attribute
+    {
+        return Attribute::get(function (?string $value): string {
+            if ($value !== null) {
+                return $value;
+            }
+
+            return trim("{$this->institution} {$this->type_label}");
+        });
+    }
+
+    /** Whether the name was typed in rather than built. */
+    protected function hasOwnName(): Attribute
+    {
+        return Attribute::get(fn (): bool => ($this->attributes['name'] ?? null) !== null);
     }
 
     protected function isAsset(): Attribute
@@ -136,6 +175,62 @@ class Holding extends OwnedModel
     protected function signedValue(): Attribute
     {
         return Attribute::get(fn (): float => $this->is_asset ? $this->value : -$this->value);
+    }
+
+    /**
+     * Sets many of the user's balances at once, all or none. Only rows whose
+     * balance changed are written, so an untouched one keeps its updated_at.
+     * Returns how many changed.
+     *
+     * @param  array<int, float>  $balances  New balance by holding id.
+     */
+    public static function recordBalances(User $user, array $balances): int
+    {
+        return DB::transaction(function () use ($user, $balances): int {
+            $changed = 0;
+
+            static::query()->onlyOwnedBy($user)->whereKey(array_keys($balances))->get()
+                ->each(function (self $holding) use ($balances, &$changed): void {
+                    $holding->balance = $balances[$holding->id];
+
+                    if ($holding->isDirty('balance')) {
+                        $holding->save();
+                        $changed++;
+                    }
+                });
+
+            return $changed;
+        });
+    }
+
+    /**
+     * What is left to borrow on a debt with a limit: the limit less what is
+     * owed, never below nothing for a card run over it. Null with no limit.
+     */
+    protected function availableCredit(): Attribute
+    {
+        return Attribute::get(function (): ?float {
+            if ($this->credit_limit === null) {
+                return null;
+            }
+
+            return round(max(0.0, $this->credit_limit - $this->value), 2);
+        });
+    }
+
+    /**
+     * How much of the limit is in use, as a percentage — past 100 for a card
+     * run over it. Null with no limit, or a limit of nothing.
+     */
+    protected function creditUtilization(): Attribute
+    {
+        return Attribute::get(function (): ?float {
+            if (! $this->credit_limit) {
+                return null;
+            }
+
+            return round($this->value / $this->credit_limit * 100, 1);
+        });
     }
 
     /**
@@ -263,9 +358,14 @@ class Holding extends OwnedModel
             'type_label' => $this->type_label,
             'group' => $this->group,
             'name' => $this->name,
+            'has_own_name' => $this->has_own_name,
             'institution' => $this->institution,
             'balance' => $this->balance,
             'value' => $this->value,
+            'credit_limit' => $this->credit_limit,
+            'available_credit' => $this->available_credit,
+            'credit_utilization' => $this->credit_utilization,
+            'is_liquid' => $this->is_liquid,
             'annual_rate' => $this->annual_rate,
             'expected_rate' => round($this->expected_rate, 3),
             'monthly_contribution' => $this->monthly_contribution,
