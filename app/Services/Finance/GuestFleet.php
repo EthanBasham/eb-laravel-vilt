@@ -52,7 +52,6 @@ class GuestFleet
             $this->copyPositions($holdings);
             $flows = $this->copyFlows($source, $guest, $holdings, $armadas);
             $this->copyActuals($source, $guest, $flows);
-            $this->copyGoals($source, $guest);
             $this->copyTransfers($source, $guest, $holdings);
 
             $scenarios = $this->copyScenarios($source, $guest);
@@ -203,19 +202,6 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'flow_id' => $flows[$row['flow_id']],
                 'amount' => $this->money($row['amount']),
-            ]);
-        }
-    }
-
-    private function copyGoals(User $source, User $guest): void
-    {
-        foreach ($this->rowsOf('fin_goals', 'user_id', [$source->id]) as $row) {
-            $this->insert('fin_goals', [
-                ...$row,
-                'user_id' => $guest->id,
-                'name' => $this->numbered('goals', 'Goal', always: true),
-                'target_amount' => $this->money($row['target_amount']),
-                'saved_amount' => $this->money($row['saved_amount']),
             ]);
         }
     }

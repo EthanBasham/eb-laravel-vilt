@@ -4,8 +4,7 @@ namespace App\Services\Finance;
 
 /**
  * Loan arithmetic, shared by the mortgage and payoff calculators, the real
- * estate comparator, the goal planner's "finance it" strategy and the fleet
- * projector's liabilities.
+ * estate comparator and the fleet projector's liabilities.
  *
  * Rates are annual percentages, compounded monthly — how a US loan is quoted.
  */

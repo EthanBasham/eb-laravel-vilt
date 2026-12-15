@@ -11,11 +11,13 @@ defineProps({
 </script>
 
 <template>
+    <!-- Icon only; the word stays for screen readers and as a tooltip. -->
     <span
-        class="inline-flex w-13 items-center justify-center gap-1 rounded-full px-1.5 py-0.5 align-middle text-[0.6875rem] font-medium leading-none"
+        class="inline-flex size-5 items-center justify-center rounded-full align-middle"
         :class="essential ? 'bg-fin-navy-100 text-fin-navy-700' : 'bg-fin-purple-100 text-fin-purple-700'"
+        :title="essential ? 'Need' : 'Want'"
     >
-        <component :is="essential ? IconShieldFilled : IconHeartFilled" :size="11" aria-hidden="true" />
-        {{ essential ? 'Need' : 'Want' }}
+        <component :is="essential ? IconShieldFilled : IconHeartFilled" :size="12" aria-hidden="true" />
+        <span class="sr-only">{{ essential ? 'Need' : 'Want' }}</span>
     </span>
 </template>

@@ -2,7 +2,6 @@
 
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -243,44 +242,6 @@ it('will not record an actual against another user\'s flow', function () {
 
     expect(Actual::query()->count())->toBe(0);
 });
-
-// Goals
-
-it('adds a goal and plans it', function () {
-    $user = User::factory()->create();
-
-    $this->actingAs($user)->post(route('finance.goals.store'), [
-        'name' => 'Car', 'target_amount' => 12000, 'saved_amount' => 0, 'target_date' => '2027-10-01',
-    ])->assertSessionHasNoErrors();
-
-    $this->actingAs($user)->get(route('finance.goals'))
-        ->assertOk()
-        ->assertInertia(fn ($page) => $page
-            ->component('Goals')
-            ->has('goals', 1)
-            ->where('goals.0.months_remaining', 12)
-            ->where('goals.0.strategies.0.monthly', 1000)
-            ->has('goals.0.strategies', 4));
-});
-
-it('refuses a goal with no target', function () {
-    $this->actingAs(User::factory()->create())
-        ->post(route('finance.goals.store'), ['name' => 'Car', 'target_amount' => 0, 'saved_amount' => 0, 'target_date' => '2027-10-01'])
-        ->assertSessionHasErrors('target_amount');
-});
-
-it('will not change or remove another user\'s goal', function (string $method, string $route) {
-    $goal = Goal::query()->create(['user_id' => User::factory()->create()->id, 'name' => 'Theirs', 'target_amount' => 100, 'target_date' => '2027-01-01']);
-
-    $this->actingAs(User::factory()->create())
-        ->{$method}(route($route, $goal), ['name' => 'Mine', 'target_amount' => 1, 'saved_amount' => 0, 'target_date' => '2027-01-01'])
-        ->assertNotFound();
-
-    expect($goal->fresh()->name)->toBe('Theirs');
-})->with([
-    ['patch', 'finance.goals.update'],
-    ['delete', 'finance.goals.destroy'],
-]);
 
 /**
  * A pension that starts in 2040 is worth listing and not worth counting: the

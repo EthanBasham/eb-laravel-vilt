@@ -4,7 +4,6 @@ use Illuminate\Support\Facades\Hash;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Position;
@@ -68,7 +67,6 @@ function ownerFleet(User $owner): array
     ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'scenario_id' => $scenario->id]);
 
     Transfer::factory()->for($owner)->create(['name' => 'Pay down Elm St', 'kind' => 'fixed', 'from_holding_id' => $inside->id, 'to_holding_id' => $mortgage->id, 'amount' => 300]);
-    Goal::query()->create(['user_id' => $owner->id, 'name' => 'Pay for Emma\'s college', 'target_amount' => 80000, 'saved_amount' => 1000, 'target_date' => '2040-01-01']);
 
     return compact('inside', 'home', 'mortgage', 'salary', 'household', 'groceries');
 }
@@ -124,10 +122,7 @@ it('scales every amount in the copied fleet', function () {
         ->and(ConversionStrategy::query()->onlyOwnedBy($guest)->first())
         ->conversion_amount->toEqual(15000)
         ->overrides->toEqual(['2030' => ['conversion' => 30000, 'withheld' => null]])
-        ->and(Transfer::query()->onlyOwnedBy($guest)->value('amount'))->toEqual(450)
-        ->and(Goal::query()->onlyOwnedBy($guest)->first())
-        ->target_amount->toEqual(120000)
-        ->saved_amount->toEqual(1500);
+        ->and(Transfer::query()->onlyOwnedBy($guest)->value('amount'))->toEqual(450);
 });
 
 it('replaces every name in the copied fleet and drops institutions, notes and descriptions', function () {
@@ -148,8 +143,7 @@ it('replaces every name in the copied fleet and drops institutions, notes and de
         ->name->toBe('Scenario 1')
         ->description->toBeNull()
         ->and(ConversionStrategy::query()->onlyOwnedBy($guest)->value('name'))->toBe('Fixed amount each year')
-        ->and(Transfer::query()->onlyOwnedBy($guest)->value('name'))->toBe('A fixed amount each month')
-        ->and(Goal::query()->onlyOwnedBy($guest)->value('name'))->toBe('Goal 1');
+        ->and(Transfer::query()->onlyOwnedBy($guest)->value('name'))->toBe('A fixed amount each month');
 });
 
 it('points every copied reference at the guest\'s copy and leaves the owner\'s fleet as it was', function () {

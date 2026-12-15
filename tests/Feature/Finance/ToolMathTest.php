@@ -1,11 +1,9 @@
 <?php
 
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\User;
 use App\Services\Finance\Calculators;
-use App\Services\Finance\GoalPlanner;
 use App\Services\Finance\RealEstateAnalyzer;
 use App\Services\Finance\ToolInput;
 
@@ -99,38 +97,6 @@ it('compares at most three properties', function () {
     $properties = array_fill(0, 5, ['price' => 100000]);
 
     expect(app(RealEstateAnalyzer::class)->for(User::factory()->create(), ['properties' => $properties])['properties'])->toHaveCount(3);
-});
-
-// Goals
-
-it('prices each way of reaching a goal', function () {
-    $goal = Goal::query()->create([
-        'user_id' => User::factory()->create()->id,
-        'name' => 'Car', 'target_amount' => 12000, 'saved_amount' => 0, 'target_date' => '2027-10-01',
-    ]);
-
-    $plan = app(GoalPlanner::class)->plan($goal, ['savings_rate' => 4.0, 'market_return' => 7.0, 'loan_rate' => 8.0, 'loan_years' => 5.0]);
-    $by = collect($plan['strategies'])->keyBy('key');
-
-    expect($plan['months_remaining'])->toBe(12)
-        ->and($by['cash']['monthly'])->toBe(1000.0)
-        ->and($by['hysa']['monthly'])->toBeLessThan(1000.0)
-        ->and($by['invest']['monthly'])->toBeLessThan($by['hysa']['monthly'])
-        // Investing is cheaper only if returns show up; the plan says what
-        // is missing if they do not.
-        ->and($by['invest']['downside_shortfall'])->toBeGreaterThan(0)
-        // $12,000 at 8% over five years.
-        ->and($by['finance']['monthly'])->toBe(243.32)
-        ->and($by['finance']['growth'])->toBeLessThan(0);
-});
-
-it('still asks for one deposit on a goal that is already due', function () {
-    $goal = Goal::query()->create([
-        'user_id' => User::factory()->create()->id,
-        'name' => 'Overdue', 'target_amount' => 5000, 'saved_amount' => 1000, 'target_date' => '2026-01-01',
-    ]);
-
-    expect($goal->months_remaining)->toBe(1);
 });
 
 // Calculators

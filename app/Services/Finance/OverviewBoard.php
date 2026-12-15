@@ -4,7 +4,6 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Snapshot;
@@ -54,14 +53,6 @@ class OverviewBoard
                 'net_worth' => round($asset - $liabilities[$year], 2),
             ])->all(),
             'top_holdings' => $holdings->sortByDesc->value->take(6)->map->props->values()->all(),
-            'goals' => Goal::query()->onlyOwnedBy($user)->inDefaultOrder()->limit(4)->get()->map(fn (Goal $goal): array => [
-                'id' => $goal->id,
-                'name' => $goal->name,
-                'target_amount' => $goal->target_amount,
-                'saved_amount' => $goal->saved_amount,
-                'target_date' => $goal->target_date->toDateString(),
-                'progress' => $goal->target_amount > 0 ? round(min(100, $goal->saved_amount / $goal->target_amount * 100), 1) : 0,
-            ])->all(),
             'last_snapshot' => $lastSnapshot ? [
                 'taken_on' => $lastSnapshot->taken_on->toDateString(),
                 'net_worth' => $lastSnapshot->net_worth,

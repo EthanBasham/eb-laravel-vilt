@@ -7,7 +7,6 @@ use App\Models\Finance\Actual;
 use App\Models\Finance\Armada;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Profile;
@@ -184,10 +183,6 @@ class SampleFleet
             Transfer::query()->create(['user_id' => $user->id, 'name' => 'Overpay the rewards card', 'kind' => 'fixed', 'from_holding_id' => $checking->id, 'to_holding_id' => $card->id, 'amount' => 300, 'sort_order' => 1]);
             Transfer::query()->create(['user_id' => $user->id, 'name' => 'Sweep checking into savings', 'kind' => 'sweep', 'from_holding_id' => $checking->id, 'to_holding_id' => $savings->id, 'keep_balance' => 6000, 'sort_order' => 2]);
 
-            Goal::query()->create(['user_id' => $user->id, 'name' => 'Replace the car', 'target_amount' => 38000, 'saved_amount' => 9000, 'target_date' => now()->addMonths(30)->toDateString()]);
-            Goal::query()->create(['user_id' => $user->id, 'name' => 'Kitchen remodel', 'target_amount' => 55000, 'saved_amount' => 6500, 'target_date' => now()->addMonths(48)->toDateString()]);
-            Goal::query()->create(['user_id' => $user->id, 'name' => 'Six-month cushion', 'target_amount' => 60000, 'saved_amount' => 45000, 'target_date' => now()->addMonths(18)->toDateString()]);
-
             $this->backfillHistory($user);
         });
     }
@@ -203,7 +198,6 @@ class SampleFleet
             Actual::query()->onlyOwnedBy($user)->delete();
             Flow::query()->onlyOwnedBy($user)->delete();
             Holding::query()->onlyOwnedBy($user)->delete();
-            Goal::query()->onlyOwnedBy($user)->delete();
             // After the holdings: a transfer goes with either of its ends,
             // and what is left of the rest has nothing pointing at it.
             Transfer::query()->onlyOwnedBy($user)->delete();

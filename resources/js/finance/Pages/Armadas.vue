@@ -6,6 +6,7 @@ import ArmadaForm from '../Components/ArmadaForm.vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
+import PieChart from '../Components/PieChart.vue';
 import StatTile from '../Components/StatTile.vue';
 import { money, moneyExact, moneySigned, signTone } from '../lib/format';
 
@@ -22,6 +23,19 @@ const props = defineProps({
 });
 
 const launching = ref(false);
+
+/*
+ * Net worth by armada, for the pie: each armada's own, plus whatever sits in
+ * none of them, in grey, so the parts make up the whole fleet.
+ */
+const netWorthByArmada = computed(() => {
+    const parts = props.armadas.map((armada) => ({ label: armada.name, value: armada.totals.net_worth }));
+    const unassigned = props.totals.net_worth - parts.reduce((sum, part) => sum + part.value, 0);
+
+    return Math.abs(unassigned) >= 0.5
+        ? [...parts, { label: 'Not in an armada', value: unassigned, color: 'var(--color-fin-grey-300)' }]
+        : parts;
+});
 
 const hasUnassigned = computed(() => props.unassigned.holdings.length + props.unassigned.flows.length > 0);
 
@@ -56,7 +70,10 @@ const assign = () => {
         <div v-else class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-3">
                 <StatTile feature label="Whole fleet" :value="money(totals.net_worth)" hint="Net worth, every armada and none" />
-                <StatTile label="Armadas" :value="String(armadas.length)" />
+                <div class="rounded-2xl border border-fin-grey-200 bg-fin-white px-5 py-4">
+                    <p class="mb-2 text-xs font-medium text-fin-grey-500">{{ armadas.length }} {{ armadas.length === 1 ? 'Armada' : 'Armadas' }} · share of net worth</p>
+                    <PieChart :items="netWorthByArmada" />
+                </div>
                 <StatTile
                     label="Not in an armada" :value="String(unassigned.holdings.length + unassigned.flows.length)"
                     :hint="hasUnassigned ? 'Listed below' : 'Everything has a home'" :tone="hasUnassigned ? 'gold' : 'good'"

@@ -19,7 +19,6 @@ const props = defineProps({
     debts: Array,
     projection: Array,
     top_holdings: Array,
-    goals: Array,
     last_snapshot: Object,
     insights: Array,
 });
@@ -117,28 +116,9 @@ const tones = {
                     </ul>
                 </Card>
 
-                <div class="flex flex-col gap-5">
-                    <Card v-if="debts.length" title="What you owe">
-                        <BarList :items="debts" color="var(--color-fin-chart-5)" />
-                    </Card>
-
-                    <Card title="Savings goals">
-                        <template #actions><Link href="/finance/goals" class="text-xs font-medium text-fin-green-600 hover:underline">Plans</Link></template>
-
-                        <p v-if="!goals.length" class="text-sm text-fin-grey-500">No goals yet.</p>
-                        <ul v-else class="flex flex-col gap-3.5">
-                            <li v-for="goal in goals" :key="goal.id">
-                                <div class="flex items-baseline justify-between gap-3 text-sm">
-                                    <span class="truncate font-medium text-fin-black">{{ goal.name }}</span>
-                                    <span class="whitespace-nowrap text-xs tabular-nums text-fin-grey-500">{{ money(goal.saved_amount) }} of {{ money(goal.target_amount) }}</span>
-                                </div>
-                                <div class="mt-1.5 h-1.5 rounded-full bg-fin-gold-100">
-                                    <div class="h-full rounded-full bg-fin-gold-400" :style="{ width: `${goal.progress}%` }" />
-                                </div>
-                            </li>
-                        </ul>
-                    </Card>
-                </div>
+                <Card v-if="debts.length" title="What you owe">
+                    <BarList :items="debts" color="var(--color-fin-chart-5)" />
+                </Card>
             </div>
         </div>
     </FinShell>

@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\Finance\Flow;
-use App\Models\Finance\Goal;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Snapshot;
@@ -20,7 +19,6 @@ dataset('pages', [
     'cashflow' => ['finance.cashflow', 'Cashflow'],
     'scenarios' => ['finance.scenarios', 'Scenarios'],
     'budget' => ['finance.budget', 'Budget'],
-    'goals' => ['finance.goals', 'Goals'],
     'projector' => ['finance.projector', 'Projector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
     'retirement' => ['finance.retirement', 'Retirement'],
@@ -233,7 +231,6 @@ it('loads the sample fleet into an empty one', function () {
 
     expect(Holding::query()->onlyOwnedBy($user)->count())->toBeGreaterThan(10)
         ->and(Flow::query()->onlyOwnedBy($user)->count())->toBeGreaterThan(20)
-        ->and(Goal::query()->onlyOwnedBy($user)->count())->toBe(3)
         ->and(Snapshot::query()->onlyOwnedBy($user)->count())->toBe(4);
 });
 

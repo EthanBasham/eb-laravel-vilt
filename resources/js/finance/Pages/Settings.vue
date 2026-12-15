@@ -173,7 +173,7 @@ const onStateChange = () => {
 const loadSample = () => router.post('/finance/sample');
 
 const clear = () => {
-    if (window.confirm('Remove every holding, income, expense, scenario, goal and snapshot, and reset your profile? This cannot be undone.')) {
+    if (window.confirm('Remove every holding, income, expense, scenario and snapshot, and reset your profile? This cannot be undone.')) {
         router.delete('/finance/sample');
     }
 };
