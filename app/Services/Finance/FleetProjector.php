@@ -21,7 +21,7 @@ class FleetProjector
      * Every series is indexed by month, with today at index 0.
      *
      * `$rateShift` moves the growth rate of *investable* assets by that many
-     * points, which is how the cautious and optimistic scenarios are drawn; it
+     * points, which is how the cautious and optimistic outlooks are drawn; it
      * leaves a savings APY's neighbours — a house, a loan — where they are.
      *
      * @param  Collection<int, Holding>  $holdings

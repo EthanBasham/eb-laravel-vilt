@@ -3,9 +3,9 @@
 use App\Models\Finance\Armada;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioHolding;
 use App\Models\Finance\Transfer;
 use App\Models\User;
 use App\Services\Finance\Fleet;
@@ -173,7 +173,7 @@ it('runs the transfers in their order', function () {
         ->and(ledgerYears($second, [2026], ['transfers' => $transfers])[0]['end'])->toBe(0.0);
 });
 
-// On a scenario's page
+// On an outlook's page
 
 function ledgerUser(): User
 {
@@ -186,11 +186,11 @@ function ledgerUser(): User
 
 it('projects each holding beside the flows, with the fleet\'s net worth year by year', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     Holding::factory()->create(['user_id' => $user->id, 'name' => 'Brokerage', 'balance' => 10000, 'annual_rate' => 10]);
     Holding::factory()->liability('personal_loan')->create(['user_id' => $user->id, 'balance' => 6000, 'annual_rate' => 0, 'monthly_contribution' => 100]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->has('assets', 1)
             ->where('assets.0.name', 'Brokerage')
@@ -205,13 +205,13 @@ it('projects each holding beside the flows, with the fleet\'s net worth year by 
 
 it('routes an income into the account it names, net of the year\'s tax', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $checking = cashAccount($user, 0);
     // Untaxed, so the whole of it lands.
     Flow::factory()->income('other_income')->create(['user_id' => $user->id, 'taxation' => null, 'amount' => 1000, 'account_id' => $checking->id]);
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 400, 'account_id' => $checking->id]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->where('assets.0.series.0.deposits', 12000)
             ->where('assets.0.series.0.withdrawals', 4800)
@@ -219,19 +219,19 @@ it('routes an income into the account it names, net of the year\'s tax', functio
             ->where('assets.0.moved', fn ($moved) => $moved > 7200));
 });
 
-it('gives a holding the scenario\'s rate and contribution, and carries on from a pinned year', function () {
+it('gives a holding the outlook\'s rate and contribution, and carries on from a pinned year', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $holding = Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 3, 'monthly_contribution' => 50]);
-    ScenarioHolding::query()->create(['scenario_id' => $scenario->id, 'holding_id' => $holding->id, 'annual_rate' => 10, 'monthly_contribution' => 0, 'overrides' => [2026 => 20000]]);
+    OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $holding->id, 'annual_rate' => 10, 'monthly_contribution' => 0, 'overrides' => [2026 => 20000]]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->where('assets.0.own_rate', 3)
             ->where('assets.0.rate', 10)
-            ->where('assets.0.has_scenario_rate', true)
+            ->where('assets.0.has_outlook_rate', true)
             ->where('assets.0.contribution', 0)
-            ->where('assets.0.has_scenario_contribution', true)
+            ->where('assets.0.has_outlook_contribution', true)
             ->where('assets.0.pinned_count', 1)
             ->where('assets.0.series.0', fn ($year) => $year['base'] == 11000 && $year['amount'] == 20000 && $year['is_pinned'] === true)
             // The year after grows from the pinned value, not from the rate's.
@@ -241,13 +241,13 @@ it('gives a holding the scenario\'s rate and contribution, and carries on from a
 
 it('adds the plan up armada by armada', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $armada = Armada::factory()->create(['user_id' => $user->id, 'name' => 'Real estate']);
     Holding::factory()->create(['user_id' => $user->id, 'armada_id' => $armada->id, 'balance' => 10000, 'annual_rate' => 0]);
     Holding::factory()->create(['user_id' => $user->id, 'balance' => 500, 'annual_rate' => 0]);
     Flow::factory()->create(['user_id' => $user->id, 'armada_id' => $armada->id, 'amount' => 100, 'ends_on' => '2026-12-31']);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->has('armadas', 2)
             ->where('armadas.0.name', 'Real estate')
@@ -257,55 +257,55 @@ it('adds the plan up armada by armada', function () {
             ->where('armadas.1.net_worth_end', 500));
 });
 
-// Saving a scenario's say over a holding
+// Saving an outlook's say over a holding
 
-it('saves what a scenario changes about a holding, and forgets it when nothing is left', function () {
+it('saves what an outlook changes about a holding, and forgets it when nothing is left', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $holding = Holding::factory()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->put(route('finance.scenarios.holdings.update', [$scenario, $holding]), ['annual_rate' => 4.5, 'monthly_contribution' => null, 'overrides' => [2030 => 50000]])->assertRedirect();
+    $this->actingAs($user)->put(route('finance.outlooks.holdings.update', [$outlook, $holding]), ['annual_rate' => 4.5, 'monthly_contribution' => null, 'overrides' => [2030 => 50000]])->assertRedirect();
 
-    $saved = ScenarioHolding::query()->sole();
+    $saved = OutlookHolding::query()->sole();
     expect($saved->annual_rate)->toBe(4.5)
         ->and($saved->monthly_contribution)->toBeNull()
         ->and($saved->overrides)->toBe([2030 => 50000]);
 
-    $this->actingAs($user)->put(route('finance.scenarios.holdings.update', [$scenario, $holding]), ['annual_rate' => null, 'monthly_contribution' => null, 'overrides' => []])->assertRedirect();
+    $this->actingAs($user)->put(route('finance.outlooks.holdings.update', [$outlook, $holding]), ['annual_rate' => null, 'monthly_contribution' => null, 'overrides' => []])->assertRedirect();
 
-    expect(ScenarioHolding::query()->count())->toBe(0);
+    expect(OutlookHolding::query()->count())->toBe(0);
 });
 
 it('refuses a year-end pinned in the past', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $holding = Holding::factory()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->put(route('finance.scenarios.holdings.update', [$scenario, $holding]), ['annual_rate' => null, 'monthly_contribution' => null, 'overrides' => [2020 => 1]])
+    $this->actingAs($user)->put(route('finance.outlooks.holdings.update', [$outlook, $holding]), ['annual_rate' => null, 'monthly_contribution' => null, 'overrides' => [2020 => 1]])
         ->assertSessionHasErrors(['overrides' => 'Only a year from this one on can be given a value of its own.']);
 
-    expect(ScenarioHolding::query()->count())->toBe(0);
+    expect(OutlookHolding::query()->count())->toBe(0);
 });
 
-it('will not set another user\'s holding, or anything in another user\'s scenario', function (Closure $scenario, Closure $holding) {
+it('will not set another user\'s holding, or anything in another user\'s outlook', function (Closure $outlook, Closure $holding) {
     $user = User::factory()->create();
 
-    $this->actingAs($user)->put(route('finance.scenarios.holdings.update', [$scenario($user), $holding($user)]), ['annual_rate' => 1, 'monthly_contribution' => null, 'overrides' => []])->assertNotFound();
+    $this->actingAs($user)->put(route('finance.outlooks.holdings.update', [$outlook($user), $holding($user)]), ['annual_rate' => 1, 'monthly_contribution' => null, 'overrides' => []])->assertNotFound();
 
-    expect(ScenarioHolding::query()->count())->toBe(0);
+    expect(OutlookHolding::query()->count())->toBe(0);
 })->with([
-    'their holding' => [fn (User $user) => Scenario::factory()->create(['user_id' => $user->id]), fn () => Holding::factory()->create()],
-    'their scenario' => [fn () => Scenario::factory()->create(), fn (User $user) => Holding::factory()->create(['user_id' => $user->id])],
+    'their holding' => [fn (User $user) => Outlook::factory()->create(['user_id' => $user->id]), fn () => Holding::factory()->create()],
+    'their outlook' => [fn () => Outlook::factory()->create(), fn (User $user) => Holding::factory()->create(['user_id' => $user->id])],
 ]);
 
-it('carries a scenario\'s holdings over to its copy', function () {
+it('carries an outlook\'s holdings over to its copy', function () {
     $user = ledgerUser();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $holding = Holding::factory()->create(['user_id' => $user->id]);
-    ScenarioHolding::query()->create(['scenario_id' => $scenario->id, 'holding_id' => $holding->id, 'annual_rate' => 9]);
+    OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $holding->id, 'annual_rate' => 9]);
 
-    $this->actingAs($user)->post(route('finance.scenarios.duplicate', $scenario))->assertRedirect();
+    $this->actingAs($user)->post(route('finance.outlooks.duplicate', $outlook))->assertRedirect();
 
-    $copy = Scenario::query()->latest('id')->first();
-    expect($copy->scenarioHoldings()->sole()->only(['holding_id', 'annual_rate']))->toBe(['holding_id' => $holding->id, 'annual_rate' => 9.0]);
+    $copy = Outlook::query()->latest('id')->first();
+    expect($copy->outlookHoldings()->sole()->only(['holding_id', 'annual_rate']))->toBe(['holding_id' => $holding->id, 'annual_rate' => 9.0]);
 });

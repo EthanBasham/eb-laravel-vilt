@@ -5,10 +5,10 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Validation\Validator;
 
 /**
- * What a scenario changes about one holding, written whole: its rate, its
+ * What an outlook changes about one holding, written whole: its rate, its
  * monthly contribution or payment, and every year-end it pins.
  */
-class SaveScenarioHoldingRequest extends FinanceRequest
+class SaveOutlookHoldingRequest extends FinanceRequest
 {
     /**
      * Get the validation rules that apply to the request.

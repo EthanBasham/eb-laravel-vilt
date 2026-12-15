@@ -21,7 +21,7 @@ class ArmadaBoard
 {
     public function __construct(
         private Fleet $fleet,
-        private ScenarioBoard $scenarios,
+        private OutlookBoard $outlooks,
     ) {}
 
     /**
@@ -148,8 +148,8 @@ class ArmadaBoard
      */
     private function projection(User $user, Armada $armada, Collection $flows, Profile $profile): array
     {
-        $rows = $this->scenarios->rows($flows, collect(), $profile);
-        $holdings = $this->scenarios->holdings($user, $rows, $this->scenarios->totals($rows, $profile), collect(), $profile)['rows']->where('armada_id', $armada->id);
+        $rows = $this->outlooks->rows($flows, collect(), $profile);
+        $holdings = $this->outlooks->holdings($user, $rows, $this->outlooks->totals($rows, $profile), collect(), $profile)['rows']->where('armada_id', $armada->id);
         $own = $rows->where('armada_id', $armada->id);
 
         $years = [];

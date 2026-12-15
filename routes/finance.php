@@ -9,6 +9,9 @@ use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlowController;
 use App\Http\Controllers\Finance\MonteCarloController;
+use App\Http\Controllers\Finance\OutlookController;
+use App\Http\Controllers\Finance\OutlookFlowController;
+use App\Http\Controllers\Finance\OutlookHoldingController;
 use App\Http\Controllers\Finance\OverviewController;
 use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
@@ -16,9 +19,6 @@ use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RealityController;
 use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
-use App\Http\Controllers\Finance\ScenarioController;
-use App\Http\Controllers\Finance\ScenarioFlowController;
-use App\Http\Controllers\Finance\ScenarioHoldingController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
 use App\Http\Controllers\Finance\TransferController;
@@ -29,7 +29,7 @@ use App\Http\Controllers\Finance\WithdrawalStrategyController;
  * which also applies its Inertia middleware and the auth guard to the whole
  * group — every route here is personal to the signed-in user.
  *
- * Two kinds of route: the fleet itself (holdings, positions, flows, scenarios,
+ * Two kinds of route: the fleet itself (holdings, positions, flows, outlooks,
  * snapshots), which is ordinary CRUD, and the tools, which are all GETs that
  * render from the query string so a set of inputs is a URL you can keep.
  */
@@ -68,17 +68,17 @@ Route::post('/transfers', [TransferController::class, 'store'])->name('transfers
 Route::patch('/transfers/{transfer}', [TransferController::class, 'update'])->name('transfers.update');
 Route::delete('/transfers/{transfer}', [TransferController::class, 'destroy'])->name('transfers.destroy');
 
-// Projections & scenarios: what each flow is assumed to do from here on.
-Route::get('/scenarios', [ScenarioController::class, 'index'])->name('scenarios');
-Route::post('/scenarios', [ScenarioController::class, 'store'])->name('scenarios.store');
-Route::get('/scenarios/{scenario}', [ScenarioController::class, 'show'])->name('scenarios.show');
-Route::patch('/scenarios/{scenario}', [ScenarioController::class, 'update'])->name('scenarios.update');
-Route::delete('/scenarios/{scenario}', [ScenarioController::class, 'destroy'])->name('scenarios.destroy');
-Route::post('/scenarios/{scenario}/duplicate', [ScenarioController::class, 'duplicate'])->name('scenarios.duplicate');
-// PUT: a scenario's settings for one flow are written whole, like an actual.
-Route::put('/scenarios/{scenario}/flows/{flow}', [ScenarioFlowController::class, 'update'])->name('scenarios.flows.update');
-Route::put('/scenarios/{scenario}/holdings/{holding}', [ScenarioHoldingController::class, 'update'])->name('scenarios.holdings.update');
-Route::put('/scenarios/{scenario}/rates', [ScenarioFlowController::class, 'updateRates'])->name('scenarios.rates.update');
+// Outlooks & outlooks: what each flow is assumed to do from here on.
+Route::get('/outlooks', [OutlookController::class, 'index'])->name('outlooks');
+Route::post('/outlooks', [OutlookController::class, 'store'])->name('outlooks.store');
+Route::get('/outlooks/{outlook}', [OutlookController::class, 'show'])->name('outlooks.show');
+Route::patch('/outlooks/{outlook}', [OutlookController::class, 'update'])->name('outlooks.update');
+Route::delete('/outlooks/{outlook}', [OutlookController::class, 'destroy'])->name('outlooks.destroy');
+Route::post('/outlooks/{outlook}/duplicate', [OutlookController::class, 'duplicate'])->name('outlooks.duplicate');
+// PUT: an outlook's settings for one flow are written whole, like an actual.
+Route::put('/outlooks/{outlook}/flows/{flow}', [OutlookFlowController::class, 'update'])->name('outlooks.flows.update');
+Route::put('/outlooks/{outlook}/holdings/{holding}', [OutlookHoldingController::class, 'update'])->name('outlooks.holdings.update');
+Route::put('/outlooks/{outlook}/rates', [OutlookFlowController::class, 'updateRates'])->name('outlooks.rates.update');
 
 Route::get('/budget', [BudgetController::class, 'index'])->name('budget');
 // PUT, keyed by the flow: one figure per flow per month, written whole. The
@@ -111,7 +111,7 @@ Route::put('/retirement/rates/{tab}', [RetirementRatesController::class, 'update
 Route::post('/retirement/strategies', [ConversionStrategyController::class, 'store'])->name('retirement.strategies.store');
 Route::post('/retirement/strategies/preview', [ConversionStrategyController::class, 'preview'])->name('retirement.strategies.preview');
 Route::post('/retirement/strategies/starters', [ConversionStrategyController::class, 'storeStarters'])->name('retirement.strategies.starters');
-// The report's columns, each a strategy on one projection. On the report as
+// The report's columns, each a strategy on one outlook. On the report as
 // a whole, PUT replaces it and DELETE empties it; POST adds a strategy's
 // columns and DELETE with an entry takes one out.
 Route::get('/retirement/report.csv', [ConversionReportController::class, 'export'])->name('retirement.report.export');

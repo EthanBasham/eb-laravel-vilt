@@ -3,7 +3,7 @@
 namespace App\Http\Requests\Finance;
 
 use Illuminate\Validation\Rule;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 
 /**
  * A withdrawal strategy, created or edited. The blanks fall back as a
@@ -21,8 +21,8 @@ class SaveWithdrawalStrategyRequest extends FinanceRequest
         return [
             'name' => ['required', 'string', 'max:80'],
             'kind' => ['required', 'string', Rule::in(array_keys(config('finance.withdrawal_strategies')))],
-            // Only one of the user's own projections can be built on.
-            'scenario_id' => ['nullable', 'integer', $this->owned(Scenario::class)],
+            // Only one of the user's own outlooks can be built on.
+            'outlook_id' => ['nullable', 'integer', $this->owned(Outlook::class)],
             // Null fills whichever bracket the year's income is already in.
             'fill_rate' => ['nullable', 'numeric', Rule::in(config('finance.conversion_fill_rates'))],
             'spending_rule' => ['required', 'string', Rule::in(array_keys(config('finance.spending_rules')))],

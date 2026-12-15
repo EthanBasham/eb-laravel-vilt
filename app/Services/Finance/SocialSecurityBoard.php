@@ -42,7 +42,7 @@ class SocialSecurityBoard
 {
     public function __construct(
         private Fleet $fleet,
-        private ScenarioBoard $scenarios,
+        private OutlookBoard $outlooks,
     ) {}
 
     /**
@@ -380,7 +380,7 @@ class SocialSecurityBoard
      */
     private function otherIncome(User $user, Profile $profile): array
     {
-        $rows = $this->scenarios->rows($this->fleet->flows($user), collect(), $profile)
+        $rows = $this->outlooks->rows($this->fleet->flows($user), collect(), $profile)
             ->where('direction', 'income')
             ->where('category', '!=', 'social_security')
             ->whereNotNull('taxation');

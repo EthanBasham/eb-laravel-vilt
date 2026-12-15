@@ -35,7 +35,7 @@ return [
     |
     | The guest's fleet is the owner's with every amount multiplied by
     | `scale`, and every name replaced by a generic one (the holding type, the
-    | flow category, "Scenario 2"), with institutions, notes and descriptions
+    | flow category, "Outlook 2"), with institutions, notes and descriptions
     | removed. Rates, ages and dates are copied as they are.
     |
     */

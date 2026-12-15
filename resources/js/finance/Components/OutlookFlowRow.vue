@@ -7,10 +7,10 @@ import { money, moneyShort, percentSigned, rateTone } from '../lib/format';
 import { numberOrNull } from '../lib/input';
 
 /**
- * One income or expense inside a scenario: a row that opens onto its rate and
+ * One income or expense inside an outlook: a row that opens onto its rate and
  * its year-by-year chart.
  *
- * `draft` is what this scenario says about the flow — the rate (null for the
+ * `draft` is what this outlook says about the flow — the rate (null for the
  * flow's own), the years pinned by hand, and which of those the rate starts
  * again from — and it is what gets saved, whole, on every change. It is kept here rather than read back off the props each
  * time because changes can outrun the server: drag two years in quick
@@ -19,7 +19,7 @@ import { numberOrNull } from '../lib/input';
  */
 const props = defineProps({
     flow: { type: Object, required: true },
-    scenarioId: { type: Number, required: true },
+    outlookId: { type: Number, required: true },
     retirementYear: { type: Number, default: null },
     color: { type: String, default: 'var(--color-fin-chart-1)' },
 });
@@ -29,7 +29,7 @@ const error = ref('');
 const inFlight = ref(0);
 
 const saved = () => ({
-    rate: props.flow.has_scenario_rate ? props.flow.rate : null,
+    rate: props.flow.has_outlook_rate ? props.flow.rate : null,
     pins: Object.fromEntries(props.flow.series.filter((point) => point.is_pinned).map((point) => [point.year, point.amount])),
     restarts: props.flow.series.filter((point) => point.is_restart).map((point) => point.year),
 });
@@ -46,7 +46,7 @@ const save = () => {
     error.value = '';
     inFlight.value += 1;
 
-    router.put(`/finance/scenarios/${props.scenarioId}/flows/${props.flow.id}`, { annual_growth_rate: draft.rate, overrides: { ...draft.pins }, restarts: [...draft.restarts] }, {
+    router.put(`/finance/outlooks/${props.outlookId}/flows/${props.flow.id}`, { annual_growth_rate: draft.rate, overrides: { ...draft.pins }, restarts: [...draft.restarts] }, {
         preserveScroll: true,
         preserveState: true,
         onError: (errors) => {

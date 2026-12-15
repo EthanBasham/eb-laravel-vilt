@@ -20,9 +20,9 @@ import { colorOf, money, moneyBrief } from '../lib/format';
 
 /**
  * The Roth conversion tab: strategies built by the user, and a report whose
- * columns are each one of them run on one projection. One column alone is a
+ * columns are each one of them run on one outlook. One column alone is a
  * report on it; several are set side by side — the same strategy across
- * projections, several strategies on the same one, or both.
+ * outlooks, several strategies on the same one, or both.
  *
  * Nothing here calculates. Each column arrives with its year-by-year rows
  * and its summary already worked out (ConversionBoard); the page chooses what
@@ -33,7 +33,7 @@ const props = defineProps({
     balances: Object,
     growth_rate: Number,
     // { inflation_rate, growth_rate }: the tab's own, which every column is
-    // run under. Null follows each projection's inflation, or each bucket's
+    // run under. Null follows each outlook's inflation, or each bucket's
     // own holdings' growth.
     rates: Object,
     tax_year: Number,
@@ -43,7 +43,7 @@ const props = defineProps({
     default_heir_income: Number,
     default_conversion_amount: Number,
     defaults: Object,
-    scenarios: Array,
+    outlooks: Array,
     brackets: Array,
     irmaa_tiers: Array,
     // The report's columns, worked out. Each has its strategy's settings, but
@@ -58,14 +58,14 @@ const props = defineProps({
 });
 
 
-// One of each kind, in the report on every saved projection — or, with none
+// One of each kind, in the report on every saved outlook — or, with none
 // saved, on the income and expenses as entered.
-const addStarters = () => router.post('/finance/retirement/strategies/starters', { every_projection: true }, { preserveScroll: true });
+const addStarters = () => router.post('/finance/retirement/strategies/starters', { every_outlook: true }, { preserveScroll: true });
 
-// One of each kind, in the report on the projection chosen; `null` is the
+// One of each kind, in the report on the outlook chosen; `null` is the
 // income and expenses as entered.
 const setFor = ref(null);
-const addSet = () => router.post('/finance/retirement/strategies/starters', { scenario_id: setFor.value }, { preserveScroll: true });
+const addSet = () => router.post('/finance/retirement/strategies/starters', { outlook_id: setFor.value }, { preserveScroll: true });
 
 // The strategy a column of the report is a run of.
 const strategyOf = (column) => props.strategies.find((strategy) => strategy.id === column.strategy_id);
@@ -268,7 +268,7 @@ const bestOf = (figure) => {
 };
 
 const assumptions = (strategy) => [
-    strategy.assumptions.scenario_name ?? 'As entered',
+    strategy.assumptions.outlook_name ?? 'As entered',
     `${strategy.assumptions.inflation_rate}% inflation`,
     `${strategy.assumptions.growth_rate}% growth`,
 ].join(' · ');
@@ -312,9 +312,9 @@ const convertsWhen = (strategy) => {
                 <span class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
                 <form class="flex flex-wrap items-center gap-2" @submit.prevent="addSet">
                     <span class="text-xs font-medium text-fin-grey-600">One of each type for</span>
-                    <select v-model="setFor" class="!w-52" aria-label="Projection to make one of each strategy type for">
-                        <option :value="null">No projection</option>
-                        <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">{{ scenario.name }}</option>
+                    <select v-model="setFor" class="!w-52" aria-label="Outlook to make one of each strategy type for">
+                        <option :value="null">As entered</option>
+                        <option v-for="outlook in outlooks" :key="outlook.id" :value="outlook.id">{{ outlook.name }}</option>
                     </select>
                     <button type="submit" class="fin-btn fin-btn-quiet"><IconSparkles :size="16" /> Add</button>
                 </form>
@@ -339,16 +339,16 @@ const convertsWhen = (strategy) => {
                 There is no traditional balance in your fleet, so there is nothing to convert and every strategy will come out the same.
             </p>
 
-            <EmptyState v-if="!strategies.length" title="No strategies yet" :body="`A strategy is a way of converting, and who inherits. Put it in the report on a projection to look at it alone, on several to see how it holds up across them, or beside other strategies to compare them.${scenarios.length > 1 ? ` Starting with one of each kind puts them in the report on your first projection; add them on the others from there.` : ''}`">
+            <EmptyState v-if="!strategies.length" title="No strategies yet" :body="`A strategy is a way of converting, and who inherits. Put it in the report on an outlook to look at it alone, on several to see how it holds up across them, or beside other strategies to compare them.${outlooks.length > 1 ? ` Starting with one of each kind puts them in the report on your first outlook; add them on the others from there.` : ''}`">
                 <button type="button" class="fin-btn fin-btn-primary" @click="addStarters"><IconSparkles :size="16" /> Start with one of each kind</button>
                 <button type="button" class="fin-btn fin-btn-quiet" @click="build"><IconPlus :size="16" /> Build one</button>
             </EmptyState>
 
             <template v-else>
-                <StrategyLibrary class="printing:hidden" :strategies="strategies" :kinds="kinds" :scenarios="scenarios" :comparison="comparison" @edit="edit" />
+                <StrategyLibrary class="printing:hidden" :strategies="strategies" :kinds="kinds" :outlooks="outlooks" :comparison="comparison" @edit="edit" />
 
                 <p v-if="!report.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
-                    Nothing is in the report. Add a strategy above on one projection for a report on it alone, or on several — or several strategies — to compare them.
+                    Nothing is in the report. Add a strategy above on one outlook for a report on it alone, or on several — or several strategies — to compare them.
                 </p>
             </template>
 
@@ -550,7 +550,7 @@ const convertsWhen = (strategy) => {
 
         <ConversionStrategyForm
             :open="form.open" :strategy="form.strategy" :kinds="kinds" :fill-rates="fill_rates" :tax-payments="tax_payments" :defaults="defaults"
-            :scenarios="scenarios" :profile="profile" :heir-income="default_heir_income" :conversion-amount="default_conversion_amount" @close="form.open = false"
+            :outlooks="outlooks" :profile="profile" :heir-income="default_heir_income" :conversion-amount="default_conversion_amount" @close="form.open = false"
         />
     </FinShell>
 </template>

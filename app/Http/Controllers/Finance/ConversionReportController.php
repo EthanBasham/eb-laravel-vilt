@@ -14,21 +14,21 @@ use App\Services\Finance\ConversionReportCsv;
 
 /**
  * What is in the Roth report: its columns, each a conversion strategy on one
- * projection. Nothing here makes, changes or removes a strategy; that is
+ * outlook. Nothing here makes, changes or removes a strategy; that is
  * ConversionStrategyController's.
  */
 class ConversionReportController extends Controller
 {
     /**
-     * Puts a strategy in the report on the projections named. Any it is
+     * Puts a strategy in the report on the outlooks named. Any it is
      * already reported on are left as they are.
      */
     public function store(AddToReportRequest $request): RedirectResponse
     {
         $strategy = ConversionStrategy::query()->onlyOwnedBy($request->user())->findOrFail($request->validated('strategy_id'));
 
-        $already = $strategy->reportEntries()->pluck('scenario_id')->all();
-        $new = collect($request->validated('projections'))
+        $already = $strategy->reportEntries()->pluck('outlook_id')->all();
+        $new = collect($request->validated('outlooks'))
             ->map(fn (int|string|null $id): ?int => $id === null ? null : (int) $id)
             ->reject(fn (?int $id): bool => in_array($id, $already, true));
 
@@ -44,12 +44,12 @@ class ConversionReportController extends Controller
     }
 
     /**
-     * Replaces the whole report: each strategy named on each projection
+     * Replaces the whole report: each strategy named on each outlook
      * named, and nothing else.
      */
     public function replace(ReplaceReportRequest $request): RedirectResponse
     {
-        ConversionReportEntry::replace($request->user(), $request->validated('strategies'), $request->validated('projections'));
+        ConversionReportEntry::replace($request->user(), $request->validated('strategies'), $request->validated('outlooks'));
 
         return back(fallback: route('finance.retirement'));
     }

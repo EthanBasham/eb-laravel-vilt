@@ -89,11 +89,11 @@ class Flow extends OwnedModel
      * A one-time flow lands whole in the year of its start date (this year,
      * when it has none) and nowhere else.
      *
-     * `$growthRate` stands in for the flow's own rate when a scenario has
+     * `$growthRate` stands in for the flow's own rate when an outlook has
      * given it a different one. Without one, the flow grows at its own rate,
      * or at `$inflationRate` if it follows inflation: see growthRateFor().
      *
-     * `$restart` is a year a scenario set by hand and started the rate again
+     * `$restart` is a year an outlook set by hand and started the rate again
      * from: the years after it compound from that amount, taken as a whole
      * year's, instead of from today's. Dates and retirement apply as ever.
      *

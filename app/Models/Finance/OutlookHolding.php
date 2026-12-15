@@ -7,16 +7,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Models\Model;
 
 /**
- * What one scenario changes about one holding: the rate it grows (or accrues)
+ * What one outlook changes about one holding: the rate it grows (or accrues)
  * at, what goes into it each month, and the year-ends pinned to a value.
  *
- * Not an OwnedModel, for the reason ScenarioFlow is not: it belongs to whoever
- * owns its scenario. A holding with no row here is projected as it stands.
+ * Not an OwnedModel, for the reason OutlookFlow is not: it belongs to whoever
+ * owns its outlook. A holding with no row here is projected as it stands.
  */
-#[Fillable(['scenario_id', 'holding_id', 'annual_rate', 'monthly_contribution', 'overrides'])]
-class ScenarioHolding extends Model
+#[Fillable(['outlook_id', 'holding_id', 'annual_rate', 'monthly_contribution', 'overrides'])]
+class OutlookHolding extends Model
 {
-    protected $table = 'fin_scenario_holdings';
+    protected $table = 'fin_outlook_holdings';
 
     /**
      * Get the attributes that should be cast.
@@ -34,10 +34,10 @@ class ScenarioHolding extends Model
 
     // Relationships
 
-    /** @return BelongsTo<Scenario, $this> */
-    public function scenario(): BelongsTo
+    /** @return BelongsTo<Outlook, $this> */
+    public function outlook(): BelongsTo
     {
-        return $this->belongsTo(Scenario::class);
+        return $this->belongsTo(Outlook::class);
     }
 
     /** @return BelongsTo<Holding, $this> */

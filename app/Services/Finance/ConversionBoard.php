@@ -7,8 +7,8 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
 use App\Models\User;
 use Closure;
 
@@ -18,12 +18,12 @@ use Closure;
  * side by side.
  *
  * Only the report's columns are run (`report`): each a strategy on one
- * projection of income and expenses (ConversionReportEntry). Every strategy
+ * outlook of income and expenses (ConversionReportEntry). Every strategy
  * is also listed as settings alone (`strategies`), so building many costs the
  * page nothing.
  *
  * A strategy chooses three things: how to convert (ConversionStrategy::kind),
- * how fast prices and the tax tables rise, and who inherits. The projection
+ * how fast prices and the tax tables rise, and who inherits. The outlook
  * is the column's, and everything else is the household's own.
  *
  * The model, and so its limits:
@@ -33,7 +33,7 @@ use Closure;
  *    what its own holdings expect unless the strategy sets one rate for all.
  *    A Monte Carlo market moves all three by the same points each year.
  *  - Each year's income and expenses come from the projection
- *    (ScenarioBoard), before tax. The RMD, any conversion and any traditional
+ *    (OutlookBoard), before tax. The RMD, any conversion and any traditional
  *    withdrawal are added as ordinary income, and the year is taxed whole by
  *    TaxCalculator::flowTaxFor() on tables raised by the column's inflation
  *    rate.
@@ -139,7 +139,7 @@ class ConversionBoard
     public function __construct(
         private Fleet $fleet,
         private TaxCalculator $tax,
-        private ScenarioBoard $scenarios,
+        private OutlookBoard $outlooks,
         private SocialSecurityBoard $socialSecurity,
     ) {}
 
@@ -166,7 +166,7 @@ class ConversionBoard
             'balances' => $world['balances'],
             'growth_rate' => $world['growth_rate'],
             // The tab's own inflation and growth, which every column is run
-            // under. Null follows each projection's inflation, or each
+            // under. Null follows each outlook's inflation, or each
             // bucket's own holdings' growth.
             'rates' => [
                 'inflation_rate' => $profile->conversion_inflation_rate,
@@ -183,7 +183,7 @@ class ConversionBoard
             'defaults' => collect(config('finance.conversion_strategies'))
                 ->map(fn (array $kind, string $key): ?array => $this->window($key, null, null, $world['ages']))
                 ->all(),
-            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
+            'outlooks' => Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
             'brackets' => $this->bracketLines($world),
             'irmaa_tiers' => $this->irmaaLines($world),
             // The report's columns. Each has its strategy's settings, with
@@ -191,24 +191,24 @@ class ConversionBoard
             // strategy is `strategy_id`.
             'report' => $entries->map(fn (ConversionReportEntry $entry): array => [
                 ...$entry->strategy->props,
-                ...$this->simulate($entry->strategy, $world, $years[$entry->id], scenario: $entry->scenario),
+                ...$this->simulate($entry->strategy, $world, $years[$entry->id], outlook: $entry->outlook),
                 // The same run in today's dollars, for the page's switch
                 // between the two.
-                'today' => Arr::only($this->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: true, scenario: $entry->scenario), ['rows', 'summary']),
+                'today' => Arr::only($this->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: true, outlook: $entry->outlook), ['rows', 'summary']),
                 'id' => $entry->id,
                 'label' => $entry->label,
                 'strategy_id' => $entry->conversion_strategy_id,
                 'strategy_label' => $entry->strategy->label,
-                'scenario_id' => $entry->scenario_id,
+                'outlook_id' => $entry->outlook_id,
             ])->values(),
             // Every strategy, in the report or not: settings only, nothing
             // worked out.
             'strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
                 ->map(fn (ConversionStrategy $strategy): array => [
                     ...$strategy->props,
-                    // The projections it is reported on, null being the
+                    // The outlooks it is reported on, null being the
                     // income and expenses as entered.
-                    'projections' => $entries->where('conversion_strategy_id', $strategy->id)->pluck('scenario_id')->values(),
+                    'outlooks' => $entries->where('conversion_strategy_id', $strategy->id)->pluck('outlook_id')->values(),
                 ])
                 ->values(),
             'comparison' => [
@@ -219,24 +219,24 @@ class ConversionBoard
     }
 
     /**
-     * One strategy's conversions year by year on one projection, in today's
+     * One strategy's conversions year by year on one outlook, in today's
      * dollars, saved or not: what the form's table of years set by hand is
      * filled from, so it can show what the settings being edited would do
      * before they are kept.
      *
      * @return list<array{year: int, age: int, conversion: float, conversion_tax: float, conversion_tax_withheld: float, traditional: float}>
      */
-    public function preview(User $user, ConversionStrategy $strategy, ?Scenario $scenario = null): array
+    public function preview(User $user, ConversionStrategy $strategy, ?Outlook $outlook = null): array
     {
         $world = $this->world($user);
-        $years = $this->scenarios->yearly(
-            $this->scenarios->rows($this->fleet->flows($user), $scenario?->scenarioFlows ?? collect(), $world['profile'], $this->inflationRate($world)),
+        $years = $this->outlooks->yearly(
+            $this->outlooks->rows($this->fleet->flows($user), $outlook?->outlookFlows ?? collect(), $world['profile'], $this->inflationRate($world)),
             socialSecurityWhole: true,
         );
 
         return array_map(
             fn (array $row): array => Arr::only($row, ['year', 'age', 'conversion', 'conversion_tax', 'conversion_tax_withheld', 'traditional']),
-            $this->simulate($strategy, $world, $years, inTodaysDollars: true, scenario: $scenario)['rows'],
+            $this->simulate($strategy, $world, $years, inTodaysDollars: true, outlook: $outlook)['rows'],
         );
     }
 
@@ -336,7 +336,7 @@ class ConversionBoard
     /**
      * Everything a run needs that no strategy changes, worked out once: the
      * household (`world`), the report's columns (`entries`), and the
-     * projection each is run on (`years`, keyed by entry id).
+     * outlook each is run on (`years`, keyed by entry id).
      *
      * Public for the Monte Carlo runs, which simulate each column many
      * times over the same context.
@@ -351,17 +351,17 @@ class ConversionBoard
 
         // Only what is in the report: a strategy in none is never
         // simulated, which is what lets there be many of them.
-        $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'scenario.scenarioFlows'])->get();
+        $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'outlook.outlookFlows'])->get();
 
-        // Each projection is worked out once, however many columns are run
+        // Each outlook is worked out once, however many columns are run
         // on it. 0 is the flows as entered. Flows that follow inflation
         // follow the tab's.
-        $projections = [];
+        $outlooks = [];
         $inflationRate = $this->inflationRate($world);
 
         foreach ($entries as $entry) {
-            $projections[$entry->scenario_id ?? 0] ??= $this->scenarios->yearly(
-                $this->scenarios->rows($flows, $entry->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
+            $outlooks[$entry->outlook_id ?? 0] ??= $this->outlooks->yearly(
+                $this->outlooks->rows($flows, $entry->outlook?->outlookFlows ?? collect(), $profile, $inflationRate),
                 socialSecurityWhole: true,
             );
         }
@@ -369,21 +369,21 @@ class ConversionBoard
         return [
             'world' => $world,
             'entries' => $entries,
-            'years' => $entries->mapWithKeys(fn (ConversionReportEntry $entry): array => [$entry->id => $projections[$entry->scenario_id ?? 0]])->all(),
+            'years' => $entries->mapWithKeys(fn (ConversionReportEntry $entry): array => [$entry->id => $outlooks[$entry->outlook_id ?? 0]])->all(),
         ];
     }
 
     /**
-     * One strategy, year by year, on one projection.
+     * One strategy, year by year, on one outlook.
      *
      * @param  array<string, mixed>  $world  What for() worked out once: the profile, ages, opening balances, contributions and tax tables.
      * @param  array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>}>  $years  The projection, keyed by year.
      * @param  array{shocks: list<float>, inflation: list<float>}|null  $path  One market: for each year of the plan, in order, how many points the return lands above or below each bucket's average, and the inflation rate (percent). Null is the steady market the tab's rates describe.
      * @param  bool  $inTodaysDollars  Deflate every figure to today's prices, rather than leave each in its own year's.
-     * @param  Scenario|null  $scenario  The projection `$years` came from, for its name. Null is the flows as entered.
+     * @param  Outlook|null  $outlook  The outlook `$years` came from, for its name. Null is the flows as entered.
      * @return array{assumptions: array<string, mixed>, rows: list<array<string, float|int|null>>, summary: array<string, float|int|null>}
      */
-    public function simulate(ConversionStrategy $strategy, array $world, array $years, ?array $path = null, bool $inTodaysDollars = false, ?Scenario $scenario = null): array
+    public function simulate(ConversionStrategy $strategy, array $world, array $years, ?array $path = null, bool $inTodaysDollars = false, ?Outlook $outlook = null): array
     {
         ['status' => $status, 'ages' => $ages, 'federal' => $federal, 'tax_on' => $taxOn, 'divisors' => $divisors] = $world;
 
@@ -814,7 +814,7 @@ class ConversionBoard
             'assumptions' => [
                 'inflation_rate' => $inflationRate,
                 'growth_rate' => $this->growthRate($world),
-                'scenario_name' => $scenario?->name,
+                'outlook_name' => $outlook?->name,
                 'convert_from_age' => $window[0] ?? null,
                 'convert_until_age' => $window[1] ?? null,
             ],
@@ -924,7 +924,7 @@ class ConversionBoard
     /**
      * The tab's own inflation rate, or the profile's: what the tax tables
      * and IRMAA tiers rise by, and the average a Monte Carlo market varies
-     * around. The same for every column, whatever its projection, so the
+     * around. The same for every column, whatever its outlook, so the
      * report compares what the strategies do rather than what they assume.
      *
      * @param  array<string, mixed>  $world

@@ -6,23 +6,23 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\Armada;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
+use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioFlow;
-use App\Models\Finance\ScenarioHolding;
 use App\Models\Finance\Transfer;
 use App\Models\User;
 
 /**
- * Projections & scenarios: every income and expense, year by year from now to
- * the end of the plan, under one scenario's assumptions.
+ * Outlooks & outlooks: every income and expense, year by year from now to
+ * the end of the plan, under one outlook's assumptions.
  *
  * A year's figure for a flow is settled in two steps. The rate decides what it
- * would be — the scenario's rate for that flow when it has one, the flow's own
+ * would be — the outlook's rate for that flow when it has one, the flow's own
  * when it does not — through Flow::amountInYear(), so start and end dates and
- * the stop at retirement all still apply. Then a year the scenario has pinned
+ * the stop at retirement all still apply. Then a year the outlook has pinned
  * takes the pinned amount instead, and only that year: a pin does not move the
- * years after it — unless the scenario also starts the rate again from it, in
+ * years after it — unless the outlook also starts the rate again from it, in
  * which case the years after compound from the pinned amount, up to the next
  * year it starts again from.
  *
@@ -31,21 +31,21 @@ use App\Models\User;
  *
  * Each year's income is then taxed as a whole (TaxCalculator::flowTaxFor()),
  * by the treatment each flow carries, on tables indexed to that year by one
- * flat rate — the scenario's own when it has set one, the profile's inflation
+ * flat rate — the outlook's own when it has set one, the profile's inflation
  * rate when it has not, and always the profile's for the baseline — so "left over" is after tax. A flow's own row
  * stays gross: tax is a property of the year's income together, and has no
  * honest share to hang on one flow.
  *
  * A compound flow — "Household expenses" with items inside — is projected
- * item by item and listed as one group: its rate, when the scenario gives it
+ * item by item and listed as one group: its rate, when the outlook gives it
  * one, reaches every item that has none of its own.
  *
  * The holdings are projected beside the flows, by FleetLedger, so what an
  * asset earns is kept apart from the money moved into or out of it. A
- * scenario may give a holding its own rate and monthly contribution, and pin
+ * outlook may give a holding its own rate and monthly contribution, and pin
  * a year-end to a value; the years after a pinned one carry on from it.
  */
-class ScenarioBoard
+class OutlookBoard
 {
     public function __construct(
         private Fleet $fleet,
@@ -54,7 +54,7 @@ class ScenarioBoard
     ) {}
 
     /**
-     * The list page: each scenario's lifetime totals beside the baseline's,
+     * The list page: each outlook's lifetime totals beside the baseline's,
      * the baseline being every flow projected as it stands.
      *
      * @return array<string, mixed>
@@ -71,19 +71,19 @@ class ScenarioBoard
         $flowIds = $flows->modelKeys();
         $itemIds = $this->fleet->flowLeaves($flows)->pluck('id')->all();
 
-        $scenarios = Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->with('scenarioFlows')->get();
+        $outlooks = Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->with('outlookFlows')->get();
 
         return [
             'horizon' => $this->horizon($profile),
             'has_flows' => $flows->isNotEmpty(),
             'baseline' => ['summary' => $this->summary($baseline), 'totals' => $baseline],
-            'scenarios' => $scenarios->map(function (Scenario $scenario) use ($flows, $profile, $baselineNet, $flowIds, $itemIds): array {
-                $totals = $this->totals($this->rows($flows, $scenario->scenarioFlows, $profile), $profile);
+            'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $profile, $baselineNet, $flowIds, $itemIds): array {
+                $totals = $this->totals($this->rows($flows, $outlook->outlookFlows, $profile), $profile);
                 $summary = $this->summary($totals);
 
                 return [
-                    ...$scenario->props,
-                    'adjusted_count' => $scenario->scenarioFlows->whereIn('flow_id', [...$flowIds, ...$itemIds])->unique('flow_id')->count(),
+                    ...$outlook->props,
+                    'adjusted_count' => $outlook->outlookFlows->whereIn('flow_id', [...$flowIds, ...$itemIds])->unique('flow_id')->count(),
                     'summary' => $summary,
                     'net_vs_baseline' => round($summary['net'] - $baselineNet, 2),
                     'left_over' => $this->leftOver($totals),
@@ -94,23 +94,23 @@ class ScenarioBoard
     }
 
     /**
-     * One scenario's page: every flow with its series, and the totals.
+     * One outlook's page: every flow with its series, and the totals.
      *
      * @return array<string, mixed>
      */
-    public function for(User $user, Scenario $scenario): array
+    public function for(User $user, Outlook $outlook): array
     {
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
 
-        $rows = $this->rows($flows, $scenario->scenarioFlows, $profile);
+        $rows = $this->rows($flows, $outlook->outlookFlows, $profile);
         $totals = $this->totals($rows, $profile);
         $baseline = $this->summary($this->totals($this->rows($flows, collect(), $profile), $profile));
-        $listed = $this->grouped($flows, $rows, $scenario->scenarioFlows);
-        $holdings = $this->holdings($user, $rows, $totals, $scenario->scenarioHoldings, $profile);
+        $listed = $this->grouped($flows, $rows, $outlook->outlookFlows);
+        $holdings = $this->holdings($user, $rows, $totals, $outlook->outlookHoldings, $profile);
 
         return [
-            'scenario' => $scenario->props,
+            'outlook' => $outlook->props,
             'horizon' => $this->horizon($profile),
             // What the tax tables rise by each year: the profile's inflation.
             'inflation_rate' => $profile->inflation_rate,
@@ -128,7 +128,7 @@ class ScenarioBoard
     }
 
     /**
-     * The fleet's holdings year by year under a scenario: each leaf with its
+     * The fleet's holdings year by year under an outlook: each leaf with its
      * series, and the two sides of the balance sheet added up.
      *
      * Public for ArmadaBoard, which projects one armada's holdings as they
@@ -136,7 +136,7 @@ class ScenarioBoard
      *
      * @param  Collection<int, array<string, mixed>>  $rows  The flows, from rows().
      * @param  list<array<string, int|float>>  $totals  From totals(): the tax each year's routed income loses comes from here.
-     * @param  Collection<int, ScenarioHolding>  $settings  Empty for the baseline.
+     * @param  Collection<int, OutlookHolding>  $settings  Empty for the baseline.
      * @return array{rows: Collection<int, array<string, mixed>>, net_worth: list<array<string, int|float>>, unfunded: float}
      */
     public function holdings(User $user, Collection $rows, array $totals, Collection $settings, Profile $profile): array
@@ -146,7 +146,7 @@ class ScenarioBoard
         $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()->get();
 
         $settings = $settings->keyBy('holding_id')
-            ->map(fn (ScenarioHolding $setting): array => $setting->only(['annual_rate', 'monthly_contribution', 'overrides']))
+            ->map(fn (OutlookHolding $setting): array => $setting->only(['annual_rate', 'monthly_contribution', 'overrides']))
             ->all();
 
         $routed = $rows->whereNotNull('account_id')->map(fn (array $row): array => [
@@ -205,10 +205,10 @@ class ScenarioBoard
                     'armada_id' => $holding->armada_key,
                     'own_rate' => round($holding->expected_rate, 3),
                     'rate' => $setting['annual_rate'] ?? round($holding->expected_rate, 3),
-                    'has_scenario_rate' => ($setting['annual_rate'] ?? null) !== null,
+                    'has_outlook_rate' => ($setting['annual_rate'] ?? null) !== null,
                     'own_contribution' => $holding->monthly_contribution,
                     'contribution' => $setting['monthly_contribution'] ?? $holding->monthly_contribution,
-                    'has_scenario_contribution' => ($setting['monthly_contribution'] ?? null) !== null,
+                    'has_outlook_contribution' => ($setting['monthly_contribution'] ?? null) !== null,
                     'pinned_count' => count(array_filter($series, fn (array $point): bool => $point['is_pinned'])),
                     'start' => round($holding->value, 2),
                     'end' => $series === [] ? round($holding->value, 2) : $series[array_key_last($series)]['amount'],
@@ -298,19 +298,19 @@ class ScenarioBoard
     }
 
     /**
-     * Each flow that carries an amount of its own, under a scenario's
+     * Each flow that carries an amount of its own, under an outlook's
      * settings: a compound flow is replaced by its items, so adding these up
      * counts every dollar once.
      *
-     * An item with no setting of its own takes the rate the scenario gave the
+     * An item with no setting of its own takes the rate the outlook gave the
      * flow it sits inside, if it gave one.
      *
-     * A flow that follows inflation, with no rate from the scenario, grows at
+     * A flow that follows inflation, with no rate from the outlook, grows at
      * `$inflationRate`: the inflation of whatever is projecting it. Null is
      * the profile's; a retirement tab passes its own.
      *
      * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
-     * @param  Collection<int, ScenarioFlow>  $settings  Empty for the baseline.
+     * @param  Collection<int, OutlookFlow>  $settings  Empty for the baseline.
      * @return Collection<int, array<string, mixed>>
      */
     public function rows(Collection $flows, Collection $settings, Profile $profile, ?float $inflationRate = null): Collection
@@ -340,7 +340,7 @@ class ScenarioBoard
      *
      * @param  Collection<int, Flow>  $flows
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @param  Collection<int, ScenarioFlow>  $settings
+     * @param  Collection<int, OutlookFlow>  $settings
      * @return Collection<int, array<string, mixed>>
      */
     private function grouped(Collection $flows, Collection $rows, Collection $settings): Collection
@@ -376,7 +376,7 @@ class ScenarioBoard
                 'is_group' => true,
                 // Null leaves each item on its own rate.
                 'rate' => $rate,
-                'has_scenario_rate' => $rate !== null,
+                'has_outlook_rate' => $rate !== null,
                 'pinned_count' => (int) $items->sum('pinned_count'),
                 'total' => round((float) $items->sum('total'), 2),
                 'series' => $series,
@@ -387,13 +387,13 @@ class ScenarioBoard
 
     /**
      * @param  array{years: list<int>, retirement_year: int, birth_year: int, inflation_rate: float}  $plan
-     * @param  float|null  $groupRate  The rate the scenario gave the flow this one sits inside.
+     * @param  float|null  $groupRate  The rate the outlook gave the flow this one sits inside.
      * @return array<string, mixed>
      */
-    private function row(Flow $flow, ?ScenarioFlow $settings, array $plan, ?float $groupRate = null): array
+    private function row(Flow $flow, ?OutlookFlow $settings, array $plan, ?float $groupRate = null): array
     {
         // What it falls back to with no rate of its own here: the rate of the
-        // group it sits in, when the scenario set one, else its own — which
+        // group it sits in, when the outlook set one, else its own — which
         // for a flow that follows inflation is the inflation in effect.
         $ownRate = $groupRate ?? $flow->growthRateFor($plan['inflation_rate']);
         $rate = $settings?->annual_growth_rate ?? $ownRate;
@@ -460,7 +460,7 @@ class ScenarioBoard
             // The rate it grows at here is the inflation in effect, so a
             // market whose prices run ahead of that should move it too.
             'follows_inflation' => $followsInflation && $flow->frequency !== 'once',
-            'has_scenario_rate' => $settings?->annual_growth_rate !== null,
+            'has_outlook_rate' => $settings?->annual_growth_rate !== null,
             'pinned_count' => count(array_filter($series, fn (array $point): bool => $point['is_pinned'])),
             'total' => round(array_sum(array_column($series, 'amount')), 2),
             'series' => $series,

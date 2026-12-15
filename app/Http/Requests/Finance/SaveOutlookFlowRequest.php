@@ -5,10 +5,10 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Validation\Validator;
 
 /**
- * What a scenario changes about one flow, written whole: its rate, every
+ * What an outlook changes about one flow, written whole: its rate, every
  * year it pins, and which of those the rate starts again from.
  */
-class SaveScenarioFlowRequest extends FinanceRequest
+class SaveOutlookFlowRequest extends FinanceRequest
 {
     /**
      * Get the validation rules that apply to the request.

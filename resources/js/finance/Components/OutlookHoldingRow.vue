@@ -7,7 +7,7 @@ import { money, moneyShort, moneySigned, percent, percentSigned, rateTone } from
 import { numberOrNull } from '../lib/input';
 
 /**
- * One asset or liability inside a scenario: a row that opens onto its rate,
+ * One asset or liability inside an outlook: a row that opens onto its rate,
  * its monthly contribution or payment, and its value year by year.
  *
  * The point of the row is the split it shows. What a holding is worth at the
@@ -16,14 +16,14 @@ import { numberOrNull } from '../lib/input';
  * expenses that name it as their account, and transfers. The two are kept
  * apart all the way down.
  *
- * `draft` works as it does on ScenarioFlowRow: what this scenario says about
+ * `draft` works as it does on OutlookFlowRow: what this outlook says about
  * the holding, saved whole on every change. One difference in the chart: a
  * year-end set by hand moves the years after it too, so only the server's
  * answer shows where they land.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
-    scenarioId: { type: Number, required: true },
+    outlookId: { type: Number, required: true },
     retirementYear: { type: Number, default: null },
     color: { type: String, default: 'var(--color-fin-chart-1)' },
 });
@@ -35,8 +35,8 @@ const inFlight = ref(0);
 const isAsset = computed(() => props.holding.side === 'asset');
 
 const saved = () => ({
-    rate: props.holding.has_scenario_rate ? props.holding.rate : null,
-    contribution: props.holding.has_scenario_contribution ? props.holding.contribution : null,
+    rate: props.holding.has_outlook_rate ? props.holding.rate : null,
+    contribution: props.holding.has_outlook_contribution ? props.holding.contribution : null,
     pins: Object.fromEntries(props.holding.series.filter((point) => point.is_pinned).map((point) => [point.year, point.amount])),
 });
 
@@ -50,7 +50,7 @@ const save = () => {
     error.value = '';
     inFlight.value += 1;
 
-    router.put(`/finance/scenarios/${props.scenarioId}/holdings/${props.holding.id}`, { annual_rate: draft.rate, monthly_contribution: draft.contribution, overrides: { ...draft.pins } }, {
+    router.put(`/finance/outlooks/${props.outlookId}/holdings/${props.holding.id}`, { annual_rate: draft.rate, monthly_contribution: draft.contribution, overrides: { ...draft.pins } }, {
         preserveScroll: true,
         preserveState: true,
         onError: (errors) => {

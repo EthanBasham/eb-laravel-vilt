@@ -9,9 +9,9 @@ import { colorOf, moneyBrief } from '../lib/format';
  * arrive as settings alone — the server runs only the report's columns — so
  * there can be as many here as anyone cares to build.
  *
- * A strategy is in the report once for each projection it is run on, so the
- * same one can be set against itself across projections and several against
- * each other on one. "Run on" picks the projections that adding and
+ * A strategy is in the report once for each outlook it is run on, so the
+ * same one can be set against itself across outlooks and several against
+ * each other on one. "Run on" picks the outlooks that adding and
  * replacing apply to: a card's Add puts that strategy in the report on each
  * of them, and the two Replace buttons make the report the strategies shown,
  * or the ones picked — tick them, or Ctrl-click (Cmd-click on a Mac)
@@ -21,12 +21,12 @@ import { colorOf, moneyBrief } from '../lib/format';
  * the `comparison` prop still says what the config key does.
  */
 const props = defineProps({
-    // Each with `projections`: the ids it is reported on, null being the
+    // Each with `outlooks`: the ids it is reported on, null being the
     // income and expenses as entered.
     strategies: { type: Array, required: true },
     // Config's kinds of strategy, for the labels and the filter.
     kinds: { type: Object, required: true },
-    scenarios: { type: Array, required: true },
+    outlooks: { type: Array, required: true },
     // { count, default, max }: how many columns the report has, and can have.
     comparison: { type: Object, required: true },
 });
@@ -46,30 +46,30 @@ watch(() => props.strategies.map((strategy) => strategy.kind).join(), () => {
     if (kind.value !== 'all' && !props.strategies.some((strategy) => strategy.kind === kind.value)) kind.value = 'all';
 });
 
-// The projections to choose from: none first, then as listed.
-const projections = computed(() => [{ id: null, name: 'No projection' }, ...props.scenarios]);
+// The outlooks to choose from: none first, then as listed.
+const choices = computed(() => [{ id: null, name: 'As entered' }, ...props.outlooks]);
 
-const projectionName = (id) => projections.value.find((projection) => projection.id === id)?.name ?? 'No projection';
+const outlookName = (id) => choices.value.find((outlook) => outlook.id === id)?.name ?? 'As entered';
 
 /*
- * A projection's colour: the one it has on the Projections & scenarios page,
+ * An outlook's colour: the one it has on the Outlooks page,
  * where each takes the next chart colour in the order they are listed and
- * "nothing adjusted" is grey. `scenarios` arrives in that same order, so the
+ * "nothing adjusted" is grey. `outlooks` arrives in that same order, so the
  * position is the colour.
  */
-const projectionColor = (id) => {
-    const index = props.scenarios.findIndex((scenario) => scenario.id === id);
+const outlookColor = (id) => {
+    const index = props.outlooks.findIndex((outlook) => outlook.id === id);
 
     return index === -1 ? 'var(--color-fin-grey-400)' : colorOf(index);
 };
 
 /*
- * The projections adding and replacing apply to. They open as the ones the
+ * The outlooks adding and replacing apply to. They open as the ones the
  * report is already on — or the income and expenses as entered, for an
  * empty one — and are the user's to change from there.
  */
-const reportedOn = () => projections.value.map((projection) => projection.id)
-    .filter((id) => props.strategies.some((strategy) => strategy.projections.includes(id)));
+const reportedOn = () => choices.value.map((outlook) => outlook.id)
+    .filter((id) => props.strategies.some((strategy) => strategy.outlooks.includes(id)));
 
 const runOn = ref(reportedOn().length ? reportedOn() : [null]);
 
@@ -77,9 +77,9 @@ const toggleRunOn = (id) => {
     runOn.value = runOn.value.includes(id) ? runOn.value.filter((other) => other !== id) : [...runOn.value, id];
 };
 
-// A projection that has been removed can no longer be run on.
-watch(() => props.scenarios.map((scenario) => scenario.id).join(), () => {
-    runOn.value = runOn.value.filter((id) => projections.value.some((projection) => projection.id === id));
+// An outlook that has been removed can no longer be run on.
+watch(() => props.outlooks.map((outlook) => outlook.id).join(), () => {
+    runOn.value = runOn.value.filter((id) => choices.value.some((outlook) => outlook.id === id));
 });
 
 // The strategies picked, by id. Dropped when one is removed or filtered out
@@ -107,13 +107,13 @@ const onCardClick = (event, strategy) => {
     }
 };
 
-// How many columns so many strategies come to, on the projections chosen.
+// How many columns so many strategies come to, on the outlooks chosen.
 const columnsFor = (count) => count * runOn.value.length;
 const tooMany = (count) => columnsFor(count) > props.comparison.max;
 
 const whyNot = (count) => {
-    if (!runOn.value.length) return 'Choose a projection to run them on first.';
-    if (tooMany(count)) return `That is ${columnsFor(count)} columns, and the report takes ${props.comparison.max}. Pick fewer strategies or projections.`;
+    if (!runOn.value.length) return 'Choose an outlook to run them on first.';
+    if (tooMany(count)) return `That is ${columnsFor(count)} columns, and the report takes ${props.comparison.max}. Pick fewer strategies or outlooks.`;
 
     return '';
 };
@@ -121,8 +121,8 @@ const whyNot = (count) => {
 const replaceWith = (ids, what) => {
     if (!ids.length || whyNot(ids.length)) return;
 
-    if (!props.comparison.count || window.confirm(`Replace the report with ${what}, on ${runOn.value.length === 1 ? projectionName(runOn.value[0]) : `${runOn.value.length} projections`}? The ${props.comparison.count} in it now leave it; no strategy is removed.`)) {
-        router.put('/finance/retirement/report', { strategies: ids, projections: runOn.value }, {
+    if (!props.comparison.count || window.confirm(`Replace the report with ${what}, on ${runOn.value.length === 1 ? outlookName(runOn.value[0]) : `${runOn.value.length} outlooks`}? The ${props.comparison.count} in it now leave it; no strategy is removed.`)) {
+        router.put('/finance/retirement/report', { strategies: ids, outlooks: runOn.value }, {
             preserveScroll: true,
             onSuccess: () => { picked.value = []; },
         });
@@ -132,22 +132,22 @@ const replaceWith = (ids, what) => {
 const replaceWithFiltered = () => replaceWith(filtered.value.map((strategy) => strategy.id), `the ${filtered.value.length} shown`);
 const replaceWithPicked = () => replaceWith(picked.value, `the ${picked.value.length} picked`);
 
-// The projections chosen that a strategy is not yet reported on.
-const missing = (strategy) => runOn.value.filter((id) => !strategy.projections.includes(id));
+// The outlooks chosen that a strategy is not yet reported on.
+const missing = (strategy) => runOn.value.filter((id) => !strategy.outlooks.includes(id));
 
 const cannotAdd = (strategy) => {
-    if (!runOn.value.length) return 'Choose a projection to run it on first.';
-    if (!missing(strategy).length) return 'Already in the report on every projection chosen.';
+    if (!runOn.value.length) return 'Choose an outlook to run it on first.';
+    if (!missing(strategy).length) return 'Already in the report on every outlook chosen.';
     if (props.comparison.count + missing(strategy).length > props.comparison.max) return `The report takes ${props.comparison.max} columns. Take some out first.`;
 
     return '';
 };
 
-const add = (strategy) => router.post('/finance/retirement/report', { strategy_id: strategy.id, projections: missing(strategy) }, { preserveScroll: true });
+const add = (strategy) => router.post('/finance/retirement/report', { strategy_id: strategy.id, outlooks: missing(strategy) }, { preserveScroll: true });
 const duplicate = (strategy) => router.post(`/finance/retirement/strategies/${strategy.id}/duplicate`, {}, { preserveScroll: true });
 
 const remove = (strategy) => {
-    const columns = strategy.projections.length;
+    const columns = strategy.outlooks.length;
 
     if (window.confirm(`Remove ${strategy.label}?${columns ? ` It leaves the report too, where it is ${columns === 1 ? 'one column' : `${columns} columns`}.` : ''}`)) {
         router.delete(`/finance/retirement/strategies/${strategy.id}`, { preserveScroll: true });
@@ -180,16 +180,16 @@ const details = (strategy) => {
             <div>
                 <h2 class="text-sm font-semibold text-fin-black">Strategies <span class="font-normal text-fin-grey-500">· {{ strategies.length }} built · {{ comparison.count }} / {{ comparison.max }} columns in the report</span></h2>
                 <p class="mt-0.5 max-w-2xl text-xs text-fin-grey-500">
-                    A strategy is in the report once for each projection it is run on, and editing it changes every one. Only the report is run, so strategies kept out of it cost the page nothing. Tick cards, or Ctrl-click them, to pick several.
+                    A strategy is in the report once for each outlook it is run on, and editing it changes every one. Only the report is run, so strategies kept out of it cost the page nothing. Tick cards, or Ctrl-click them, to pick several.
                 </p>
 
-                <div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Projections to run on">
+                <div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Outlooks to run on">
                     <span class="mr-1 text-xs font-medium text-fin-grey-600">Run on</span>
-                    <button v-for="projection in projections" :key="projection.id ?? 'none'" type="button" class="fin-pill" :aria-pressed="runOn.includes(projection.id)" @click="toggleRunOn(projection.id)">
-                        <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: projectionColor(projection.id) }" aria-hidden="true" />
-                        {{ projection.name }}
+                    <button v-for="outlook in choices" :key="outlook.id ?? 'none'" type="button" class="fin-pill" :aria-pressed="runOn.includes(outlook.id)" @click="toggleRunOn(outlook.id)">
+                        <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: outlookColor(outlook.id) }" aria-hidden="true" />
+                        {{ outlook.name }}
                     </button>
-                    <button v-if="scenarios.length && runOn.length < projections.length" type="button" class="ml-1 text-xs text-fin-grey-600 underline hover:text-fin-black" @click="runOn = projections.map((projection) => projection.id)">All</button>
+                    <button v-if="outlooks.length && runOn.length < choices.length" type="button" class="ml-1 text-xs text-fin-grey-600 underline hover:text-fin-black" @click="runOn = choices.map((outlook) => outlook.id)">All</button>
                 </div>
 
                 <div class="mt-3 flex flex-wrap items-center gap-2">

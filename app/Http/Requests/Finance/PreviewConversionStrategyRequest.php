@@ -2,10 +2,10 @@
 
 namespace App\Http\Requests\Finance;
 
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 
 /**
- * A conversion strategy's settings, to be run on one projection without
+ * A conversion strategy's settings, to be run on one outlook without
  * being kept.
  */
 class PreviewConversionStrategyRequest extends SaveConversionStrategyRequest
@@ -19,9 +19,9 @@ class PreviewConversionStrategyRequest extends SaveConversionStrategyRequest
     {
         return [
             ...parent::rules(),
-            // The projection to run them on. Null, or left out, is the
+            // The outlook to run them on. Null, or left out, is the
             // income and expenses as entered.
-            'scenario_id' => ['nullable', 'integer', $this->owned(Scenario::class)],
+            'outlook_id' => ['nullable', 'integer', $this->owned(Outlook::class)],
         ];
     }
 }

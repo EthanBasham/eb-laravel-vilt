@@ -4,11 +4,11 @@ use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
-use App\Models\Finance\Position;
 use App\Models\Finance\MonteCarloRun;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
+use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioFlow;
 use App\Models\User;
 use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\ConversionMonteCarlo;
@@ -42,7 +42,7 @@ function conversionRetiree(float $brokerage = 2_000_000, float $spare = 1_000_00
 
 /**
  * A strategy's column of the report as the page receives it: its settings,
- * rows and summary, run on the projection given or on the flows as entered.
+ * rows and summary, run on the outlook given or on the flows as entered.
  *
  * `$rates` are the tab's own inflation and growth, which every strategy on it
  * is run at. Growth is held at nothing unless asked, so a figure can be
@@ -52,7 +52,7 @@ function conversionRetiree(float $brokerage = 2_000_000, float $spare = 1_000_00
  * @param  array{inflation_rate?: float|null, growth_rate?: float|null}  $rates
  * @return array<string, mixed>
  */
-function runStrategy(User $user, string $kind, array $settings = [], ?Scenario $on = null, array $rates = []): array
+function runStrategy(User $user, string $kind, array $settings = [], ?Outlook $on = null, array $rates = []): array
 {
     setConversionRates($user, ['growth_rate' => 0, ...$rates]);
 
@@ -819,18 +819,18 @@ it('works out the taxable savings\' yield from what they hold, and from the flee
 
 // What a strategy is run on
 
-it('builds on the projection its column names, and on the flows as entered when that names none', function () {
+it('builds on the outlook its column names, and on the flows as entered when that names none', function () {
     $user = conversionRetiree();
     $pension = Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 60_000, 'frequency' => 'annual']);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'name' => 'Optimistic']);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 100_000]]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Optimistic']);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 100_000]]);
 
-    $onScenario = runStrategy($user, 'none', on: $scenario);
+    $onOutlook = runStrategy($user, 'none', on: $outlook);
 
     expect(atAge(runStrategy($user, 'none'), 68)['bracket_income'])->toEqual(60_000)
-        ->and(atAge($onScenario, 68)['bracket_income'])->toEqual(100_000)
-        ->and(atAge($onScenario, 69)['bracket_income'])->toEqual(60_000)
-        ->and($onScenario['assumptions']['scenario_name'])->toBe('Optimistic');
+        ->and(atAge($onOutlook, 68)['bracket_income'])->toEqual(100_000)
+        ->and(atAge($onOutlook, 69)['bracket_income'])->toEqual(60_000)
+        ->and($onOutlook['assumptions']['outlook_name'])->toBe('Optimistic');
 });
 
 /**
@@ -847,12 +847,12 @@ it('grows an inflation-adjusted income at the tab\'s inflation', function () {
         ->and(atAge(['rows' => $plan['today']['rows']], 72)['income'])->toEqual(20_000);
 });
 
-it('takes its inflation rate from the tab, then the profile, whatever the projection', function () {
+it('takes its inflation rate from the tab, then the profile, whatever the outlook', function () {
     $user = conversionRetiree();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
 
-    expect(runStrategy($user, 'none', on: $scenario, rates: ['inflation_rate' => 4])['assumptions']['inflation_rate'])->toEqual(4)
-        ->and(runStrategy($user, 'none', on: $scenario)['assumptions']['inflation_rate'])->toEqual(0)
+    expect(runStrategy($user, 'none', on: $outlook, rates: ['inflation_rate' => 4])['assumptions']['inflation_rate'])->toEqual(4)
+        ->and(runStrategy($user, 'none', on: $outlook)['assumptions']['inflation_rate'])->toEqual(0)
         ->and(runStrategy($user, 'none')['assumptions']['inflation_rate'])->toEqual(0);
 });
 
@@ -950,36 +950,36 @@ it('says at what age the money runs out', function () {
         ->and(runStrategy(conversionRetiree(), 'none')['summary']['short_at_age'])->toBeNull();
 });
 
-it('runs one strategy on each projection it is reported on, as a column each', function () {
+it('runs one strategy on each outlook it is reported on, as a column each', function () {
     $user = conversionRetiree();
     $pension = Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 60_000, 'frequency' => 'annual']);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'name' => 'Optimistic']);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 100_000]]);
-    $strategy = ConversionStrategy::factory()->reported()->reported($scenario)->create(['user_id' => $user->id, 'name' => 'Leave it']);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Optimistic']);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 100_000]]);
+    $strategy = ConversionStrategy::factory()->reported()->reported($outlook)->create(['user_id' => $user->id, 'name' => 'Leave it']);
 
     $this->actingAs($user)->get(route('finance.retirement'))
         ->assertInertia(fn ($page) => $page
             ->has('report', 2)
             ->where('report.0.label', 'Leave it · As entered')
             ->where('report.0.strategy_id', $strategy->id)
-            ->where('report.0.scenario_id', null)
+            ->where('report.0.outlook_id', null)
             ->where('report.0.rows.0.bracket_income', 60_000)
             ->where('report.1.label', 'Leave it · Optimistic')
             ->where('report.1.strategy_id', $strategy->id)
-            ->where('report.1.scenario_id', $scenario->id)
+            ->where('report.1.outlook_id', $outlook->id)
             ->where('report.1.rows.0.bracket_income', 100_000)
             ->has('strategies', 1)
-            ->where('strategies.0.projections', [null, $scenario->id]));
+            ->where('strategies.0.outlooks', [null, $outlook->id]));
 });
 
-it('takes a strategy\'s column out of the report when its projection is removed, and keeps the strategy', function () {
+it('takes a strategy\'s column out of the report when its outlook is removed, and keeps the strategy', function () {
     $user = conversionRetiree();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
-    $strategy = ConversionStrategy::factory()->reported()->reported($scenario)->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    $strategy = ConversionStrategy::factory()->reported()->reported($outlook)->create(['user_id' => $user->id]);
 
-    $scenario->delete();
+    $outlook->delete();
 
-    expect($strategy->fresh()->reportEntries()->pluck('scenario_id')->all())->toBe([null]);
+    expect($strategy->fresh()->reportEntries()->pluck('outlook_id')->all())->toBe([null]);
 });
 
 // The page
@@ -1279,19 +1279,19 @@ it('previews what settings would convert each year, in today\'s dollars, without
         ->and(ConversionStrategy::query()->count())->toBe(0);
 });
 
-it('previews on the projection asked for', function () {
+it('previews on the outlook asked for', function () {
     $user = conversionRetiree(spare: 0);
     $pension = Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 20_000, 'frequency' => 'annual']);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 60_000]]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $pension->id, 'overrides' => [2026 => 60_000]]);
 
-    $converted = fn (?int $scenarioId): float => $this->actingAs($user)
-        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['tax_payment' => 'conversion', 'scenario_id' => $scenarioId]))
+    $converted = fn (?int $outlookId): float => $this->actingAs($user)
+        ->postJson(route('finance.retirement.strategies.preview'), strategyPayload(['tax_payment' => 'conversion', 'outlook_id' => $outlookId]))
         ->assertOk()
         ->json('rows.0.conversion');
 
-    // The same bracket has $40,000 less room in it on the projection.
-    expect($converted(null) - $converted($scenario->id))->toEqual(40_000);
+    // The same bracket has $40,000 less room in it on the outlook.
+    expect($converted(null) - $converted($outlook->id))->toEqual(40_000);
 });
 
 it('will not preview settings it could not save', function (array $overrides, string $field) {
@@ -1300,7 +1300,7 @@ it('will not preview settings it could not save', function (array $overrides, st
         ->assertJsonValidationErrors($field);
 })->with([
     'a kind it does not know' => [['kind' => 'backdoor'], 'kind'],
-    'someone else\'s projection' => [fn () => ['scenario_id' => Scenario::factory()->create()->id], 'scenario_id'],
+    'someone else\'s outlook' => [fn () => ['outlook_id' => Outlook::factory()->create()->id], 'outlook_id'],
     'a year gone by' => [['overrides' => [2025 => ['conversion' => 50_000]]], 'overrides'],
 ]);
 
@@ -1312,21 +1312,21 @@ it('asks a guest to sign in before previewing', function () {
 
 it('runs only what is in the report, and lists every strategy as settings alone', function () {
     $user = conversionRetiree();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'name' => 'Lean years']);
-    ConversionStrategy::factory()->reported($scenario)->ofKind('even')->create(['user_id' => $user->id, 'name' => 'Reported']);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Lean years']);
+    ConversionStrategy::factory()->reported($outlook)->ofKind('even')->create(['user_id' => $user->id, 'name' => 'Reported']);
     ConversionStrategy::factory()->ofKind('lump')->create(['user_id' => $user->id, 'name' => 'Waiting']);
 
     $this->actingAs($user)->get(route('finance.retirement'))
         ->assertInertia(fn ($page) => $page
             ->has('report', 1)
             ->where('report.0.name', 'Reported')
-            ->where('report.0.assumptions.scenario_name', 'Lean years')
+            ->where('report.0.assumptions.outlook_name', 'Lean years')
             ->has('report.0.rows')
             ->has('strategies', 2)
-            ->where('strategies.0.projections', [$scenario->id])
+            ->where('strategies.0.outlooks', [$outlook->id])
             ->where('strategies.1.name', 'Waiting')
             ->where('strategies.1.kind_label', 'One large conversion')
-            ->where('strategies.1.projections', [])
+            ->where('strategies.1.outlooks', [])
             ->missing('strategies.0.rows')
             ->missing('strategies.1.summary')
             ->where('comparison', ['count' => 1, 'default' => 6, 'max' => 12]));
@@ -1361,16 +1361,16 @@ it('leaves a strategy where it is in the report when it is edited', function () 
         ->and($strategy->reportEntries()->count())->toBe(1);
 });
 
-it('copies a strategy onto the same projections, and flashes the copy to be opened', function () {
+it('copies a strategy onto the same outlooks, and flashes the copy to be opened', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
-    $strategy = ConversionStrategy::factory()->reported()->reported($scenario)->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    $strategy = ConversionStrategy::factory()->reported()->reported($outlook)->create(['user_id' => $user->id]);
 
     $response = $this->actingAs($user)->post(route('finance.retirement.strategies.duplicate', $strategy));
 
     $copy = ConversionStrategy::query()->latest('id')->first();
     $response->assertSessionHas('copied', $copy->id);
-    expect($copy->reportEntries()->pluck('scenario_id')->all())->toBe([null, $scenario->id]);
+    expect($copy->reportEntries()->pluck('outlook_id')->all())->toBe([null, $outlook->id]);
 });
 
 it('copies a strategy into only as much of the report as there is room for', function () {
@@ -1386,14 +1386,14 @@ it('copies a strategy into only as much of the report as there is room for', fun
         ->and(ConversionStrategy::query()->onlyOwnedBy($user)->count())->toBe(13);
 });
 
-it('adds a strategy to the report on the projections named, once each', function () {
+it('adds a strategy to the report on the outlooks named, once each', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $strategy = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->post(route('finance.retirement.report.store'), ['strategy_id' => $strategy->id, 'projections' => [null, $scenario->id]])->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('finance.retirement.report.store'), ['strategy_id' => $strategy->id, 'outlooks' => [null, $outlook->id]])->assertSessionHasNoErrors();
 
-    expect($strategy->reportEntries()->pluck('scenario_id')->all())->toBe([null, $scenario->id]);
+    expect($strategy->reportEntries()->pluck('outlook_id')->all())->toBe([null, $outlook->id]);
 });
 
 it('will not add a thirteenth column to the report', function () {
@@ -1401,7 +1401,7 @@ it('will not add a thirteenth column to the report', function () {
     ConversionStrategy::factory()->count(12)->reported()->create(['user_id' => $user->id]);
     $strategy = ConversionStrategy::factory()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->post(route('finance.retirement.report.store'), ['strategy_id' => $strategy->id, 'projections' => [null]])
+    $this->actingAs($user)->post(route('finance.retirement.report.store'), ['strategy_id' => $strategy->id, 'outlooks' => [null]])
         ->assertSessionHas('error', 'No more than 12 can be in the report at once. Take some out first.');
 
     expect($strategy->reportEntries()->count())->toBe(0);
@@ -1414,19 +1414,19 @@ it('refuses to add to the report what is not the user\'s own', function (Closure
 
     expect(ConversionReportEntry::query()->count())->toBe(0);
 })->with([
-    'another user\'s strategy' => [fn () => ['strategy_id' => ConversionStrategy::factory()->create()->id, 'projections' => [null]], 'strategy_id'],
-    'another user\'s projection' => [fn (User $user) => ['strategy_id' => ConversionStrategy::factory()->create(['user_id' => $user->id])->id, 'projections' => [Scenario::factory()->create()->id]], 'projections.0'],
-    'no projection at all' => [fn (User $user) => ['strategy_id' => ConversionStrategy::factory()->create(['user_id' => $user->id])->id, 'projections' => []], 'projections'],
+    'another user\'s strategy' => [fn () => ['strategy_id' => ConversionStrategy::factory()->create()->id, 'outlooks' => [null]], 'strategy_id'],
+    'another user\'s outlook' => [fn (User $user) => ['strategy_id' => ConversionStrategy::factory()->create(['user_id' => $user->id])->id, 'outlooks' => [Outlook::factory()->create()->id]], 'outlooks.0'],
+    'no outlook at all' => [fn (User $user) => ['strategy_id' => ConversionStrategy::factory()->create(['user_id' => $user->id])->id, 'outlooks' => []], 'outlooks'],
 ]);
 
 it('takes one column out of the report and leaves its strategy and its other columns', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
-    $strategy = ConversionStrategy::factory()->reported()->reported($scenario)->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    $strategy = ConversionStrategy::factory()->reported()->reported($outlook)->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->delete(route('finance.retirement.report.destroy', $strategy->reportEntries()->whereNull('scenario_id')->sole()))->assertRedirect();
+    $this->actingAs($user)->delete(route('finance.retirement.report.destroy', $strategy->reportEntries()->whereNull('outlook_id')->sole()))->assertRedirect();
 
-    expect($strategy->fresh()->reportEntries()->pluck('scenario_id')->all())->toBe([$scenario->id]);
+    expect($strategy->fresh()->reportEntries()->pluck('outlook_id')->all())->toBe([$outlook->id]);
 });
 
 it('hides another user\'s column of the report behind a 404', function () {
@@ -1437,20 +1437,20 @@ it('hides another user\'s column of the report behind a 404', function () {
     expect($theirs->fresh())->not->toBeNull();
 });
 
-it('replaces the report with each strategy named on each projection named', function () {
+it('replaces the report with each strategy named on each outlook named', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $leaves = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
     [$first, $second] = ConversionStrategy::factory()->count(2)->create(['user_id' => $user->id])->all();
     $theirs = ConversionReportEntry::factory()->create();
 
-    $this->actingAs($user)->put(route('finance.retirement.report.replace'), ['strategies' => [$first->id, $second->id], 'projections' => [null, $scenario->id]])->assertSessionHasNoErrors();
+    $this->actingAs($user)->put(route('finance.retirement.report.replace'), ['strategies' => [$first->id, $second->id], 'outlooks' => [null, $outlook->id]])->assertSessionHasNoErrors();
 
-    expect(ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['conversion_strategy_id', 'scenario_id'])->all())->toBe([
-        ['conversion_strategy_id' => $first->id, 'scenario_id' => null],
-        ['conversion_strategy_id' => $second->id, 'scenario_id' => null],
-        ['conversion_strategy_id' => $first->id, 'scenario_id' => $scenario->id],
-        ['conversion_strategy_id' => $second->id, 'scenario_id' => $scenario->id],
+    expect(ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['conversion_strategy_id', 'outlook_id'])->all())->toBe([
+        ['conversion_strategy_id' => $first->id, 'outlook_id' => null],
+        ['conversion_strategy_id' => $second->id, 'outlook_id' => null],
+        ['conversion_strategy_id' => $first->id, 'outlook_id' => $outlook->id],
+        ['conversion_strategy_id' => $second->id, 'outlook_id' => $outlook->id],
     ])
         ->and($leaves->fresh())->not->toBeNull()
         // Another user's report is not theirs to empty.
@@ -1479,17 +1479,17 @@ it('refuses a report it cannot make', function (Closure $payload, string $field,
 
     expect(ConversionReportEntry::query()->onlyOwnedBy($user)->count())->toBe(1);
 })->with([
-    'of no strategy' => [fn () => ['strategies' => [], 'projections' => [null]], 'strategies', 'Pick at least one strategy for the report.'],
-    'on no projection' => [fn (User $user) => ['strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->pluck('id')->all(), 'projections' => []], 'projections', 'Pick at least one projection to run them on.'],
+    'of no strategy' => [fn () => ['strategies' => [], 'outlooks' => [null]], 'strategies', 'Pick at least one strategy for the report.'],
+    'on no outlook' => [fn (User $user) => ['strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->pluck('id')->all(), 'outlooks' => []], 'outlooks', 'Pick at least one outlook to run them on.'],
     'of more than twelve columns' => [
         fn (User $user) => [
             'strategies' => ConversionStrategy::factory()->count(7)->create(['user_id' => $user->id])->modelKeys(),
-            'projections' => [null, Scenario::factory()->create(['user_id' => $user->id])->id],
+            'outlooks' => [null, Outlook::factory()->create(['user_id' => $user->id])->id],
         ],
-        'strategies', 'No more than 12 can be in the report at once: 7 strategies on 2 projections is 14.',
+        'strategies', 'No more than 12 can be in the report at once: 7 strategies on 2 outlooks is 14.',
     ],
-    'of another user\'s strategy' => [fn () => ['strategies' => [ConversionStrategy::factory()->create()->id], 'projections' => [null]], 'strategies.0', 'The selected strategies.0 is invalid.'],
-    'on another user\'s projection' => [fn (User $user) => ['strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->pluck('id')->all(), 'projections' => [Scenario::factory()->create()->id]], 'projections.0', 'The selected projections.0 is invalid.'],
+    'of another user\'s strategy' => [fn () => ['strategies' => [ConversionStrategy::factory()->create()->id], 'outlooks' => [null]], 'strategies.0', 'The selected strategies.0 is invalid.'],
+    'on another user\'s outlook' => [fn (User $user) => ['strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->pluck('id')->all(), 'outlooks' => [Outlook::factory()->create()->id]], 'outlooks.0', 'The selected outlooks.0 is invalid.'],
 ]);
 
 // The CSV
@@ -1522,7 +1522,7 @@ it('downloads the report\'s yearly figures as a CSV, a line per column per year,
 
     expect($lines)->toHaveCount(count($page(0)) + count($page(1)))
         ->and($lines[0]['Strategy'])->toBe($report[0]['strategy_label'])
-        ->and($lines[0]['Projection'])->toBe('As entered')
+        ->and($lines[0]['Outlook'])->toBe('As entered')
         ->and((int) $lines[0]['Year'])->toBe($page(0)[0]['year'])
         ->and((float) $lines[0]['Total balance'])->toEqual($page(0)[0]['total_balance']);
 
@@ -1554,62 +1554,62 @@ it('puts only the user\'s own report in the CSV, and keeps a name from reading a
 
 // Starting with one of each kind
 
-it('puts one of each kind in the report on the projection named, each unnamed', function () {
+it('puts one of each kind in the report on the outlook named, each unnamed', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'name' => 'Lean years']);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Lean years']);
 
-    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['scenario_id' => $scenario->id])
+    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['outlook_id' => $outlook->id])
         ->assertSessionHas('success', 'One strategy of each kind is in the report on Lean years.');
 
     $made = ConversionStrategy::query()->onlyOwnedBy($user)->orderBy('id')->get();
     expect($made->pluck('kind')->all())->toBe(['none', 'lump', 'even', 'fixed', 'fill_bracket', 'fill_bracket_irmaa'])
         ->and($made->pluck('name')->unique()->all())->toBe([null])
         ->and($made->first()->label)->toBe('No conversion')
-        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('scenario_id')->all())->toBe(array_fill(0, 6, $scenario->id));
+        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('outlook_id')->all())->toBe(array_fill(0, 6, $outlook->id));
 });
 
-it('uses the starters already made when asked for them on another projection, and makes again only one that was changed', function () {
+it('uses the starters already made when asked for them on another outlook, and makes again only one that was changed', function () {
     $user = User::factory()->create();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $this->actingAs($user)->post(route('finance.retirement.strategies.starters'));
     ConversionReportEntry::query()->onlyOwnedBy($user)->delete();
     ConversionStrategy::query()->onlyOwnedBy($user)->where('kind', 'even')->sole()->update(['convert_from_age' => 70]);
 
-    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['scenario_id' => $scenario->id]);
+    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['outlook_id' => $outlook->id]);
 
     expect(ConversionStrategy::query()->onlyOwnedBy($user)->count())->toBe(7)
         ->and(ConversionStrategy::query()->onlyOwnedBy($user)->where('kind', 'even')->count())->toBe(2)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->count())->toBe(6);
 });
 
-it('puts the one set on every saved projection, filling the report to six and no further', function () {
+it('puts the one set on every saved outlook, filling the report to six and no further', function () {
     $user = User::factory()->create();
-    $first = Scenario::factory()->create(['user_id' => $user->id, 'name' => 'A cautious']);
-    Scenario::factory()->create(['user_id' => $user->id, 'name' => 'B hopeful']);
-    Scenario::factory()->create(['name' => 'Somebody else\'s']);
+    $first = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'A cautious']);
+    Outlook::factory()->create(['user_id' => $user->id, 'name' => 'B hopeful']);
+    Outlook::factory()->create(['name' => 'Somebody else\'s']);
 
-    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['every_projection' => true])
-        ->assertSessionHas('success', 'One strategy of each kind is ready. 6 of the 12 it comes to on each of your 2 projections joined the report, which fills no further by itself; add the rest from the strategies above it.');
+    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['every_outlook' => true])
+        ->assertSessionHas('success', 'One strategy of each kind is ready. 6 of the 12 it comes to on each of your 2 outlooks joined the report, which fills no further by itself; add the rest from the strategies above it.');
 
     expect(ConversionStrategy::query()->onlyOwnedBy($user)->count())->toBe(6)
-        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('scenario_id')->all())->toBe(array_fill(0, 6, $first->id));
+        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('outlook_id')->all())->toBe(array_fill(0, 6, $first->id));
 });
 
-it('puts the set on the income and expenses as entered when no projection is saved', function () {
+it('puts the set on the income and expenses as entered when no outlook is saved', function () {
     $user = User::factory()->create();
 
-    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['every_projection' => true])
+    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['every_outlook' => true])
         ->assertSessionHas('success', 'One strategy of each kind is in the report.');
 
     expect(ConversionStrategy::query()->onlyOwnedBy($user)->count())->toBe(6)
-        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('scenario_id')->all())->toBe(array_fill(0, 6, null));
+        ->and(ConversionReportEntry::query()->onlyOwnedBy($user)->pluck('outlook_id')->all())->toBe(array_fill(0, 6, null));
 });
 
-it('will not make a set on another user\'s projection', function () {
+it('will not make a set on another user\'s outlook', function () {
     $user = User::factory()->create();
 
-    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['scenario_id' => Scenario::factory()->create()->id])
-        ->assertSessionHasErrors('scenario_id');
+    $this->actingAs($user)->post(route('finance.retirement.strategies.starters'), ['outlook_id' => Outlook::factory()->create()->id])
+        ->assertSessionHasErrors('outlook_id');
 
     expect(ConversionStrategy::query()->count())->toBe(0);
 });

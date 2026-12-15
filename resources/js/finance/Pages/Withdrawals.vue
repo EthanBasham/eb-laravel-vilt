@@ -25,7 +25,7 @@ const props = defineProps({
     balances: Object,
     growth_rate: Number,
     // { inflation_rate, growth_rate }: the tab's own, which every strategy
-    // is run under. Null follows each strategy's projection's inflation, or
+    // is run under. Null follows each strategy's outlook's inflation, or
     // each bucket's own holdings' growth.
     rates: Object,
     tax_year: Number,
@@ -34,7 +34,7 @@ const props = defineProps({
     fill_rates: Array,
     default_percent: Number,
     default_spending_amount: Number,
-    scenarios: Array,
+    outlooks: Array,
     strategies: Array,
 });
 
@@ -87,7 +87,7 @@ const takes = (strategy) => {
 };
 
 const assumptions = (strategy) => [
-    strategy.assumptions.scenario_name ?? 'As entered',
+    strategy.assumptions.outlook_name ?? 'As entered',
     `${strategy.assumptions.inflation_rate}% inflation`,
     `${strategy.assumptions.growth_rate}% growth`,
 ].join(' · ');
@@ -125,7 +125,7 @@ const assumptions = (strategy) => [
                 There are no investable accounts in your fleet, so there is nothing to draw down and every strategy will come out the same.
             </p>
 
-            <EmptyState v-if="!strategies.length" title="No strategies yet" body="A strategy is an order to draw the accounts in, how much a retired year takes, and the projection it runs on. Build a few and they are set side by side.">
+            <EmptyState v-if="!strategies.length" title="No strategies yet" body="A strategy is an order to draw the accounts in, how much a retired year takes, and the outlook it runs on. Build a few and they are set side by side.">
                 <button type="button" class="fin-btn fin-btn-primary" @click="addStarters"><IconSparkles :size="16" /> Start with one for each order</button>
                 <button type="button" class="fin-btn fin-btn-quiet" @click="build"><IconPlus :size="16" /> Build one</button>
             </EmptyState>
@@ -251,7 +251,7 @@ const assumptions = (strategy) => [
         </div>
 
         <WithdrawalStrategyForm
-            :open="form.open" :strategy="form.strategy" :kinds="kinds" :spending-rules="spending_rules" :fill-rates="fill_rates" :scenarios="scenarios"
+            :open="form.open" :strategy="form.strategy" :kinds="kinds" :spending-rules="spending_rules" :fill-rates="fill_rates" :outlooks="outlooks"
             :balance="balances.total" :default-amount="default_spending_amount" :default-percent="default_percent" @close="form.open = false"
         />
     </FinShell>

@@ -4,10 +4,10 @@ namespace App\Http\Requests\Finance;
 
 use Illuminate\Validation\Validator;
 use App\Models\Finance\ConversionStrategy;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 
 /**
- * The whole Roth report, replaced: each strategy named on each projection
+ * The whole Roth report, replaced: each strategy named on each outlook
  * named, and nothing else.
  */
 class ReplaceReportRequest extends FinanceRequest
@@ -23,14 +23,14 @@ class ReplaceReportRequest extends FinanceRequest
             'strategies' => ['required', 'array', 'min:1'],
             'strategies.*' => ['integer', 'distinct', $this->owned(ConversionStrategy::class)],
             // Null is the income and expenses as entered.
-            'projections' => ['required', 'array', 'min:1'],
-            'projections.*' => ['nullable', 'integer', 'distinct', $this->owned(Scenario::class)],
+            'outlooks' => ['required', 'array', 'min:1'],
+            'outlooks.*' => ['nullable', 'integer', 'distinct', $this->owned(Outlook::class)],
         ];
     }
 
     /**
      * The report holds so many columns, and these are one for each strategy
-     * on each projection.
+     * on each outlook.
      *
      * @return array<int, callable>
      */
@@ -40,10 +40,10 @@ class ReplaceReportRequest extends FinanceRequest
             function (Validator $validator): void {
                 $most = (int) config('finance.conversion_comparison.max');
                 $strategies = count((array) $this->input('strategies'));
-                $projections = count((array) $this->input('projections'));
+                $outlooks = count((array) $this->input('outlooks'));
 
-                if ($strategies * $projections > $most) {
-                    $validator->errors()->add('strategies', "No more than {$most} can be in the report at once: {$strategies} strategies on {$projections} projections is ".$strategies * $projections.'.');
+                if ($strategies * $outlooks > $most) {
+                    $validator->errors()->add('strategies', "No more than {$most} can be in the report at once: {$strategies} strategies on {$outlooks} outlooks is ".$strategies * $outlooks.'.');
                 }
             },
         ];
@@ -58,7 +58,7 @@ class ReplaceReportRequest extends FinanceRequest
     {
         return [
             'strategies.required' => 'Pick at least one strategy for the report.',
-            'projections.required' => 'Pick at least one projection to run them on.',
+            'outlooks.required' => 'Pick at least one outlook to run them on.',
         ];
     }
 }

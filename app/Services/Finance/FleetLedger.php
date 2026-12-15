@@ -21,7 +21,7 @@ use App\Models\Finance\Transfer;
  *     could not pay is counted as `unfunded` rather than taken.
  *  4. The transfers run, in their order.
  *
- * A year-end pinned by a scenario then replaces whatever the year came to,
+ * A year-end pinned by an outlook then replaces whatever the year came to,
  * and the next year carries on from it.
  *
  * Simplifications, on purpose:
@@ -42,7 +42,7 @@ class FleetLedger
      * @param  list<int>  $years  The calendar years to walk, in order.
      * @param  list<array{account_id: int, direction: string, taxable_share: float, amounts: array<int, float>}>  $routed  Each flow that names an account, with what it comes to in each year.
      * @param  Collection<int, Transfer>  $transfers  In the order they run.
-     * @param  array<int, array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}>  $settings  A scenario's say, keyed by holding id.
+     * @param  array<int, array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}>  $settings  An outlook's say, keyed by holding id.
      * @param  array<int, float>  $taxRates  The share of a taxed income lost to tax in each year, 0–1.
      * @param  int|null  $retirementYear  Contributions to assets stop from this year.
      * @return array{opening: array{assets: float, liabilities: float, net_worth: float}, holdings: array<int, list<array<string, float|int|bool>>>, totals: list<array{year: int, assets: float, liabilities: float, net_worth: float, unfunded: float}>}

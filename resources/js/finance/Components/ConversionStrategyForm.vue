@@ -14,10 +14,10 @@ import { numberOrNull } from '../lib/input';
  * tab's, set beside the dollars switch, so every strategy assumes the same.
  *
  * Most fields may be left blank, and a blank is a real answer — "follow the
- * projection", "use the usual window" — so each shows what it falls back to
+ * outlook", "use the usual window" — so each shows what it falls back to
  * as its placeholder rather than making the fallback up as a value.
  *
- * A strategy does not name the projection it is run on: that is chosen where
+ * A strategy does not name the outlook it is run on: that is chosen where
  * it is put in the report, which is not this form's business.
  *
  * A strategy being edited can also be customised: the settings give way to
@@ -26,7 +26,7 @@ import { numberOrNull } from '../lib/input';
  * settings still decide every year left alone. The table is filled by asking
  * the server what the settings as they stand would do, each time a year is
  * changed, so the years after it follow. The years set belong to the
- * strategy, so they hold on every projection; the table shows them on one at
+ * strategy, so they hold on every outlook; the table shows them on one at
  * a time.
  */
 const props = defineProps({
@@ -39,7 +39,7 @@ const props = defineProps({
     taxPayments: { type: Object, required: true },
     // The ages each kind runs at when its own are blank: { even: [68, 72] }.
     defaults: { type: Object, required: true },
-    scenarios: { type: Array, required: true },
+    outlooks: { type: Array, required: true },
     profile: { type: Object, required: true },
     // What a new strategy's heir is taken to earn.
     heirIncome: { type: Number, required: true },
@@ -79,11 +79,11 @@ const customizing = ref(false);
 const years = ref([]);
 const preview = useHttp({});
 
-// The projection the table shows the years on. Null is the income and
+// The outlook the table shows the years on. Null is the income and
 // expenses as entered.
 const previewOn = ref(null);
 
-preview.transform(() => ({ ...sent(form.data()), scenario_id: previewOn.value }));
+preview.transform(() => ({ ...sent(form.data()), outlook_id: previewOn.value }));
 
 const customized = computed(() => Object.keys(form.overrides).length);
 
@@ -141,8 +141,8 @@ watch(() => props.open, (open) => {
     // A copy, so that a year set here and then cancelled is not left on the
     // page's own strategy.
     form.overrides = Object.fromEntries(Object.entries(props.strategy?.overrides ?? {}).map(([year, row]) => [year, { ...row }]));
-    // The first projection it is reported on, if it is on any.
-    previewOn.value = props.strategy?.projections[0] ?? null;
+    // The first outlook it is reported on, if it is on any.
+    previewOn.value = props.strategy?.outlooks[0] ?? null;
 
 }, { immediate: true });
 
@@ -162,8 +162,8 @@ const onKindChange = () => {
     }
 };
 
-// The projections to choose from: none first, then as listed.
-const projections = computed(() => [{ id: null, name: 'No projection' }, ...props.scenarios]);
+// The outlooks to choose from: none first, then as listed.
+const choices = computed(() => [{ id: null, name: 'As entered' }, ...props.outlooks]);
 
 // What an unnamed strategy is shown as: its kind.
 const unnamed = computed(() => `${kind.value.label}${customized.value ? ' [C]' : ''}`);
@@ -197,10 +197,10 @@ const save = () => {
                     {{ overridesError || 'These settings cannot be run as they stand. Go back to the settings and correct them.' }}
                 </p>
 
-                <label v-if="scenarios.length" class="flex items-center gap-2 text-xs font-medium text-fin-grey-600">
+                <label v-if="outlooks.length" class="flex items-center gap-2 text-xs font-medium text-fin-grey-600">
                     Shown on
                     <select v-model="previewOn" class="!w-56" @change="refresh">
-                        <option v-for="projection in projections" :key="projection.id ?? 'none'" :value="projection.id">{{ projection.name }}</option>
+                        <option v-for="outlook in choices" :key="outlook.id ?? 'none'" :value="outlook.id">{{ outlook.name }}</option>
                     </select>
                 </label>
 
@@ -247,7 +247,7 @@ const save = () => {
                 </div>
 
                 <div class="flex items-start justify-between gap-3">
-                    <p class="text-xs text-fin-grey-500">In today's dollars. A blank field follows the strategy and shows what it comes to; an amount typed in sets that year by hand, whatever its age range{{ scenarios.length ? ', on every projection the strategy is run on' : '' }}. The years after it are worked out again each time.</p>
+                    <p class="text-xs text-fin-grey-500">In today's dollars. A blank field follows the strategy and shows what it comes to; an amount typed in sets that year by hand, whatever its age range{{ outlooks.length ? ', on every outlook the strategy is run on' : '' }}. The years after it are worked out again each time.</p>
                     <button v-if="customized" type="button" class="fin-btn fin-btn-quiet shrink-0" @click="unpinAll">Clear all</button>
                 </div>
             </div>

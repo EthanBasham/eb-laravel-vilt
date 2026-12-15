@@ -54,7 +54,7 @@ it('pays a liability down to nothing and no further', function () {
 });
 
 /**
- * The scenario lines are about market returns. A house and a mortgage should
+ * The outlook lines are about market returns. A house and a mortgage should
  * sit still while the brokerage account moves.
  */
 it('shifts the rate of investable assets only', function () {

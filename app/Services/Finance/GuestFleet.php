@@ -9,7 +9,7 @@ use App\Models\User;
  * Copies one user's fleet over another's — the owner's onto the guest
  * account — with every amount scaled and nothing left that names anybody.
  *
- * Names become generic ("Roth IRA", "W-2 salary", "Scenario 2"), and
+ * Names become generic ("Roth IRA", "W-2 salary", "Outlook 2"), and
  * institutions, notes and descriptions are dropped. Rates, ages, dates and
  * settings come across as they are, so the guest's tools reach the same
  * conclusions at a bigger size.
@@ -54,13 +54,13 @@ class GuestFleet
             $this->copyActuals($source, $guest, $flows);
             $this->copyTransfers($source, $guest, $holdings);
 
-            $scenarios = $this->copyScenarios($source, $guest);
-            $this->copyScenarioAdjustments($scenarios, $flows, $holdings);
+            $outlooks = $this->copyOutlooks($source, $guest);
+            $this->copyOutlookAdjustments($outlooks, $flows, $holdings);
 
             $this->copySocialSecurityStrategies($source, $guest);
-            $this->copyWithdrawalStrategies($source, $guest, $scenarios);
+            $this->copyWithdrawalStrategies($source, $guest, $outlooks);
             $strategies = $this->copyConversionStrategies($source, $guest);
-            $this->copyConversionReport($source, $guest, $strategies, $scenarios);
+            $this->copyConversionReport($source, $guest, $strategies, $outlooks);
             $this->copyMonteCarloRun($source, $guest);
             $this->copySnapshots($source, $guest);
         });
@@ -227,15 +227,15 @@ class GuestFleet
     /**
      * @return array<int, int> New id by old.
      */
-    private function copyScenarios(User $source, User $guest): array
+    private function copyOutlooks(User $source, User $guest): array
     {
         $ids = [];
 
-        foreach ($this->rowsOf('fin_scenarios', 'user_id', [$source->id]) as $row) {
-            $ids[$row['id']] = $this->insert('fin_scenarios', [
+        foreach ($this->rowsOf('fin_outlooks', 'user_id', [$source->id]) as $row) {
+            $ids[$row['id']] = $this->insert('fin_outlooks', [
                 ...$row,
                 'user_id' => $guest->id,
-                'name' => $this->numbered('scenarios', 'Scenario', always: true),
+                'name' => $this->numbered('outlooks', 'Outlook', always: true),
                 'description' => null,
             ]);
         }
@@ -244,25 +244,25 @@ class GuestFleet
     }
 
     /**
-     * @param  array<int, int>  $scenarios
+     * @param  array<int, int>  $outlooks
      * @param  array<int, int>  $flows
      * @param  array<int, int>  $holdings
      */
-    private function copyScenarioAdjustments(array $scenarios, array $flows, array $holdings): void
+    private function copyOutlookAdjustments(array $outlooks, array $flows, array $holdings): void
     {
-        foreach ($this->rowsOf('fin_scenario_flows', 'scenario_id', array_keys($scenarios)) as $row) {
-            $this->insert('fin_scenario_flows', [
+        foreach ($this->rowsOf('fin_outlook_flows', 'outlook_id', array_keys($outlooks)) as $row) {
+            $this->insert('fin_outlook_flows', [
                 ...$row,
-                'scenario_id' => $scenarios[$row['scenario_id']],
+                'outlook_id' => $outlooks[$row['outlook_id']],
                 'flow_id' => $flows[$row['flow_id']],
                 'overrides' => $this->moneyList($row['overrides']),
             ]);
         }
 
-        foreach ($this->rowsOf('fin_scenario_holdings', 'scenario_id', array_keys($scenarios)) as $row) {
-            $this->insert('fin_scenario_holdings', [
+        foreach ($this->rowsOf('fin_outlook_holdings', 'outlook_id', array_keys($outlooks)) as $row) {
+            $this->insert('fin_outlook_holdings', [
                 ...$row,
-                'scenario_id' => $scenarios[$row['scenario_id']],
+                'outlook_id' => $outlooks[$row['outlook_id']],
                 'holding_id' => $holdings[$row['holding_id']],
                 'monthly_contribution' => $this->money($row['monthly_contribution']),
                 'overrides' => $this->moneyList($row['overrides']),
@@ -282,15 +282,15 @@ class GuestFleet
     }
 
     /**
-     * @param  array<int, int>  $scenarios
+     * @param  array<int, int>  $outlooks
      */
-    private function copyWithdrawalStrategies(User $source, User $guest, array $scenarios): void
+    private function copyWithdrawalStrategies(User $source, User $guest, array $outlooks): void
     {
         foreach ($this->rowsOf('fin_withdrawal_strategies', 'user_id', [$source->id]) as $row) {
             $this->insert('fin_withdrawal_strategies', [
                 ...$row,
                 'user_id' => $guest->id,
-                'scenario_id' => $this->mapped($scenarios, $row['scenario_id']),
+                'outlook_id' => $this->mapped($outlooks, $row['outlook_id']),
                 'name' => $this->numbered('withdrawals', config("finance.withdrawal_strategies.{$row['kind']}.label") ?? 'Strategy'),
                 'spending_amount' => $this->money($row['spending_amount']),
             ]);
@@ -321,16 +321,16 @@ class GuestFleet
 
     /**
      * @param  array<int, int>  $strategies
-     * @param  array<int, int>  $scenarios
+     * @param  array<int, int>  $outlooks
      */
-    private function copyConversionReport(User $source, User $guest, array $strategies, array $scenarios): void
+    private function copyConversionReport(User $source, User $guest, array $strategies, array $outlooks): void
     {
         foreach ($this->rowsOf('fin_conversion_report_entries', 'user_id', [$source->id]) as $row) {
             $this->insert('fin_conversion_report_entries', [
                 ...$row,
                 'user_id' => $guest->id,
                 'conversion_strategy_id' => $strategies[$row['conversion_strategy_id']],
-                'scenario_id' => $this->mapped($scenarios, $row['scenario_id']),
+                'outlook_id' => $this->mapped($outlooks, $row['outlook_id']),
             ]);
         }
     }
@@ -412,7 +412,7 @@ class GuestFleet
     }
 
     /**
-     * A JSON list or map of amounts — a scenario's pinned years, a snapshot's
+     * A JSON list or map of amounts — an outlook's pinned years, a snapshot's
      * projection — with each one scaled.
      */
     private function moneyList(?string $json): ?string

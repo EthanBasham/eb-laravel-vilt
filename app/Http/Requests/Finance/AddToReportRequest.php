@@ -3,10 +3,10 @@
 namespace App\Http\Requests\Finance;
 
 use App\Models\Finance\ConversionStrategy;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 
 /**
- * One strategy, put in the Roth report on the projections named.
+ * One strategy, put in the Roth report on the outlooks named.
  */
 class AddToReportRequest extends FinanceRequest
 {
@@ -20,8 +20,8 @@ class AddToReportRequest extends FinanceRequest
         return [
             'strategy_id' => ['required', 'integer', $this->owned(ConversionStrategy::class)],
             // Null is the income and expenses as entered.
-            'projections' => ['required', 'array', 'min:1'],
-            'projections.*' => ['nullable', 'integer', 'distinct', $this->owned(Scenario::class)],
+            'outlooks' => ['required', 'array', 'min:1'],
+            'outlooks.*' => ['nullable', 'integer', 'distinct', $this->owned(Outlook::class)],
         ];
     }
 }

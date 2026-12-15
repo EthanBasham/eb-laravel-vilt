@@ -12,7 +12,7 @@ use Random\Engine\Mt19937;
 use Random\Randomizer;
 
 /**
- * The Roth report's columns — each a conversion strategy on a projection —
+ * The Roth report's columns — each a conversion strategy on an outlook —
  * run through many random markets instead of one steady one: how often each
  * lasts, and the spread of what it leaves.
  *
@@ -155,8 +155,8 @@ class ConversionMonteCarlo
      * Every column of the report through the same markets, keyed by entry id.
      *
      * "Beats no conversion" is measured against the first column on the same
-     * projection whose strategy does not convert, if there is one: against
-     * another projection's it would measure the projection, not the strategy.
+     * outlook whose strategy does not convert, if there is one: against
+     * another outlook's it would measure the outlook, not the strategy.
      *
      * @param  array{world: array<string, mixed>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context
      * @return array{runs: int, strategies: array<int, array<string, mixed>>}
@@ -182,7 +182,7 @@ class ConversionMonteCarlo
 
                 // In today's dollars: each market has its own inflation, so
                 // only one year's prices let them be ranked against each other.
-                ['rows' => $rows, 'summary' => $summary] = $this->board->simulate($entry->strategy, $world, $years[$entry->id], $path, inTodaysDollars: true, scenario: $entry->scenario);
+                ['rows' => $rows, 'summary' => $summary] = $this->board->simulate($entry->strategy, $world, $years[$entry->id], $path, inTodaysDollars: true, outlook: $entry->outlook);
 
                 // Only the figures describe() reads: a full summary for every
                 // run of every column is hundreds of megabytes at the most
@@ -199,7 +199,7 @@ class ConversionMonteCarlo
         return [
             'runs' => $settings->runs,
             'strategies' => $entries->mapWithKeys(function (ConversionReportEntry $entry) use ($entries, $outcomes, $ages): array {
-                $baseline = $entries->first(fn (ConversionReportEntry $other): bool => $other->strategy->kind === 'none' && $other->scenario_id === $entry->scenario_id);
+                $baseline = $entries->first(fn (ConversionReportEntry $other): bool => $other->strategy->kind === 'none' && $other->outlook_id === $entry->outlook_id);
 
                 return [$entry->id => $this->describe($outcomes[$entry->id], $baseline === null || $baseline->is($entry) ? null : $outcomes[$baseline->id], $ages)];
             })->all(),
@@ -210,7 +210,7 @@ class ConversionMonteCarlo
      * One strategy's runs, reduced to what the page shows.
      *
      * @param  list<array{summary: array<string, mixed>, balances: list<float>}>  $runs
-     * @param  list<array{summary: array<string, mixed>, balances: list<float>}>|null  $baseline  The runs of not converting on the same projection, market for market.
+     * @param  list<array{summary: array<string, mixed>, balances: list<float>}>|null  $baseline  The runs of not converting on the same outlook, market for market.
      * @param  list<int>  $ages
      * @return array<string, mixed>
      */
@@ -235,7 +235,7 @@ class ConversionMonteCarlo
             'typical_short_age' => $shortAges === [] ? null : (int) round($this->percentile(array_values($shortAges), 50)),
             'beats_baseline' => $drawn['beats'],
             // Null for not converting itself, and for a column whose
-            // projection has no no-conversion column to set it against.
+            // outlook has no no-conversion column to set it against.
             'versus_baseline' => $drawn['versus'],
             'beats_baseline_stepped_up' => $held['beats'],
             'versus_baseline_stepped_up' => $held['versus'],
@@ -351,7 +351,7 @@ class ConversionMonteCarlo
 
     /**
      * A fingerprint of everything a run reads: the settings, the household,
-     * the report's columns and their projections. Stored results whose
+     * the report's columns and their outlooks. Stored results whose
      * fingerprint no longer matches are out of date.
      *
      * @param  array{world: array<string, mixed>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context

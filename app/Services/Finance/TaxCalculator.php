@@ -224,7 +224,7 @@ class TaxCalculator
      * How much of some taxed incomes is of the kinds a state may exclude,
      * for flowTaxFor()'s `$kinds`: Social Security, and pensions.
      *
-     * @param  iterable<Flow|array<string, mixed>>  $incomes  Flows, or ScenarioBoard rows.
+     * @param  iterable<Flow|array<string, mixed>>  $incomes  Flows, or OutlookBoard rows.
      * @param  Closure(mixed): float  $taxedAmount  What one of them comes to, taxed part only.
      * @return array{social_security: float, retirement: float}
      */

@@ -15,7 +15,7 @@ const props = defineProps({
     horizon: Object,
     has_flows: Boolean,
     baseline: Object,
-    scenarios: Array,
+    outlooks: Array,
 });
 
 const dialog = ref(null);
@@ -23,8 +23,8 @@ const open = ref(false);
 const editing = ref(null);
 const form = useForm({ name: '', description: '' });
 
-const show = (scenario = null) => {
-    editing.value = scenario;
+const show = (outlook = null) => {
+    editing.value = outlook;
     open.value = true;
 };
 
@@ -47,17 +47,17 @@ const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
     if (editing.value) {
-        form.patch(`/finance/scenarios/${editing.value.id}`, options);
+        form.patch(`/finance/outlooks/${editing.value.id}`, options);
     } else {
-        form.post('/finance/scenarios', options);
+        form.post('/finance/outlooks', options);
     }
 };
 
-const duplicate = (scenario) => router.post(`/finance/scenarios/${scenario.id}/duplicate`);
+const duplicate = (outlook) => router.post(`/finance/outlooks/${outlook.id}/duplicate`);
 
-const remove = (scenario) => {
-    if (window.confirm(`Remove ${scenario.name}? Your incomes and expenses are not touched.`)) {
-        router.delete(`/finance/scenarios/${scenario.id}`, { preserveScroll: true });
+const remove = (outlook) => {
+    if (window.confirm(`Remove ${outlook.name}? Your incomes and expenses are not touched.`)) {
+        router.delete(`/finance/outlooks/${outlook.id}`, { preserveScroll: true });
     }
 };
 
@@ -70,22 +70,22 @@ const yearAndAge = (year) => (year in ages.value ? `${year} (${ages.value[year]}
 
 const net = (totals) => totals.map((year) => ({ x: year.year, y: year.net }));
 
-// What is left each year: the baseline dashed, a line per scenario over it.
+// What is left each year: the baseline dashed, a line per outlook over it.
 const lines = computed(() => [
     { label: 'Nothing adjusted', color: 'var(--color-fin-grey-400)', dashed: true, points: net(props.baseline.totals) },
-    ...props.scenarios.map((scenario, index) => ({ label: scenario.name, color: colorOf(index), points: net(scenario.totals) })),
+    ...props.outlooks.map((outlook, index) => ({ label: outlook.name, color: colorOf(index), points: net(outlook.totals) })),
 ]);
 </script>
 
 <template>
-    <FinShell title="Projections" :subtitle="`Different futures for the same incomes and expenses, from ${horizon.from} to ${horizon.to}: give each a rate of its own, then move individual years by hand.`">
+    <FinShell title="Outlooks" :subtitle="`What you assume about the future — optimistic, pessimistic, realistic — for the same incomes and expenses, from ${horizon.from} to ${horizon.to}. Give each a rate of its own, then move individual years by hand.`">
         <div class="flex flex-col gap-5">
             <p v-if="!has_flows" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
-                There are no incomes or expenses to project yet. <Link href="/finance/cashflow" class="font-medium underline">Add some</Link> and every projection picks them up.
+                There are no incomes or expenses to project yet. <Link href="/finance/cashflow" class="font-medium underline">Add some</Link> and every outlook picks them up.
             </p>
 
-            <EmptyState v-if="!scenarios.length" title="No projections yet" body="Start with one — Optimistic, say, with raises every year — then copy it and change what differs.">
-                <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Add a projection</button>
+            <EmptyState v-if="!outlooks.length" title="No outlooks yet" body="Start with one — Optimistic, say, with raises every year — then copy it and change what differs.">
+                <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Add an outlook</button>
             </EmptyState>
 
             <template v-else>
@@ -93,9 +93,9 @@ const lines = computed(() => [
                     <LineChart :series="lines" :height="260" :x-ticks="6" :format-x="yearAndAge" zero-bands />
                 </Card>
 
-                <Card title="Projections" :subtitle="`Over the whole plan, ${horizon.from}–${horizon.to}. Left over is income less tax and expenses.`" flush>
+                <Card title="Outlooks" :subtitle="`Over the whole plan, ${horizon.from}–${horizon.to}. Left over is income less tax and expenses.`" flush>
                     <template #actions>
-                        <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Projection</button>
+                        <button type="button" class="fin-btn fin-btn-primary" @click="show()"><IconPlus :size="16" /> Outlook</button>
                     </template>
 
                     <div class="overflow-x-auto">
@@ -110,36 +110,36 @@ const lines = computed(() => [
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="(scenario, index) in scenarios" :key="scenario.id" class="border-b border-fin-grey-100 align-middle last:border-0 hover:bg-fin-cream-50">
+                                <tr v-for="(outlook, index) in outlooks" :key="outlook.id" class="border-b border-fin-grey-100 align-middle last:border-0 hover:bg-fin-cream-50">
                                     <td class="px-5 py-3">
-                                        <Link :href="`/finance/scenarios/${scenario.id}`" class="flex items-center gap-2 font-medium text-fin-black hover:underline">
+                                        <Link :href="`/finance/outlooks/${outlook.id}`" class="flex items-center gap-2 font-medium text-fin-black hover:underline">
                                             <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorOf(index) }" aria-hidden="true" />
-                                            {{ scenario.name }}
+                                            {{ outlook.name }}
                                         </Link>
                                         <span class="mt-0.5 block pl-[1.125rem] text-xs text-fin-grey-500">
-                                            {{ scenario.description || (scenario.adjusted_count ? '' : 'Nothing adjusted yet.') }}
-                                            <template v-if="scenario.adjusted_count">{{ scenario.description ? ' · ' : '' }}{{ scenario.adjusted_count }} adjusted</template>
+                                            {{ outlook.description || (outlook.adjusted_count ? '' : 'Nothing adjusted yet.') }}
+                                            <template v-if="outlook.adjusted_count">{{ outlook.description ? ' · ' : '' }}{{ outlook.adjusted_count }} adjusted</template>
                                         </span>
                                     </td>
-                                    <td class="px-3 py-3 text-right font-medium" :class="scenario.net_vs_baseline >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'" :title="moneySigned(scenario.net_vs_baseline)">
-                                        {{ scenario.net_vs_baseline === 0 ? '—' : moneyBriefSigned(scenario.net_vs_baseline) }}
+                                    <td class="px-3 py-3 text-right font-medium" :class="outlook.net_vs_baseline >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'" :title="moneySigned(outlook.net_vs_baseline)">
+                                        {{ outlook.net_vs_baseline === 0 ? '—' : moneyBriefSigned(outlook.net_vs_baseline) }}
                                     </td>
                                     <td class="whitespace-nowrap px-3 py-3 text-fin-grey-500">
-                                        <template v-if="scenario.left_over">
-                                            <span :class="tone(scenario.left_over.total)" :title="money(scenario.left_over.total)">{{ moneyBrief(scenario.left_over.total) }}</span>
-                                            [<span :class="tone(scenario.left_over.min.amount)" :title="money(scenario.left_over.min.amount)">{{ moneyBrief(scenario.left_over.min.amount) }}</span> ({{ scenario.left_over.min.year }})
+                                        <template v-if="outlook.left_over">
+                                            <span :class="tone(outlook.left_over.total)" :title="money(outlook.left_over.total)">{{ moneyBrief(outlook.left_over.total) }}</span>
+                                            [<span :class="tone(outlook.left_over.min.amount)" :title="money(outlook.left_over.min.amount)">{{ moneyBrief(outlook.left_over.min.amount) }}</span> ({{ outlook.left_over.min.year }})
                                             &mdash;
-                                            <span :class="tone(scenario.left_over.max.amount)" :title="money(scenario.left_over.max.amount)">{{ moneyBrief(scenario.left_over.max.amount) }}</span> ({{ scenario.left_over.max.year }})]
+                                            <span :class="tone(outlook.left_over.max.amount)" :title="money(outlook.left_over.max.amount)">{{ moneyBrief(outlook.left_over.max.amount) }}</span> ({{ outlook.left_over.max.year }})]
                                         </template>
                                         <template v-else>—</template>
                                     </td>
                                     <td class="px-3 py-2">
-                                        <CashflowSparkline v-if="scenario.totals.length" :totals="scenario.totals" />
+                                        <CashflowSparkline v-if="outlook.totals.length" :totals="outlook.totals" />
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-3 text-right">
-                                        <button type="button" class="fin-icon-btn" :aria-label="`Rename ${scenario.name}`" @click="show(scenario)"><IconPencil :size="16" /></button>
-                                        <button type="button" class="fin-icon-btn" :aria-label="`Copy ${scenario.name}`" @click="duplicate(scenario)"><IconCopy :size="16" /></button>
-                                        <button type="button" class="fin-icon-btn" :aria-label="`Remove ${scenario.name}`" @click="remove(scenario)"><IconTrash :size="16" /></button>
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Rename ${outlook.name}`" @click="show(outlook)"><IconPencil :size="16" /></button>
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Copy ${outlook.name}`" @click="duplicate(outlook)"><IconCopy :size="16" /></button>
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Remove ${outlook.name}`" @click="remove(outlook)"><IconTrash :size="16" /></button>
                                     </td>
                                 </tr>
                             </tbody>
@@ -149,7 +149,7 @@ const lines = computed(() => [
             </template>
         </div>
 
-        <FinDialog ref="dialog" :open="open" :title="editing ? `Rename ${editing.name}` : 'Add a projection'" @close="open = false">
+        <FinDialog ref="dialog" :open="open" :title="editing ? `Rename ${editing.name}` : 'Add an outlook'" @close="open = false">
             <form class="flex flex-col gap-4" @submit.prevent="save">
                 <Field label="Name" :error="form.errors.name">
                     <input v-model="form.name" type="text" required maxlength="80" placeholder="e.g. Optimistic">
@@ -160,7 +160,7 @@ const lines = computed(() => [
 
                 <div class="mt-2 flex justify-end gap-2">
                     <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
-                    <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ editing ? 'Save changes' : 'Add projection' }}</button>
+                    <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ editing ? 'Save changes' : 'Add outlook' }}</button>
                 </div>
             </form>
         </FinDialog>

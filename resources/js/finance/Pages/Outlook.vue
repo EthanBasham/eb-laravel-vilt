@@ -6,14 +6,14 @@ import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
-import ScenarioFlowGroup from '../Components/ScenarioFlowGroup.vue';
-import ScenarioFlowRow from '../Components/ScenarioFlowRow.vue';
-import ScenarioHoldingRow from '../Components/ScenarioHoldingRow.vue';
+import OutlookFlowGroup from '../Components/OutlookFlowGroup.vue';
+import OutlookFlowRow from '../Components/OutlookFlowRow.vue';
+import OutlookHoldingRow from '../Components/OutlookHoldingRow.vue';
 import StatTile from '../Components/StatTile.vue';
 import { chartColors, money, moneyBrief, moneyBriefSigned, moneySigned, signTone } from '../lib/format';
 
 const props = defineProps({
-    scenario: Object,
+    outlook: Object,
     horizon: Object,
     income: Array,
     expenses: Array,
@@ -73,17 +73,17 @@ const bulk = reactive({ income: null, expense: null });
 const applyRate = (direction) => {
     if (bulk[direction] === null || bulk[direction] === '') return;
 
-    router.put(`/finance/scenarios/${props.scenario.id}/rates`, { direction, annual_growth_rate: bulk[direction] }, { preserveScroll: true, preserveState: true });
+    router.put(`/finance/outlooks/${props.outlook.id}/rates`, { direction, annual_growth_rate: bulk[direction] }, { preserveScroll: true, preserveState: true });
 };
 </script>
 
 <template>
-    <FinShell :title="scenario.name" :subtitle="scenario.description || `Every income, expense, asset and debt from ${horizon.from} to ${horizon.to}, the year you plan to. Open one to set how it moves.`">
+    <FinShell :title="outlook.name" :subtitle="outlook.description || `Every income, expense, asset and debt from ${horizon.from} to ${horizon.to}, the year you plan to. Open one to set how it moves.`">
         <template #actions>
-            <Link href="/finance/scenarios" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> All scenarios</Link>
+            <Link href="/finance/outlooks" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> All outlooks</Link>
         </template>
 
-        <EmptyState v-if="!income.length && !expenses.length && !hasHoldings" title="Nothing to project yet" body="A scenario adjusts the incomes, expenses, assets and debts you have entered. Add a few and they will appear here.">
+        <EmptyState v-if="!income.length && !expenses.length && !hasHoldings" title="Nothing to project yet" body="An outlook adjusts the incomes, expenses, assets and debts you have entered. Add a few and they will appear here.">
             <Link href="/finance/cashflow" class="fin-btn fin-btn-primary">Go to Income &amp; expenses</Link>
             <Link href="/finance/fleet" class="fin-btn fin-btn-quiet">Go to the fleet</Link>
         </EmptyState>
@@ -172,8 +172,8 @@ const applyRate = (direction) => {
                 <p v-if="!group.flows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">No {{ group.noun }} {{ armadaFilter === undefined ? 'yet' : 'in this armada' }}.</p>
 
                 <template v-for="flow in group.flows" :key="flow.id">
-                    <ScenarioFlowGroup v-if="flow.is_group" :flow="flow" :scenario-id="scenario.id" :retirement-year="horizon.retirement_year" :color="group.color" />
-                    <ScenarioFlowRow v-else :flow="flow" :scenario-id="scenario.id" :retirement-year="horizon.retirement_year" :color="group.color" />
+                    <OutlookFlowGroup v-if="flow.is_group" :flow="flow" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="group.color" />
+                    <OutlookFlowRow v-else :flow="flow" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="group.color" />
                 </template>
             </Card>
 
@@ -181,9 +181,9 @@ const applyRate = (direction) => {
                 <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.subtitle" flush>
                     <p v-if="!side.holdings.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">{{ side.empty }}</p>
 
-                    <ScenarioHoldingRow
+                    <OutlookHoldingRow
                         v-for="holding in side.holdings" :key="holding.id"
-                        :holding="holding" :scenario-id="scenario.id" :retirement-year="horizon.retirement_year" :color="side.color"
+                        :holding="holding" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="side.color"
                     />
                 </Card>
             </template>

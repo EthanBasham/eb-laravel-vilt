@@ -12,18 +12,18 @@ use App\Models\User;
 use Database\Factories\Finance\ConversionReportEntryFactory;
 
 /**
- * One column of the Roth report: a conversion strategy run on a projection.
- * A null `scenario_id` is the income and expenses as entered.
+ * One column of the Roth report: a conversion strategy run on an outlook.
+ * A null `outlook_id` is the income and expenses as entered.
  *
  * The report is these and nothing else. A strategy is in it once for each
- * projection it is reported on, and not at all when it has none — so one
- * strategy can be set against itself across projections, several against
+ * outlook it is reported on, and not at all when it has none — so one
+ * strategy can be set against itself across outlooks, several against
  * each other on the same one, and an edit to a strategy reaches every column
  * of it. Only what is in the report is simulated (ConversionBoard).
  *
  * @property-read string $label
  */
-#[Fillable(['user_id', 'conversion_strategy_id', 'scenario_id'])]
+#[Fillable(['user_id', 'conversion_strategy_id', 'outlook_id'])]
 class ConversionReportEntry extends OwnedModel
 {
     /** @use HasFactory<ConversionReportEntryFactory> */
@@ -40,7 +40,7 @@ class ConversionReportEntry extends OwnedModel
     {
         return [
             'conversion_strategy_id' => 'integer',
-            'scenario_id' => 'integer',
+            'outlook_id' => 'integer',
         ];
     }
 
@@ -56,29 +56,29 @@ class ConversionReportEntry extends OwnedModel
 
     /**
      * Makes the report each of the strategies named on each of the
-     * projections named, and nothing else: projection by projection, so the
+     * outlooks named, and nothing else: outlook by outlook, so the
      * strategies on the same one sit together.
      *
      * @param  list<int>  $strategyIds
-     * @param  list<int|null>  $scenarioIds
+     * @param  list<int|null>  $outlookIds
      */
-    public static function replace(User $user, array $strategyIds, array $scenarioIds): void
+    public static function replace(User $user, array $strategyIds, array $outlookIds): void
     {
-        DB::transaction(function () use ($user, $strategyIds, $scenarioIds): void {
+        DB::transaction(function () use ($user, $strategyIds, $outlookIds): void {
             static::query()->onlyOwnedBy($user)->delete();
 
-            foreach ($scenarioIds as $scenarioId) {
+            foreach ($outlookIds as $outlookId) {
                 foreach ($strategyIds as $strategyId) {
-                    static::query()->create(['user_id' => $user->id, 'conversion_strategy_id' => $strategyId, 'scenario_id' => $scenarioId]);
+                    static::query()->create(['user_id' => $user->id, 'conversion_strategy_id' => $strategyId, 'outlook_id' => $outlookId]);
                 }
             }
         });
     }
 
-    /** What the column is called: its strategy, and the projection it is run on. */
+    /** What the column is called: its strategy, and the outlook it is run on. */
     protected function label(): Attribute
     {
-        return Attribute::get(fn (): string => $this->strategy->label.' · '.($this->scenario?->name ?? 'As entered'));
+        return Attribute::get(fn (): string => $this->strategy->label.' · '.($this->outlook?->name ?? 'As entered'));
     }
 
     // Scopes
@@ -97,9 +97,9 @@ class ConversionReportEntry extends OwnedModel
         return $this->belongsTo(ConversionStrategy::class, 'conversion_strategy_id');
     }
 
-    /** @return BelongsTo<Scenario, $this> */
-    public function scenario(): BelongsTo
+    /** @return BelongsTo<Outlook, $this> */
+    public function outlook(): BelongsTo
     {
-        return $this->belongsTo(Scenario::class);
+        return $this->belongsTo(Outlook::class);
     }
 }

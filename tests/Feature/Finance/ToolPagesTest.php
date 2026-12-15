@@ -17,7 +17,7 @@ dataset('pages', [
     'overview' => ['finance.overview', 'Overview'],
     'fleet' => ['finance.fleet', 'Fleet'],
     'cashflow' => ['finance.cashflow', 'Cashflow'],
-    'scenarios' => ['finance.scenarios', 'Scenarios'],
+    'outlooks' => ['finance.outlooks', 'Outlooks'],
     'budget' => ['finance.budget', 'Budget'],
     'projector' => ['finance.projector', 'Projector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
@@ -87,7 +87,7 @@ it('summarises the fleet on the overview', function () {
 
 // Projector
 
-it('projects only the investable accounts, across three scenarios', function () {
+it('projects only the investable accounts, across three outlooks', function () {
     $user = User::factory()->create();
     Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 7]);
     Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'balance' => 500000]);

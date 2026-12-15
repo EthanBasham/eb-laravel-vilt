@@ -58,17 +58,17 @@ class ConversionReportCsv
         ['world' => $world, 'entries' => $entries, 'years' => $years] = $this->board->context($user);
 
         $handle = fopen('php://temp', 'r+');
-        fputcsv($handle, ['Column', 'Strategy', 'Projection', 'Dollars', 'Inflation %', 'Growth %', 'Year', 'Age', ...array_keys(self::FIGURES)], escape: '');
+        fputcsv($handle, ['Column', 'Strategy', 'Outlook', 'Dollars', 'Inflation %', 'Growth %', 'Year', 'Age', ...array_keys(self::FIGURES)], escape: '');
 
         foreach ($entries as $entry) {
             /** @var ConversionReportEntry $entry */
-            $run = $this->board->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: $inTodaysDollars, scenario: $entry->scenario);
+            $run = $this->board->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: $inTodaysDollars, outlook: $entry->outlook);
 
             foreach ($run['rows'] as $row) {
                 fputcsv($handle, [
                     $this->text($entry->label),
                     $this->text($entry->strategy->label),
-                    $this->text($entry->scenario?->name ?? 'As entered'),
+                    $this->text($entry->outlook?->name ?? 'As entered'),
                     $inTodaysDollars ? "Today's" : "Each year's",
                     $run['assumptions']['inflation_rate'],
                     $run['assumptions']['growth_rate'],

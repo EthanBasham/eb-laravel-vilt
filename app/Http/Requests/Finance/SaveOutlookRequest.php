@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Finance;
 
-class SaveScenarioRequest extends FinanceRequest
+class SaveOutlookRequest extends FinanceRequest
 {
     /**
      * Get the validation rules that apply to the request.

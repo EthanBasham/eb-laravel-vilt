@@ -10,7 +10,7 @@ use App\Http\Requests\Finance\PreviewConversionStrategyRequest;
 use App\Http\Requests\Finance\SaveConversionStrategyRequest;
 use App\Http\Requests\Finance\StoreStarterStrategiesRequest;
 use App\Models\Finance\ConversionStrategy;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 use App\Services\Finance\ConversionBoard;
 
 /**
@@ -18,7 +18,7 @@ use App\Services\Finance\ConversionBoard;
  * figures are worked out when the page is rendered, by ConversionBoard.
  *
  * A strategy is settings alone, and is in the report once for each
- * projection it is reported on (ConversionReportEntry). A new one is in no
+ * outlook it is reported on (ConversionReportEntry). A new one is in no
  * report until it is added to one, and an edit never moves it: what is in
  * the report is ConversionReportController's.
  */
@@ -37,7 +37,7 @@ class ConversionStrategyController extends Controller
     /**
      * One strategy of each kind, on every default, so there is something to
      * compare before anything has been decided: put in the report on one
-     * projection, or — with `every_projection` — on each the user has saved.
+     * outlook, or — with `every_outlook` — on each the user has saved.
      * With none saved, that is the income and expenses as entered.
      *
      * A kind the user already has on every default is used rather than made
@@ -49,16 +49,16 @@ class ConversionStrategyController extends Controller
         $user = $request->user();
 
         // Null stands for the income and expenses as entered.
-        $projections = $request->boolean('every_projection')
-            ? Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->whenEmpty(fn ($none) => $none->push(null))
-            : collect([Scenario::query()->find($request->validated('scenario_id'))]);
+        $outlooks = $request->boolean('every_outlook')
+            ? Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->whenEmpty(fn ($none) => $none->push(null))
+            : collect([Outlook::query()->find($request->validated('outlook_id'))]);
 
-        $added = ConversionStrategy::createStarters($user, $projections)->count();
-        $wanted = count(config('finance.conversion_strategies')) * $projections->count();
+        $added = ConversionStrategy::createStarters($user, $outlooks)->count();
+        $wanted = count(config('finance.conversion_strategies')) * $outlooks->count();
 
-        $on = $projections->count() > 1
-            ? " on each of your {$projections->count()} projections"
-            : ($projections->first() ? " on {$projections->first()->name}" : '');
+        $on = $outlooks->count() > 1
+            ? " on each of your {$outlooks->count()} outlooks"
+            : ($outlooks->first() ? " on {$outlooks->first()->name}" : '');
 
         if ($added < $wanted) {
             return back(fallback: route('finance.retirement'))->with('success', "One strategy of each kind is ready. {$added} of the {$wanted} it comes to{$on} joined the report, which fills no further by itself; add the rest from the strategies above it.");
@@ -69,7 +69,7 @@ class ConversionStrategyController extends Controller
 
     /**
      * What a strategy's settings would convert year by year on one
-     * projection, without keeping them: the form's table of years set by
+     * outlook, without keeping them: the form's table of years set by
      * hand asks this each time one is changed. Plain JSON, not an Inertia
      * visit.
      */
@@ -77,8 +77,8 @@ class ConversionStrategyController extends Controller
     {
         return response()->json(['rows' => $board->preview(
             $request->user(),
-            new ConversionStrategy($request->safe()->except('scenario_id')),
-            Scenario::query()->find($request->validated('scenario_id')),
+            new ConversionStrategy($request->safe()->except('outlook_id')),
+            Outlook::query()->find($request->validated('outlook_id')),
         )]);
     }
 
@@ -92,7 +92,7 @@ class ConversionStrategyController extends Controller
     }
 
     /**
-     * Copies a strategy, onto the same projections in the report for as long
+     * Copies a strategy, onto the same outlooks in the report for as long
      * as the report has room.
      *
      * The copy's id is flashed as `copied`, which the page opens for editing:

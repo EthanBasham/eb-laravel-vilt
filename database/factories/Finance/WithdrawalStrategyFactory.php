@@ -22,7 +22,7 @@ class WithdrawalStrategyFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
-            'scenario_id' => null,
+            'outlook_id' => null,
             'name' => fake()->words(2, true),
             'kind' => 'conventional',
             'fill_rate' => null,

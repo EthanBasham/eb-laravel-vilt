@@ -5,7 +5,7 @@ namespace Database\Factories\Finance;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 use App\Models\User;
 
 /**
@@ -37,9 +37,9 @@ class ConversionStrategyFactory extends Factory
      * In the report: on the projection given, or on the income and expenses
      * as entered. A strategy is in no report until it is put in one.
      */
-    public function reported(?Scenario $scenario = null): static
+    public function reported(?Outlook $outlook = null): static
     {
-        return $this->has(ConversionReportEntry::factory()->state(['scenario_id' => $scenario?->id]), 'reportEntries');
+        return $this->has(ConversionReportEntry::factory()->state(['outlook_id' => $outlook?->id]), 'reportEntries');
     }
 
     /**

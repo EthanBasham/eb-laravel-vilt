@@ -3,15 +3,15 @@
 namespace Database\Factories\Finance;
 
 use Illuminate\Database\Eloquent\Factories\Factory;
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 use App\Models\User;
 
 /**
- * @extends Factory<Scenario>
+ * @extends Factory<Outlook>
  */
-class ScenarioFactory extends Factory
+class OutlookFactory extends Factory
 {
-    protected $model = Scenario::class;
+    protected $model = Outlook::class;
 
     /**
      * Define the model's default state.

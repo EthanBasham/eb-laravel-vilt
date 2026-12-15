@@ -14,10 +14,10 @@ use Database\Factories\Finance\ConversionStrategyFactory;
 
 /**
  * One way of moving traditional money to Roth, and who inherits what is left
- * — but not the projection it is run on, nor the inflation and growth it is
- * run under. The projection is chosen where the strategy is put in the report
+ * — but not the outlook it is run on, nor the inflation and growth it is
+ * run under. The outlook is chosen where the strategy is put in the report
  * (ConversionReportEntry), so one strategy can be reported on several
- * projections and is still one thing to edit; the rates are the tab's own,
+ * outlooks and is still one thing to edit; the rates are the tab's own,
  * on the profile, so every column of the report assumes the same.
  *
  * It holds settings only; the figures are worked out by ConversionBoard, and
@@ -67,20 +67,20 @@ class ConversionStrategy extends OwnedModel
 
     /**
      * One strategy of each kind, on every default, put in the report on each
-     * projection given — null standing for the income and expenses as
+     * outlook given — null standing for the income and expenses as
      * entered. A kind's strategy is made only if the user has none still on
-     * every default, so asking again for another projection adds columns
+     * every default, so asking again for another outlook adds columns
      * rather than a second set of the same strategies.
      *
      * The columns join the report while it is short of where it stops
      * filling by itself; the rest are left to be added by hand.
      *
-     * @param  Collection<int, Scenario|null>  $projections
+     * @param  Collection<int, Outlook|null>  $outlooks
      * @return Collection<int, ConversionReportEntry> The columns added.
      */
-    public static function createStarters(User $user, Collection $projections): Collection
+    public static function createStarters(User $user, Collection $outlooks): Collection
     {
-        return DB::transaction(function () use ($user, $projections): Collection {
+        return DB::transaction(function () use ($user, $outlooks): Collection {
             $starters = collect(config('finance.conversion_strategies'))->map(fn (array $kind, string $key): static => static::query()->firstOrCreate([
                 'user_id' => $user->id,
                 'kind' => $key,
@@ -96,37 +96,37 @@ class ConversionStrategy extends OwnedModel
                 'heir_income' => config('finance.defaults.heir_income'),
             ]));
 
-            return $projections->flatMap(fn (?Scenario $scenario): Collection => $starters->flatMap(
-                fn (ConversionStrategy $strategy): Collection => $strategy->addToReport([$scenario?->id], 'default'),
+            return $outlooks->flatMap(fn (?Outlook $outlook): Collection => $starters->flatMap(
+                fn (ConversionStrategy $strategy): Collection => $strategy->addToReport([$outlook?->id], 'default'),
             ))->values();
         });
     }
 
     /**
-     * Puts it in the report on each projection named that it is not already
+     * Puts it in the report on each outlook named that it is not already
      * reported on, for as long as the report has room. Null is the income
      * and expenses as entered.
      *
-     * @param  array<int, int|string|null>  $scenarioIds
+     * @param  array<int, int|string|null>  $outlookIds
      * @param  string  $limit  Which of the report's two limits is room: see ConversionReportEntry::roomFor().
      * @return Collection<int, ConversionReportEntry> The columns added.
      */
-    public function addToReport(array $scenarioIds, string $limit = 'max'): Collection
+    public function addToReport(array $outlookIds, string $limit = 'max'): Collection
     {
         $room = ConversionReportEntry::roomFor($this->user, $limit);
-        $already = $this->reportEntries()->pluck('scenario_id')->all();
+        $already = $this->reportEntries()->pluck('outlook_id')->all();
 
-        return collect($scenarioIds)
+        return collect($outlookIds)
             ->map(fn (int|string|null $id): ?int => $id === null ? null : (int) $id)
             ->unique()
             ->reject(fn (?int $id): bool => in_array($id, $already, true))
             ->take($room)
-            ->map(fn (?int $id): ConversionReportEntry => $this->reportEntries()->create(['user_id' => $this->user_id, 'scenario_id' => $id]))
+            ->map(fn (?int $id): ConversionReportEntry => $this->reportEntries()->create(['user_id' => $this->user_id, 'outlook_id' => $id]))
             ->values();
     }
 
     /**
-     * A saved copy, reported on the same projections as the one it was made
+     * A saved copy, reported on the same outlooks as the one it was made
      * from for as long as the report has room.
      */
     public function duplicate(): static
@@ -134,7 +134,7 @@ class ConversionStrategy extends OwnedModel
         return DB::transaction(function (): static {
             $copy = $this->replicate()->fill(['name' => static::copyName($this->name)]);
             $copy->save();
-            $copy->addToReport($this->reportEntries()->inDefaultOrder()->pluck('scenario_id')->all());
+            $copy->addToReport($this->reportEntries()->inDefaultOrder()->pluck('outlook_id')->all());
 
             return $copy;
         });

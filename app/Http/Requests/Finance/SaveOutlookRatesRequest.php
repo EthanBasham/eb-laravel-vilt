@@ -5,9 +5,9 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Validation\Rule;
 
 /**
- * One rate for every income, or for every expense, in a scenario.
+ * One rate for every income, or for every expense, in an outlook.
  */
-class SaveScenarioRatesRequest extends FinanceRequest
+class SaveOutlookRatesRequest extends FinanceRequest
 {
     /**
      * Get the validation rules that apply to the request.

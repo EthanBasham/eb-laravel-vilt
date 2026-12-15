@@ -5689,3 +5689,40 @@ tokens in `@theme`), expenses sorted needs first and largest first, a fill-from-
 beside each actual (`ActualInput.vue`), and a `title-aside` slot on `FinShell`. `FlowForm` now
 passes `useForm` a data function, so `reset()` no longer returns to the last submitted values.
 There is also a new "Charitable donations" expense category.
+
+## 2026-12-14 — Projections & scenarios renamed to Outlooks
+
+A vocabulary for the finance tools, settled before building more of them:
+
+- **Fleet:** facts about today (holdings, armadas, flows, actuals).
+- **Outlook:** what you assume about the world (rates, pinned years). Pessimistic, realistic and
+  optimistic are Outlooks.
+- **Strategy:** a decision you control (conversions, claim age, withdrawal order).
+- **Projection:** a computed timeline (fleet × outlook × strategies). The Portfolio projector and
+  Projected vs reality keep their names because they are projections.
+- **Strategizer:** compares strategies across outlooks and ranks them.
+- **Scenario:** *reserved* for curveballs thrown at a plan ("buy a house", "have a kid"), which are
+  not built yet.
+
+What was "Projections & scenarios" was really Outlooks, so it was renamed everywhere: models
+(`Outlook`, `OutlookFlow`, `OutlookHolding`), `OutlookBoard`, controllers, requests, factories,
+Vue pages and components, routes (`/finance/outlooks`, `finance.outlooks.*`), and props and
+request keys. The Roth report's `projections`/`every_projection` became `outlooks`/`every_outlook`.
+The null choice, formerly "No projection", is labelled "As entered". The nav icon is now
+a telescope.
+
+Migration `rename_fin_scenarios_to_fin_outlooks` renames the three tables and every `scenario_id`
+column. On Postgres it also renames the foreign keys, unique indexes, primary keys and id
+sequences. It was checked against local Postgres with up and down run inside a rolled-back
+transaction. No data changes.
+
+**Left alone deliberately:**
+- `config('finance.defaults.scenario_spread')`, though its Projector label is now "Return spread".
+- The withdrawal `spending_rule` value `'projection'`, a stored value that means the computed
+  timeline.
+- "Projection" wherever it means a computed future.
+- No redirect from `/finance/scenarios`: that URL belongs to the future curveballs.
+
+**Follow-up, not done:** moving inflation and growth onto Outlooks, replacing the per-tab
+`conversion_*`/`withdrawal_*` rates on `fin_profiles`. This reverses the 2026-12-09 decision and
+needs its own discussion.

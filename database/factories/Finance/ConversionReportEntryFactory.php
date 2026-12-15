@@ -24,7 +24,7 @@ class ConversionReportEntryFactory extends Factory
         return [
             'conversion_strategy_id' => ConversionStrategy::factory(),
             'user_id' => fn (array $attributes): int => ConversionStrategy::query()->findOrFail($attributes['conversion_strategy_id'])->user_id,
-            'scenario_id' => null,
+            'outlook_id' => null,
         ];
     }
 }

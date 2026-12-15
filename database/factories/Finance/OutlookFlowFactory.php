@@ -4,15 +4,15 @@ namespace Database\Factories\Finance;
 
 use Illuminate\Database\Eloquent\Factories\Factory;
 use App\Models\Finance\Flow;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioFlow;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
 
 /**
- * @extends Factory<ScenarioFlow>
+ * @extends Factory<OutlookFlow>
  */
-class ScenarioFlowFactory extends Factory
+class OutlookFlowFactory extends Factory
 {
-    protected $model = ScenarioFlow::class;
+    protected $model = OutlookFlow::class;
 
     /**
      * Define the model's default state.
@@ -22,7 +22,7 @@ class ScenarioFlowFactory extends Factory
     public function definition(): array
     {
         return [
-            'scenario_id' => Scenario::factory(),
+            'outlook_id' => Outlook::factory(),
             'flow_id' => Flow::factory(),
             'annual_growth_rate' => null,
             'overrides' => null,

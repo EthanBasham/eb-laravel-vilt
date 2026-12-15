@@ -9,8 +9,8 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
 use App\Models\Finance\Snapshot;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\Transfer;
@@ -206,7 +206,7 @@ class SampleFleet
             WithdrawalStrategy::query()->onlyOwnedBy($user)->delete();
             ConversionStrategy::query()->onlyOwnedBy($user)->delete();
             MonteCarloRun::query()->onlyOwnedBy($user)->delete();
-            Scenario::query()->onlyOwnedBy($user)->delete();
+            Outlook::query()->onlyOwnedBy($user)->delete();
             Snapshot::query()->onlyOwnedBy($user)->delete();
             Profile::query()->onlyOwnedBy($user)->delete();
         });

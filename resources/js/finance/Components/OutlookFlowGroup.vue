@@ -2,22 +2,22 @@
 import { router } from '@inertiajs/vue3';
 import { IconChevronDown } from '@tabler/icons-vue';
 import { ref } from 'vue';
-import ScenarioFlowRow from './ScenarioFlowRow.vue';
+import OutlookFlowRow from './OutlookFlowRow.vue';
 import { money, moneyShort, percentSigned, rateTone } from '../lib/format';
 import { numberOrNull } from '../lib/input';
 
 /**
- * A compound flow inside a scenario — "Household expenses" and the items in
+ * A compound flow inside an outlook — "Household expenses" and the items in
  * it — as one row that opens onto the items, each projected on its own.
  *
  * Grouped by default: shut, it is one line with one total. Its rate, when
- * the scenario gives it one, reaches every item that has none of its own, so
+ * the outlook gives it one, reaches every item that has none of its own, so
  * the whole household can be moved with one number and a single item still
  * singled out.
  */
 const props = defineProps({
     flow: { type: Object, required: true },
-    scenarioId: { type: Number, required: true },
+    outlookId: { type: Number, required: true },
     retirementYear: { type: Number, default: null },
     color: { type: String, default: 'var(--color-fin-chart-1)' },
 });
@@ -29,7 +29,7 @@ const error = ref('');
 const saveRate = (rate) => {
     error.value = '';
 
-    router.put(`/finance/scenarios/${props.scenarioId}/flows/${props.flow.id}`, { annual_growth_rate: rate, overrides: {} }, {
+    router.put(`/finance/outlooks/${props.outlookId}/flows/${props.flow.id}`, { annual_growth_rate: rate, overrides: {} }, {
         preserveScroll: true,
         preserveState: true,
         onError: (errors) => { error.value = Object.values(errors)[0] ?? 'That could not be saved.'; },
@@ -48,7 +48,7 @@ const setRate = (event) => saveRate(numberOrNull(event));
                 <span v-if="flow.account_name" class="ml-2 whitespace-nowrap rounded-full bg-fin-navy-100 px-2 py-0.5 text-[11px] text-fin-navy-700">from {{ flow.account_name }}</span>
             </span>
 
-            <span v-if="flow.has_scenario_rate" class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium" :class="rateTone(flow.direction, flow.rate)">{{ percentSigned(flow.rate) }} / yr</span>
+            <span v-if="flow.has_outlook_rate" class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium" :class="rateTone(flow.direction, flow.rate)">{{ percentSigned(flow.rate) }} / yr</span>
             <span v-if="flow.pinned_count" class="whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] font-medium text-fin-gold-600">
                 {{ flow.pinned_count }} {{ flow.pinned_count === 1 ? 'year' : 'years' }} by hand
             </span>
@@ -69,16 +69,16 @@ const setRate = (event) => saveRate(numberOrNull(event));
                     </span>
                 </label>
 
-                <button v-if="flow.has_scenario_rate" type="button" class="fin-btn fin-btn-quiet" @click="saveRate(null)">Let each item use its own rate</button>
+                <button v-if="flow.has_outlook_rate" type="button" class="fin-btn fin-btn-quiet" @click="saveRate(null)">Let each item use its own rate</button>
                 <p v-else class="max-w-md pb-2 text-xs text-fin-grey-500">Blank leaves each item on its own rate. Set one here to move the whole household together; an item given its own rate below keeps it.</p>
             </div>
 
             <p v-if="error" class="px-5 pb-3 text-xs text-fin-red-600" role="alert">{{ error }}</p>
 
             <div class="ml-5 border-l-2 border-fin-grey-200 bg-fin-white">
-                <ScenarioFlowRow
+                <OutlookFlowRow
                     v-for="item in flow.items" :key="item.id"
-                    :flow="item" :scenario-id="scenarioId" :retirement-year="retirementYear" :color="color"
+                    :flow="item" :outlook-id="outlookId" :retirement-year="retirementYear" :color="color"
                 />
             </div>
         </div>

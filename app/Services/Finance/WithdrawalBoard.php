@@ -2,7 +2,7 @@
 
 namespace App\Services\Finance;
 
-use App\Models\Finance\Scenario;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 
@@ -12,7 +12,7 @@ use App\Models\User;
  *
  * A strategy chooses the order the three buckets are emptied in
  * (WithdrawalStrategy::kind), how much a retired year takes (its spending
- * rule), and the projection and rates it is run under.
+ * rule), and the outlook and rates it is run under.
  *
  * It is the conversion tab's model with the conversions taken out, and reads
  * the same household (ConversionBoard::world()), so the two tabs agree:
@@ -61,7 +61,7 @@ class WithdrawalBoard
     public function __construct(
         private Fleet $fleet,
         private ConversionBoard $conversions,
-        private ScenarioBoard $scenarios,
+        private OutlookBoard $outlooks,
     ) {}
 
     /**
@@ -73,17 +73,17 @@ class WithdrawalBoard
         $profile = $world['profile'];
         $flows = $this->fleet->flows($user);
 
-        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with('scenario.scenarioFlows')->get();
+        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with('outlook.outlookFlows')->get();
         // The tab's inflation, which flows that follow inflation follow.
         $inflationRate = $profile->withdrawal_inflation_rate ?? $profile->inflation_rate;
 
-        // Each projection is worked out once, however many strategies build
+        // Each outlook is worked out once, however many strategies build
         // on it. 0 is the flows as entered.
-        $projections = [];
+        $outlooks = [];
 
         foreach ($strategies as $strategy) {
-            $projections[$strategy->scenario_id ?? 0] ??= $this->scenarios->yearly(
-                $this->scenarios->rows($flows, $strategy->scenario?->scenarioFlows ?? collect(), $profile, $inflationRate),
+            $outlooks[$strategy->outlook_id ?? 0] ??= $this->outlooks->yearly(
+                $this->outlooks->rows($flows, $strategy->outlook?->outlookFlows ?? collect(), $profile, $inflationRate),
                 socialSecurityWhole: true,
             );
         }
@@ -104,7 +104,7 @@ class WithdrawalBoard
             'balances' => [...$world['balances'], 'total' => $total],
             'growth_rate' => $world['growth_rate'],
             // The tab's own inflation and growth, which every strategy is run
-            // under. Null follows each strategy's projection's inflation, or
+            // under. Null follows each strategy's outlook's inflation, or
             // each bucket's own holdings' growth.
             'rates' => [
                 'inflation_rate' => $profile->withdrawal_inflation_rate,
@@ -118,10 +118,10 @@ class WithdrawalBoard
             // The classic figure on today's balance, to the nearest $100:
             // what a fixed-amount strategy opens on.
             'default_spending_amount' => round($total * $defaultPercent / 100, -2),
-            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
+            'outlooks' => Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
             'strategies' => $strategies->map(fn (WithdrawalStrategy $strategy): array => [
                 ...$strategy->props,
-                ...$this->simulate($strategy, $world, $projections[$strategy->scenario_id ?? 0]),
+                ...$this->simulate($strategy, $world, $outlooks[$strategy->outlook_id ?? 0]),
             ])->values(),
         ];
     }
@@ -386,7 +386,7 @@ class WithdrawalBoard
             'assumptions' => [
                 'inflation_rate' => $inflationRate,
                 'growth_rate' => $profile->withdrawal_growth_rate ?? $world['growth_rate'],
-                'scenario_name' => $strategy->scenario?->name,
+                'outlook_name' => $strategy->outlook?->name,
             ],
             'rows' => $rows,
             'summary' => [

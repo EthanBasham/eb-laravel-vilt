@@ -2,7 +2,7 @@
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
     IconArrowsExchange, IconBeach, IconBuildingEstate, IconCalculator, IconLayoutDashboard, IconLeaf,
-    IconLogout, IconSailboat, IconScale, IconSettings, IconShip, IconTimeline, IconTrendingUp, IconWallet,
+    IconLogout, IconSailboat, IconScale, IconSettings, IconShip, IconTelescope, IconTrendingUp, IconWallet,
 } from '@tabler/icons-vue';
 import { computed } from 'vue';
 
@@ -35,7 +35,7 @@ const groups = [
         { href: '/finance/fleet', label: 'Fleet', icon: IconSailboat },
         { href: '/finance/armadas', label: 'Armadas', icon: IconShip },
         { href: '/finance/cashflow', label: 'Income & expenses', icon: IconArrowsExchange },
-        { href: '/finance/scenarios', label: 'Projections & scenarios', icon: IconTimeline },
+        { href: '/finance/outlooks', label: 'Outlooks', icon: IconTelescope },
         { href: '/finance/budget', label: 'Monthly budget', icon: IconWallet },
     ],
     [

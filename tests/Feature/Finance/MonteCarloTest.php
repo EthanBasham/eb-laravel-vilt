@@ -6,8 +6,8 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
 use App\Models\User;
 use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\ConversionMonteCarlo;
@@ -256,9 +256,9 @@ it('has nothing to beat when no strategy leaves the money where it is', function
 
 it('measures a strategy only against not converting on its own projection', function () {
     $user = monteCarloRetiree();
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
-    $elsewhere = ConversionStrategy::factory()->reported($scenario)->ofKind('even')->create(['user_id' => $user->id]);
+    $elsewhere = ConversionStrategy::factory()->reported($outlook)->ofKind('even')->create(['user_id' => $user->id]);
 
     expect(monteCarlo($user)['strategies'][columnOf($elsewhere)]['beats_baseline'])->toBeNull();
 });

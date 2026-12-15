@@ -8,27 +8,27 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
-use Database\Factories\Finance\ScenarioFactory;
+use Database\Factories\Finance\OutlookFactory;
 
 /**
- * A named projection — "Optimistic", "Laid off at 58" — of every income and
+ * A named outlook — "Optimistic", "Pessimistic" — on every income and
  * expense from this year to the end of the plan.
  *
  * It holds no figures of its own, only what it changes about each flow; see
- * ScenarioFlow.
+ * OutlookFlow.
  *
  * @property-read array<string, mixed> $props
  */
 #[Fillable(['user_id', 'name', 'description'])]
-class Scenario extends OwnedModel
+class Outlook extends OwnedModel
 {
-    /** @use HasFactory<ScenarioFactory> */
+    /** @use HasFactory<OutlookFactory> */
     use HasFactory;
 
-    protected $table = 'fin_scenarios';
+    protected $table = 'fin_outlooks';
 
     /**
-     * What this scenario says about one flow, written whole. A rate of null
+     * What this outlook says about one flow, written whole. A rate of null
      * and no pinned years is the flow as it stands, so the row is removed
      * rather than kept empty. The years the rate starts again from are pinned
      * years, so there are none of those without a pin.
@@ -41,21 +41,21 @@ class Scenario extends OwnedModel
         $overrides = static::pinnedYears($overrides);
 
         if ($rate === null && $overrides === []) {
-            $this->scenarioFlows()->where('flow_id', $flow->id)->delete();
+            $this->outlookFlows()->where('flow_id', $flow->id)->delete();
 
             return;
         }
 
         $restarts = collect($restarts)->map(fn (mixed $year): int => (int) $year)->sort()->values()->all();
 
-        $this->scenarioFlows()->updateOrCreate(
+        $this->outlookFlows()->updateOrCreate(
             ['flow_id' => $flow->id],
             ['annual_growth_rate' => $rate, 'overrides' => $overrides ?: null, 'restarts' => $restarts ?: null],
         );
     }
 
     /**
-     * What this scenario says about one holding, written whole. Nothing set
+     * What this outlook says about one holding, written whole. Nothing set
      * at all is the holding as it stands, so the row is removed rather than
      * kept empty.
      *
@@ -66,19 +66,19 @@ class Scenario extends OwnedModel
         $overrides = static::pinnedYears($overrides);
 
         if ($rate === null && $contribution === null && $overrides === []) {
-            $this->scenarioHoldings()->where('holding_id', $holding->id)->delete();
+            $this->outlookHoldings()->where('holding_id', $holding->id)->delete();
 
             return;
         }
 
-        $this->scenarioHoldings()->updateOrCreate(
+        $this->outlookHoldings()->updateOrCreate(
             ['holding_id' => $holding->id],
             ['annual_rate' => $rate, 'monthly_contribution' => $contribution, 'overrides' => $overrides ?: null],
         );
     }
 
     /**
-     * One rate across every income, or every expense, of the scenario's
+     * One rate across every income, or every expense, of the outlook's
      * owner. Pinned years are left where they are.
      *
      * The rate is written on the flows as they are listed. An item inside a
@@ -92,16 +92,16 @@ class Scenario extends OwnedModel
 
         DB::transaction(function () use ($flows, $rate): void {
             $rows = (clone $flows)->onlyTopLevel()->pluck('id')
-                ->map(fn (int $flowId): array => ['scenario_id' => $this->id, 'flow_id' => $flowId, 'annual_growth_rate' => $rate])
+                ->map(fn (int $flowId): array => ['outlook_id' => $this->id, 'flow_id' => $flowId, 'annual_growth_rate' => $rate])
                 ->all();
 
-            ScenarioFlow::query()->upsert($rows, ['scenario_id', 'flow_id'], ['annual_growth_rate']);
+            OutlookFlow::query()->upsert($rows, ['outlook_id', 'flow_id'], ['annual_growth_rate']);
 
             $items = (clone $flows)->whereNotNull('parent_id')->pluck('id');
 
             // An item's row is kept only for the years it pins.
-            $this->scenarioFlows()->whereIn('flow_id', $items)->whereNull('overrides')->delete();
-            $this->scenarioFlows()->whereIn('flow_id', $items)->update(['annual_growth_rate' => null]);
+            $this->outlookFlows()->whereIn('flow_id', $items)->whereNull('overrides')->delete();
+            $this->outlookFlows()->whereIn('flow_id', $items)->update(['annual_growth_rate' => null]);
         });
     }
 
@@ -117,8 +117,8 @@ class Scenario extends OwnedModel
 
             // Each row replicated whole, so a setting added to either model
             // later is carried over without being named here.
-            $this->scenarioFlows->each(fn (ScenarioFlow $row) => $copy->scenarioFlows()->save($row->replicate()));
-            $this->scenarioHoldings->each(fn (ScenarioHolding $row) => $copy->scenarioHoldings()->save($row->replicate()));
+            $this->outlookFlows->each(fn (OutlookFlow $row) => $copy->outlookFlows()->save($row->replicate()));
+            $this->outlookHoldings->each(fn (OutlookHolding $row) => $copy->outlookHoldings()->save($row->replicate()));
 
             return $copy;
         });
@@ -153,15 +153,15 @@ class Scenario extends OwnedModel
 
     // Relationships
 
-    /** @return HasMany<ScenarioFlow, $this> */
-    public function scenarioFlows(): HasMany
+    /** @return HasMany<OutlookFlow, $this> */
+    public function outlookFlows(): HasMany
     {
-        return $this->hasMany(ScenarioFlow::class);
+        return $this->hasMany(OutlookFlow::class);
     }
 
-    /** @return HasMany<ScenarioHolding, $this> */
-    public function scenarioHoldings(): HasMany
+    /** @return HasMany<OutlookHolding, $this> */
+    public function outlookHoldings(): HasMany
     {
-        return $this->hasMany(ScenarioHolding::class);
+        return $this->hasMany(OutlookHolding::class);
     }
 }

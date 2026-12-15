@@ -7,7 +7,7 @@ import { money } from '../lib/format';
 
 /**
  * Build or edit one withdrawal strategy: the order the buckets are drawn in,
- * how much a retired year takes, and the projection it is run on. Blanks show
+ * how much a retired year takes, and the outlook it is run on. Blanks show
  * what they fall back to.
  *
  * The inflation and growth it is run under are not its own: they are the
@@ -19,7 +19,7 @@ const props = defineProps({
     kinds: { type: Object, required: true },
     spendingRules: { type: Object, required: true },
     fillRates: { type: Array, required: true },
-    scenarios: { type: Array, required: true },
+    outlooks: { type: Array, required: true },
     // What the three buckets hold today, for the "4% of it" suggestion.
     balance: { type: Number, required: true },
     // The classic figure on today's balance, to the nearest $100.
@@ -34,7 +34,7 @@ const dialog = ref(null);
 const blank = {
     name: '',
     kind: 'conventional',
-    scenario_id: null,
+    outlook_id: null,
     fill_rate: null,
     spending_rule: 'projection',
     spending_amount: null,
@@ -135,10 +135,10 @@ const save = () => {
             <fieldset>
                 <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Run it on</legend>
                 <div class="grid gap-4 sm:grid-cols-3">
-                    <Field label="Projection" hint="From Projections & scenarios." :error="form.errors.scenario_id">
-                        <select v-model="form.scenario_id">
-                            <option :value="null">No projection</option>
-                            <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">{{ scenario.name }}</option>
+                    <Field label="Outlook" hint="From Outlooks & outlooks." :error="form.errors.outlook_id">
+                        <select v-model="form.outlook_id">
+                            <option :value="null">As entered</option>
+                            <option v-for="outlook in outlooks" :key="outlook.id" :value="outlook.id">{{ outlook.name }}</option>
                         </select>
                     </Field>
                 </div>

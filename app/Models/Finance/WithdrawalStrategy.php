@@ -13,7 +13,7 @@ use Database\Factories\Finance\WithdrawalStrategyFactory;
 
 /**
  * One way of drawing the retirement accounts down: the order the buckets are
- * emptied in, what a year sets out to spend, and the projection it is run on.
+ * emptied in, what a year sets out to spend, and the outlook it is run on.
  * The inflation and growth it is run under are the tab's, on the profile, so
  * every strategy compared assumes the same.
  *
@@ -22,7 +22,7 @@ use Database\Factories\Finance\WithdrawalStrategyFactory;
  * @property-read string $kind_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'scenario_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent'])]
+#[Fillable(['user_id', 'outlook_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent'])]
 class WithdrawalStrategy extends OwnedModel
 {
     /** @use HasFactory<WithdrawalStrategyFactory> */
@@ -88,7 +88,7 @@ class WithdrawalStrategy extends OwnedModel
             'name' => $this->name,
             'kind' => $this->kind,
             'kind_label' => $this->kind_label,
-            'scenario_id' => $this->scenario_id,
+            'outlook_id' => $this->outlook_id,
             'fill_rate' => $this->fill_rate,
             'spending_rule' => $this->spending_rule,
             'spending_amount' => $this->spending_amount,
@@ -106,9 +106,9 @@ class WithdrawalStrategy extends OwnedModel
 
     // Relationships
 
-    /** @return BelongsTo<Scenario, $this> */
-    public function scenario(): BelongsTo
+    /** @return BelongsTo<Outlook, $this> */
+    public function outlook(): BelongsTo
     {
-        return $this->belongsTo(Scenario::class);
+        return $this->belongsTo(Outlook::class);
     }
 }

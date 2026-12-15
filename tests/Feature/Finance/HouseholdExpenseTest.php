@@ -2,9 +2,9 @@
 
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioFlow;
 use App\Models\User;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
@@ -169,10 +169,10 @@ it('removes the items along with the household expense they are in', function ()
 it('projects a household expense as one group that opens onto its items', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     household($user, ['Groceries' => 800, 'Utilities' => 300]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->has('expenses', 1)
             ->where('expenses.0.is_group', true)
@@ -185,19 +185,19 @@ it('projects a household expense as one group that opens onto its items', functi
             ->where('totals.0.expenses', 13200));
 });
 
-it('grows every item at the rate the scenario gives the group, except one with a rate of its own', function () {
+it('grows every item at the rate the outlook gives the group, except one with a rate of its own', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $household = household($user, ['Groceries' => 1000, 'Utilities' => 1000]);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $household->id, 'annual_growth_rate' => 10]);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $household->children->last()->id, 'annual_growth_rate' => 50]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $household->id, 'annual_growth_rate' => 10]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $household->children->last()->id, 'annual_growth_rate' => 50]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->where('expenses.0.rate', 10)
             ->where('expenses.0.items.0.rate', 10)
-            ->where('expenses.0.items.0.has_scenario_rate', false)
+            ->where('expenses.0.items.0.has_outlook_rate', false)
             ->where('expenses.0.items.0.series.1.amount', 13200)
             ->where('expenses.0.items.1.rate', 50)
             ->where('expenses.0.items.1.series.1.amount', 18000)
@@ -220,15 +220,15 @@ it('leaves a figure recorded on the group out of the budget history once it has 
         ->assertInertia(fn ($page) => $page->where('budget', fn ($months) => collect($months)->last() == ['month' => '2026-10', 'label' => 'Oct', 'planned' => -800, 'actual' => -700, 'tracked' => 1]));
 });
 
-it('counts a change made to an item as a change to the scenario', function () {
+it('counts a change made to an item as a change to the outlook', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $household = household($user, ['Groceries' => 1000]);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $household->children->first()->id, 'overrides' => [2030 => 500]]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $household->children->first()->id, 'overrides' => [2030 => 500]]);
 
-    $this->actingAs($user)->get(route('finance.scenarios'))
-        ->assertInertia(fn ($page) => $page->where('scenarios.0.adjusted_count', 1));
+    $this->actingAs($user)->get(route('finance.outlooks'))
+        ->assertInertia(fn ($page) => $page->where('outlooks.0.adjusted_count', 1));
 });
 
 /**
@@ -238,23 +238,23 @@ it('counts a change made to an item as a change to the scenario', function () {
 it('hands the items back to their group when one rate is set across every expense', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     $household = household($user, ['Groceries' => 1000, 'Utilities' => 1000]);
     [$groceries, $utilities] = $household->children->all();
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $groceries->id, 'annual_growth_rate' => 50]);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $utilities->id, 'annual_growth_rate' => 50, 'overrides' => [2030 => 500]]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $groceries->id, 'annual_growth_rate' => 50]);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $utilities->id, 'annual_growth_rate' => 50, 'overrides' => [2030 => 500]]);
 
-    $this->actingAs($user)->put(route('finance.scenarios.rates.update', $scenario), ['direction' => 'expense', 'annual_growth_rate' => 3])
+    $this->actingAs($user)->put(route('finance.outlooks.rates.update', $outlook), ['direction' => 'expense', 'annual_growth_rate' => 3])
         ->assertSessionHasNoErrors();
 
-    expect($scenario->scenarioFlows()->orderBy('flow_id')->get()->map->only(['flow_id', 'annual_growth_rate', 'overrides'])->all())->toBe([
+    expect($outlook->outlookFlows()->orderBy('flow_id')->get()->map->only(['flow_id', 'annual_growth_rate', 'overrides'])->all())->toBe([
         ['flow_id' => $household->id, 'annual_growth_rate' => 3.0, 'overrides' => null],
         // Kept for the year it pins, with the rate handed back.
         ['flow_id' => $utilities->id, 'annual_growth_rate' => null, 'overrides' => [2030 => 500]],
     ]);
 
-    $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->where('expenses.0.items.0.rate', 3)
-            ->where('expenses.0.items.0.has_scenario_rate', false));
+            ->where('expenses.0.items.0.has_outlook_rate', false));
 });

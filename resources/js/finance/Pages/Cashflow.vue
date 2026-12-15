@@ -86,7 +86,7 @@ const moves = (transfer) => {
                         <FlowTable v-else :flows="expenses" @edit="edit" />
                     </Card>
 
-                    <Card title="Automated transfers" subtitle="What happens to left-over money each month, in order. They run in Projections & scenarios, where each account's balance is walked forward." flush>
+                    <Card title="Automated transfers" subtitle="What happens to left-over money each month, in order. They run in Outlooks, where each account's balance is walked forward." flush>
                         <template #actions>
                             <button type="button" class="fin-btn fin-btn-quiet" :disabled="!canTransfer" :title="canTransfer ? '' : 'Needs two accounts in your fleet'" @click="transferForm = { open: true, transfer: null }"><IconPlus :size="16" /> Transfer</button>
                         </template>

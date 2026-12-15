@@ -6,10 +6,10 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
-use App\Models\Finance\ScenarioFlow;
 use App\Models\Finance\Transfer;
 use App\Models\User;
 use App\Models\WotAccount;
@@ -60,11 +60,11 @@ function ownerFleet(User $owner): array
     $household = Flow::factory()->for($owner)->create(['category' => 'household', 'name' => 'Our household', 'amount' => 0]);
     $groceries = Flow::factory()->for($owner)->create(['category' => 'food', 'name' => 'Costco run', 'amount' => 22.99, 'parent_id' => $household->id]);
 
-    $scenario = Scenario::factory()->for($owner)->create(['name' => 'BRI shuts down', 'description' => 'BRI closes over 5y']);
-    ScenarioFlow::factory()->create(['scenario_id' => $scenario->id, 'flow_id' => $salary->id, 'overrides' => ['2032' => 100000]]);
+    $outlook = Outlook::factory()->for($owner)->create(['name' => 'BRI shuts down', 'description' => 'BRI closes over 5y']);
+    OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $salary->id, 'overrides' => ['2032' => 100000]]);
 
     $strategy = ConversionStrategy::factory()->for($owner)->create(['name' => 'Convert at 60', 'kind' => 'fixed', 'conversion_amount' => 10000, 'overrides' => ['2030' => ['conversion' => 20000, 'withheld' => null]]]);
-    ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'scenario_id' => $scenario->id]);
+    ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'outlook_id' => $outlook->id]);
 
     Transfer::factory()->for($owner)->create(['name' => 'Pay down Elm St', 'kind' => 'fixed', 'from_holding_id' => $inside->id, 'to_holding_id' => $mortgage->id, 'amount' => 300]);
 
@@ -118,7 +118,7 @@ it('scales every amount in the copied fleet', function () {
         ->and(Position::query()->whereRelation('holding', 'user_id', $guest->id)->value('value'))->toEqual(600)
         ->and(Flow::query()->onlyOwnedBy($guest)->where('category', 'salary')->value('amount'))->toEqual(7500)
         ->and(Flow::query()->onlyOwnedBy($guest)->where('category', 'food')->value('amount'))->toEqual(34.49)
-        ->and(ScenarioFlow::query()->whereRelation('scenario', 'user_id', $guest->id)->first()->overrides)->toEqual(['2032' => 150000])
+        ->and(OutlookFlow::query()->whereRelation('outlook', 'user_id', $guest->id)->first()->overrides)->toEqual(['2032' => 150000])
         ->and(ConversionStrategy::query()->onlyOwnedBy($guest)->first())
         ->conversion_amount->toEqual(15000)
         ->overrides->toEqual(['2030' => ['conversion' => 30000, 'withheld' => null]])
@@ -139,8 +139,8 @@ it('replaces every name in the copied fleet and drops institutions, notes and de
         ->name->toBe('Index fund')
         ->symbol->toBeNull()
         ->and(Flow::query()->onlyOwnedBy($guest)->orderBy('id')->pluck('name')->all())->toBe(['W-2 salary', 'Household expenses', 'Food'])
-        ->and(Scenario::query()->onlyOwnedBy($guest)->first())
-        ->name->toBe('Scenario 1')
+        ->and(Outlook::query()->onlyOwnedBy($guest)->first())
+        ->name->toBe('Outlook 1')
         ->description->toBeNull()
         ->and(ConversionStrategy::query()->onlyOwnedBy($guest)->value('name'))->toBe('Fixed amount each year')
         ->and(Transfer::query()->onlyOwnedBy($guest)->value('name'))->toBe('A fixed amount each month');
@@ -155,16 +155,16 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
     $guest = guestUser();
     $holdings = Holding::query()->onlyOwnedBy($guest)->get()->keyBy('type');
     $flows = Flow::query()->onlyOwnedBy($guest)->get()->keyBy('category');
-    $scenario = Scenario::query()->onlyOwnedBy($guest)->first();
+    $outlook = Outlook::query()->onlyOwnedBy($guest)->first();
     $strategy = ConversionStrategy::query()->onlyOwnedBy($guest)->first();
     expect($holdings['brokerage']->parent_id)->toBe($holdings['retirement']->id)
         ->and($holdings['mortgage']->secured_by_id)->toBe($holdings['real_estate']->id)
         ->and($flows['salary']->account_id)->toBe($holdings['brokerage']->id)
         ->and($flows['food']->parent_id)->toBe($flows['household']->id)
-        ->and(ScenarioFlow::query()->where('scenario_id', $scenario->id)->value('flow_id'))->toBe($flows['salary']->id)
+        ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($guest)->first())
         ->conversion_strategy_id->toBe($strategy->id)
-        ->scenario_id->toBe($scenario->id)
+        ->outlook_id->toBe($outlook->id)
         ->and(Transfer::query()->onlyOwnedBy($guest)->first())
         ->from_holding_id->toBe($holdings['brokerage']->id)
         ->to_holding_id->toBe($holdings['mortgage']->id)

@@ -3,8 +3,8 @@
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
 use App\Models\User;
 use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\TaxCalculator;
@@ -293,10 +293,10 @@ it('leaves Social Security out of New York tax on the income page and in a proje
         $user = User::factory()->create();
         Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80, 'inflation_rate' => 0, 'state' => $state, 'state_brackets' => [['rate' => 5, 'up_to' => null]]]);
         Flow::factory()->income('social_security')->create(['user_id' => $user->id, 'amount' => 2000, 'taxation' => 'income_only', 'taxed_portion' => 85]);
-        $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+        $outlook = Outlook::factory()->create(['user_id' => $user->id]);
 
         $monthly = $this->actingAs($user)->get(route('finance.cashflow'))->viewData('page')['props']['cashflow']['taxes'];
-        $yearly = $this->actingAs($user)->get(route('finance.scenarios.show', $scenario))->viewData('page')['props']['totals'][1]['taxes'];
+        $yearly = $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->viewData('page')['props']['totals'][1]['taxes'];
 
         return [$monthly, $yearly];
     };

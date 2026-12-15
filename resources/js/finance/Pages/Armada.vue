@@ -181,7 +181,7 @@ const last = computed(() => props.projection[props.projection.length - 1]);
 
             <p class="text-xs text-fin-grey-500">
                 Income and expenses here are before tax: tax is worked out on all of a household's income together and has no share to hand one armada.
-                To change how any of this is projected, use <Link href="/finance/scenarios" class="text-fin-green-600 hover:underline">Projections &amp; scenarios</Link>.
+                To change how any of this is projected, use <Link href="/finance/outlooks" class="text-fin-green-600 hover:underline">Outlooks</Link>.
                 <template v-if="others.length"> To move something to another armada, edit it and pick the armada there.</template>
             </p>
         </div>

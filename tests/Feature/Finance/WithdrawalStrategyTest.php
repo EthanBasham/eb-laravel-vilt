@@ -2,8 +2,8 @@
 
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Scenario;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 use App\Services\Finance\WithdrawalBoard;
@@ -143,7 +143,7 @@ it('shows the tab with the buckets and each strategy\'s result', function () {
  */
 function withdrawalPayload(array $overrides = []): array
 {
-    return ['name' => 'Mine', 'kind' => 'conventional', 'scenario_id' => null, 'fill_rate' => null, 'spending_rule' => 'projection', 'spending_amount' => null, 'spending_percent' => null, ...$overrides];
+    return ['name' => 'Mine', 'kind' => 'conventional', 'outlook_id' => null, 'fill_rate' => null, 'spending_rule' => 'projection', 'spending_amount' => null, 'spending_percent' => null, ...$overrides];
 }
 
 /**
@@ -153,9 +153,9 @@ function withdrawalPayload(array $overrides = []): array
 it('runs every strategy at the tab\'s inflation and growth, and follows the fallbacks again once they are cleared', function () {
     $user = retiree();
     Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
-    $scenario = Scenario::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
     WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
-    WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'scenario_id' => $scenario->id]);
+    WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id]);
 
     $assumed = fn (): array => app(WithdrawalBoard::class)->for($user)['strategies']
         ->map(fn (array $strategy): array => [$strategy['assumptions']['inflation_rate'], $strategy['assumptions']['growth_rate']])
@@ -286,11 +286,11 @@ it('refuses a strategy it cannot run', function (array $overrides, string $field
 ]);
 
 it('builds on one of the user\'s own projections only', function () {
-    $theirs = Scenario::factory()->create();
+    $theirs = Outlook::factory()->create();
 
     $this->actingAs(User::factory()->create())
-        ->post(route('finance.retirement.withdrawals.store'), withdrawalPayload(['scenario_id' => $theirs->id]))
-        ->assertSessionHasErrors('scenario_id');
+        ->post(route('finance.retirement.withdrawals.store'), withdrawalPayload(['outlook_id' => $theirs->id]))
+        ->assertSessionHasErrors('outlook_id');
 });
 
 it('starts with one strategy for each order', function () {
