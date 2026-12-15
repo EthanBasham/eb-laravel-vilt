@@ -309,6 +309,11 @@ class OutlookBoard
      * `$inflationRate`: the inflation of whatever is projecting it. Null is
      * the profile's; a retirement tab passes its own.
      *
+     * An expense that is a share of an income is that income's row, year by
+     * year, times the share — the outlook's rate and pinned years for the
+     * income included — and only a year pinned on the expense itself differs.
+     * It has no rate of its own to give.
+     *
      * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
      * @param  Collection<int, OutlookFlow>  $settings  Empty for the baseline.
      * @return Collection<int, array<string, mixed>>
@@ -326,9 +331,50 @@ class OutlookBoard
             'inflation_rate' => $inflationRate ?? $profile->inflation_rate,
         ];
 
-        return $this->fleet->flowLeaves($flows)
+        $leaves = $this->fleet->flowLeaves($flows);
+        $rows = $leaves
             ->map(fn (Flow $flow): array => $this->row($flow, $settings->get($flow->id), $plan, $settings->get($flow->parent_id)?->annual_growth_rate))
-            ->values();
+            ->keyBy('id');
+
+        return $leaves->map(function (Flow $flow) use ($rows): array {
+            if ($flow->is_share && $rows->has($flow->percent_of_id)) {
+                return $this->shareRow($rows[$flow->id], $rows[$flow->percent_of_id], $flow->percent);
+            }
+
+            return $rows[$flow->id];
+        })->values();
+    }
+
+    /**
+     * A share's row, put on its income's figures: each year is the income's
+     * as projected here times the share, unless the share has that year
+     * pinned itself.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  array<string, mixed>  $income
+     * @return array<string, mixed>
+     */
+    private function shareRow(array $row, array $income, float $percent): array
+    {
+        foreach ($row['series'] as $index => $point) {
+            $from = $income['series'][$index];
+            $unpinned = round($from['amount'] * $percent / 100, 2);
+
+            $row['series'][$index] = [
+                ...$point,
+                'base' => round($from['base'] * $percent / 100, 2),
+                'unpinned' => $unpinned,
+                'amount' => $point['is_pinned'] ? $point['amount'] : $unpinned,
+                'is_restart' => false,
+            ];
+        }
+
+        return [
+            ...$row,
+            'rate' => $income['rate'],
+            'follows_inflation' => $income['follows_inflation'],
+            'total' => round(array_sum(array_column($row['series'], 'amount')), 2),
+        ];
     }
 
     /**
@@ -406,8 +452,10 @@ class OutlookBoard
         $series = [];
 
         foreach ($plan['years'] as $year) {
-            $base = round($flow->amountInYear($year, $plan['retirement_year'], $rate), 2);
-            $unpinned = $restart === null ? $base : round($flow->amountInYear($year, $plan['retirement_year'], $rate, $restart), 2);
+            // The inflation reaches only a share of an income, which takes
+            // no rate and follows the income's own.
+            $base = round($flow->amountInYear($year, $plan['retirement_year'], $rate, inflationRate: $plan['inflation_rate']), 2);
+            $unpinned = $restart === null ? $base : round($flow->amountInYear($year, $plan['retirement_year'], $rate, $restart, $plan['inflation_rate']), 2);
             $isPinned = array_key_exists($year, $pins);
             $isRestart = $isPinned && in_array($year, $restarts, true);
             $amount = $isPinned ? round((float) $pins[$year], 2) : $unpinned;
@@ -440,13 +488,18 @@ class OutlookBoard
             'direction' => $flow->direction,
             'category' => $flow->category,
             'category_label' => $flow->category_label,
-            'frequency_label' => config("finance.frequencies.{$flow->frequency}.label", $flow->frequency),
+            'frequency_label' => $flow->is_share
+                ? "{$flow->percent}% of {$flow->percentOf->name}"
+                : config("finance.frequencies.{$flow->frequency}.label", $flow->frequency),
             'holding_name' => $flow->holding?->name,
             'armada_id' => $flow->armada_key,
             // The asset it is paid into or out of, if it names one.
             'account_id' => $flow->routed_account_id,
             'account_name' => ($flow->account ?? $flow->parent?->account)?->name,
             'is_group' => false,
+            // A share of an income, which grows as the income does.
+            'percent' => $flow->is_share ? $flow->percent : null,
+            'percent_of_name' => $flow->is_share ? $flow->percentOf->name : null,
             // A one-time amount lands once; no rate has anything to compound.
             'is_one_time' => $flow->frequency === 'once',
             'taxation' => $flow->taxation,
@@ -459,7 +512,9 @@ class OutlookBoard
             'rate' => $rate,
             // The rate it grows at here is the inflation in effect, so a
             // market whose prices run ahead of that should move it too.
-            'follows_inflation' => $followsInflation && $flow->frequency !== 'once',
+            'follows_inflation' => $flow->is_share
+                ? $flow->percentOf->is_inflation_adjusted && $flow->percentOf->frequency !== 'once'
+                : $followsInflation && $flow->frequency !== 'once',
             'has_outlook_rate' => $settings?->annual_growth_rate !== null,
             'pinned_count' => count(array_filter($series, fn (array $point): bool => $point['is_pinned'])),
             'total' => round(array_sum(array_column($series, 'amount')), 2),

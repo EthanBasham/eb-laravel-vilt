@@ -7,6 +7,7 @@ use Illuminate\Validation\Validator;
 use App\Models\Finance\Armada;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use Carbon\Carbon;
 
 /**
  * An income stream or an expense, created or edited.
@@ -29,8 +30,30 @@ class SaveFlowRequest extends FinanceRequest
             'category' => ['required', 'string', Rule::in(array_keys(config("finance.flow_categories.{$direction}") ?? []))],
             'name' => ['required', 'string', 'max:80'],
             'amount' => ['required', 'numeric', 'min:0', 'max:999999999'],
+            /*
+             * An expense can be a percentage of one of the user's incomes
+             * instead of an amount — a manager's fee on the rent. While it
+             * is, the amount, frequency, rate and dates sent are ignored.
+             */
+            'percent_of_id' => [
+                'nullable',
+                'integer',
+                'prohibited_if:direction,income',
+                $this->owned(Flow::class)->where('direction', 'income'),
+            ],
+            'percent' => ['nullable', 'required_with:percent_of_id', 'numeric', 'gt:0', 'max:100'],
             'frequency' => ['required', 'string', Rule::in(array_keys(config('finance.frequencies')))],
             'hours_per_week' => ['nullable', 'required_if:frequency,hourly', 'numeric', 'between:0,168'],
+            // When in its period it lands. Every key may be sent whatever the
+            // frequency; only the frequency's own are kept (Flow::SCHEDULE_FIELDS).
+            'schedule' => ['nullable', 'array'],
+            'schedule.weekday' => ['nullable', 'integer', 'between:0,6'],
+            'schedule.day' => ['nullable', 'integer', 'between:1,31'],
+            'schedule.days' => ['nullable', 'array', 'max:2'],
+            'schedule.days.*' => ['nullable', 'integer', 'between:1,31'],
+            'schedule.months' => ['nullable', 'array', 'size:4'],
+            'schedule.months.*' => ['required', 'integer', 'between:1,12'],
+            'schedule.month' => ['nullable', 'integer', 'between:1,12'],
             'annual_growth_rate' => ['required', 'numeric', 'between:-50,50'],
             // Grow at the inflation in effect rather than the rate above,
             // which is kept for when this is turned off again. Left out, as
@@ -100,10 +123,36 @@ class SaveFlowRequest extends FinanceRequest
                     }
                 }
 
+                // Expenses that are a percentage of this income would be left
+                // a percentage of an expense.
+                if ($editing?->is_income && $this->input('direction') === 'expense' && $editing->shares()->exists()) {
+                    $validator->errors()->add('direction', 'Other expenses are a percentage of this income. Change them first.');
+                }
+
                 // Recategorising a flow out from under its items would leave
                 // them inside something that cannot hold them.
                 if ($editing && ! $isItemized($this->input('direction'), $this->input('category')) && $editing->children()->exists()) {
                     $validator->errors()->add('category', 'Move or remove the items inside this one before changing its category.');
+                }
+
+                $schedule = $this->input('schedule') ?? [];
+                $frequency = $this->input('frequency');
+
+                if (! is_array($schedule) || $validator->errors()->has('schedule*')) {
+                    $schedule = [];
+                }
+
+                if ($frequency === 'semimonthly' && count(array_filter($schedule['days'] ?? [])) === 2 && count(array_unique(array_filter($schedule['days']))) === 1) {
+                    $validator->errors()->add('schedule.days', 'Pick two different days.');
+                }
+
+                if ($frequency === 'quarterly' && count(array_unique($schedule['months'] ?? [])) < count($schedule['months'] ?? [])) {
+                    $validator->errors()->add('schedule.months', 'Pick four different months.');
+                }
+
+                // February is given its 29th, for leap years.
+                if ($frequency === 'annual' && isset($schedule['month'], $schedule['day']) && $schedule['day'] > Carbon::create(2024, (int) $schedule['month'])->daysInMonth) {
+                    $validator->errors()->add('schedule.day', 'That month has no such day.');
                 }
 
                 // Money lands in an account that carries a balance of its
@@ -122,6 +171,8 @@ class SaveFlowRequest extends FinanceRequest
      * armada, so neither keeps one that would be ignored. A one-time flow
      * given no date is dated today: left undated it would land in whatever
      * year and month it is looked at in, every time.
+     *
+     * A percentage is kept only with the income it is a percentage of.
      *
      * Only an expense can be exact. It is recorded from the month it was
      * first marked exact: an edit that keeps it exact keeps that month, and
@@ -143,10 +194,48 @@ class SaveFlowRequest extends FinanceRequest
             'holding_id' => $holdingId,
             'armada_id' => $parentId || $holdingId ? null : ($validated['armada_id'] ?? null),
             'account_id' => $validated['account_id'] ?? null,
+            'percent_of_id' => $validated['percent_of_id'] ?? null,
+            'percent' => isset($validated['percent_of_id']) ? $validated['percent'] : null,
+            'schedule' => $this->schedule($validated['frequency'], $validated['schedule'] ?? []),
             'starts_on' => $validated['starts_on'] ?? ($validated['frequency'] === 'once' ? now()->toDateString() : null),
             'is_exact' => $isExact,
             'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
         ];
+    }
+
+    /**
+     * The schedule as stored: only the keys the frequency takes, as whole
+     * numbers, days and months in order. A quarterly flow given no months
+     * lands at the end of each quarter. Null when nothing is set.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, int|list<int>>|null
+     */
+    private function schedule(string $frequency, array $input): ?array
+    {
+        $schedule = [];
+
+        foreach (Flow::SCHEDULE_FIELDS[$frequency] ?? [] as $key) {
+            $value = $input[$key] ?? null;
+
+            if (is_array($value)) {
+                $value = array_map(intval(...), array_values(array_filter($value, is_numeric(...))));
+                sort($value);
+                $value = $value ?: null;
+            } elseif ($value !== null) {
+                $value = (int) $value;
+            }
+
+            if ($value !== null) {
+                $schedule[$key] = $value;
+            }
+        }
+
+        if ($frequency === 'quarterly' && ! isset($schedule['months'])) {
+            $schedule['months'] = Flow::DEFAULT_QUARTER_MONTHS;
+        }
+
+        return $schedule ?: null;
     }
 
     /**

@@ -3,8 +3,10 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Profile;
 use App\Models\User;
 
 /**
@@ -33,11 +35,16 @@ class Fleet
             ->with(['positions', 'children.positions'])
             ->inDefaultOrder()->get();
 
-        $holdings->each(function (Holding $holding): void {
-            $holding->setRelation('parent', null);
+        // One profile for the lot: a holding that follows the market reads
+        // its market return.
+        $profile = Profile::query()->onlyOwnedBy($user)->first();
+
+        $holdings->each(function (Holding $holding) use ($profile): void {
+            $holding->setRelation('parent', null)->setRelation('profile', $profile);
 
             $holding->children->each(fn (Holding $child) => $child
                 ->setRelation('parent', $holding)
+                ->setRelation('profile', $profile)
                 ->setRelation('children', $holding->newCollection()));
         });
 
@@ -45,6 +52,25 @@ class Fleet
         // can only order by the balance column, which is nothing for a
         // holding valued by the accounts or positions inside it.
         return $holdings->sortBy([['side', 'asc'], fn (Holding $a, Holding $b): int => $b->value <=> $a->value])->values();
+    }
+
+    /**
+     * The user's flotillas, each handed its holdings out of the listing
+     * given — Fleet::holdings() — and each holding its flows out of the
+     * flows given — Fleet::flows() — so nothing is loaded twice.
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @param  Collection<int, Flow>  $flows
+     * @return Collection<int, Flotilla>
+     */
+    public function flotillas(User $user, Collection $holdings, Collection $flows): Collection
+    {
+        $flowsByHolding = $flows->whereNotNull('holding_id')->groupBy('holding_id');
+        $members = $holdings->whereNotNull('flotilla_id')->each(fn (Holding $holding) => $holding
+            ->setRelation('flows', $holding->newCollection($flowsByHolding->get($holding->id)?->all() ?? [])));
+
+        return Flotilla::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
+            ->each(fn (Flotilla $flotilla) => $flotilla->setRelation('holdings', $flotilla->newCollection($members->where('flotilla_id', $flotilla->id)->values()->all())));
     }
 
     /**
@@ -87,6 +113,16 @@ class Fleet
                 ->setRelation('holding', null)
                 ->setRelation('children', $flow->newCollection()));
         });
+
+        // An expense that is a share of an income reads the income from the
+        // same list, items and all, rather than loading it again.
+        $byId = $flows->concat($flows->flatMap->children)->keyBy('id');
+
+        foreach ($byId as $flow) {
+            if ($flow->percent_of_id !== null) {
+                $flow->setRelation('percentOf', $byId->get($flow->percent_of_id));
+            }
+        }
 
         return $flows;
     }

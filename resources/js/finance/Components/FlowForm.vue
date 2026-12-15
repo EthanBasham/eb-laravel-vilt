@@ -3,6 +3,8 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
+import QuarterMonthsPicker from './QuarterMonthsPicker.vue';
+import { DEFAULT_QUARTER_MONTHS, MONTHS, WEEKDAYS, daysInMonth, ordinal } from '../lib/schedule';
 
 /**
  * Add or edit an income stream or an expense.
@@ -38,7 +40,13 @@ const accounts = computed(() => (usePage().props.accounts ?? []).filter((account
 // The profile's inflation rate: what an inflation-adjusted flow is shown
 // rising by. A retirement tab with a rate of its own uses that instead.
 const inflationRate = computed(() => usePage().props.inflation_rate);
+// The incomes an expense can be a percentage of.
+const incomes = computed(() => usePage().props.incomes ?? []);
 const dialog = ref(null);
+
+// Every schedule field at once, so switching frequency back and forth keeps
+// what was picked; the server keeps only the frequency's own.
+const blankSchedule = () => ({ weekday: null, day: null, days: [null, null], months: [...DEFAULT_QUARTER_MONTHS], month: null });
 
 // Given as a function so form.reset() always starts from these blanks. With a
 // plain object, Inertia makes each successful submit the new defaults, and the
@@ -48,8 +56,12 @@ const form = useForm(() => ({
     category: '',
     name: '',
     amount: 0,
+    // An expense that is a percentage of an income instead of an amount.
+    percent_of_id: null,
+    percent: null,
     frequency: 'monthly',
     hours_per_week: null,
+    schedule: blankSchedule(),
     annual_growth_rate: 0,
     // Grow at the inflation in effect instead of the rate above, which is
     // kept for when this is turned off again.
@@ -68,6 +80,33 @@ const form = useForm(() => ({
 }));
 
 const isItem = computed(() => form.parent_id !== null);
+
+/*
+ * What an expense costs: an amount of its own, or a percentage of one of the
+ * incomes — a manager's fee on the rent. A percentage follows the income's
+ * timing, dates and yearly change, so those fields are not offered with it.
+ */
+const costKind = ref('amount');
+const isShare = computed(() => form.direction === 'expense' && costKind.value === 'percent');
+const shareOf = computed(() => incomes.value.find((income) => income.id === form.percent_of_id));
+
+/*
+ * How it changes each year. Static never changes; Fixed rises by a known
+ * rate of its own; Follows inflation rises with whatever inflation projects
+ * it. Saved as the rate and the inflation flag: Static is a rate of 0, and
+ * inflation keeps the rate underneath for when it is turned off again.
+ */
+const growthMode = ref('static');
+const growthModes = {
+    static: 'Static',
+    fixed: 'Fixed',
+    inflation: 'Follows inflation',
+};
+const modeOf = (flow) => {
+    if (flow.is_inflation_adjusted) return 'inflation';
+
+    return Number(flow.annual_growth_rate) ? 'fixed' : 'static';
+};
 
 // An item takes any category but one that holds items itself.
 const categories = computed(() => {
@@ -94,10 +133,18 @@ watch(() => props.open, (open) => {
             form[key] = props.flow[key];
         });
 
+        growthMode.value = modeOf(props.flow);
+        costKind.value = props.flow.percent_of_id ? 'percent' : 'amount';
+
+        const saved = props.flow.schedule ?? {};
+        form.schedule = { ...blankSchedule(), ...saved, days: [saved.days?.[0] ?? null, saved.days?.[1] ?? null] };
+
         return;
     }
 
     form.reset();
+    growthMode.value = 'static';
+    costKind.value = 'amount';
     form.direction = props.parent ? 'expense' : props.direction;
     form.holding_id = props.holdingId;
     form.armada_id = props.armadaId;
@@ -128,10 +175,26 @@ const onCategoryChange = () => {
 };
 
 const isIncome = computed(() => form.direction === 'income');
+
+// The days an annual flow's month has, so Feb 30 cannot be picked.
+const annualDays = computed(() => (form.schedule.month ? daysInMonth(form.schedule.month) : 31));
+watch(annualDays, (days) => {
+    if (form.schedule.day > days) form.schedule.day = days;
+});
+
+const scheduleError = computed(() => Object.entries(form.errors).find(([key]) => key.startsWith('schedule'))?.[1]);
 const amountLabel = computed(() => ({ hourly: 'Hourly rate', once: 'Amount' }[form.frequency] ?? 'Amount each time'));
 
 const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
+
+    form.transform((data) => ({
+        ...data,
+        is_inflation_adjusted: growthMode.value === 'inflation',
+        annual_growth_rate: growthMode.value === 'static' ? 0 : data.annual_growth_rate,
+        percent_of_id: isShare.value ? data.percent_of_id : null,
+        percent: isShare.value ? data.percent : null,
+    }));
 
     if (props.flow) {
         form.patch(`/finance/flows/${props.flow.id}`, options);
@@ -170,44 +233,128 @@ const save = () => {
                 Enter one estimate for everything the household spends, or leave it rough and itemise it on the Monthly budget — once it has items, it comes to their sum.
             </p>
 
-            <div class="grid gap-4 sm:grid-cols-3">
-                <Field label="How often" :error="form.errors.frequency">
-                    <select v-model="form.frequency">
-                        <option v-for="(frequency, key) in lists.frequencies" :key="key" :value="key">{{ frequency.label }}</option>
-                    </select>
-                </Field>
-                <div>
-                    <Field :label="amountLabel" prefix="$" :error="form.errors.amount || form.errors.is_exact">
-                        <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
-                    </Field>
-                    <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
-                        <input v-model="form.is_exact" type="checkbox">
-                        Exact
-                    </label>
-                </div>
-                <Field v-if="form.frequency === 'hourly'" label="Hours a week" :error="form.errors.hours_per_week">
-                    <input v-model.number="form.hours_per_week" type="number" min="0" max="168" step="0.25">
-                </Field>
-                <div v-else>
-                    <Field label="Yearly change" suffix="% / yr" :error="form.errors.annual_growth_rate || form.errors.is_inflation_adjusted">
-                        <input v-if="form.is_inflation_adjusted" :value="inflationRate" type="number" disabled>
-                        <input v-else v-model.number="form.annual_growth_rate" type="number" step="0.1">
-                    </Field>
-                    <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal">
-                        <input v-model="form.is_inflation_adjusted" type="checkbox">
-                        Inflation-adjusted
-                    </label>
-                </div>
-            </div>
+            <Field v-if="!isIncome && incomes.length" label="Costs">
+                <select v-model="costKind">
+                    <option value="amount">A set amount</option>
+                    <option value="percent">A percentage of an income</option>
+                </select>
+            </Field>
 
-            <div class="grid gap-4 sm:grid-cols-2">
-                <Field :label="form.frequency === 'once' ? 'On' : 'Starts'" hint="Blank means already running." :error="form.errors.starts_on">
-                    <input v-model="form.starts_on" type="date">
-                </Field>
-                <Field v-if="form.frequency !== 'once'" label="Ends" hint="Blank means open-ended." :error="form.errors.ends_on">
-                    <input v-model="form.ends_on" type="date">
-                </Field>
-            </div>
+            <template v-if="isShare">
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <div>
+                        <Field label="Percentage" suffix="%" :error="form.errors.percent || form.errors.is_exact">
+                            <input v-model.number="form.percent" type="number" min="0.01" max="100" step="0.01" required>
+                        </Field>
+                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
+                            <input v-model="form.is_exact" type="checkbox">
+                            Exact
+                        </label>
+                    </div>
+                    <Field label="Of" :error="form.errors.percent_of_id" class="sm:col-span-2">
+                        <select v-model="form.percent_of_id" required>
+                            <option :value="null" disabled>Pick an income</option>
+                            <option v-for="income in incomes" :key="income.id" :value="income.id">{{ income.name }}</option>
+                        </select>
+                    </Field>
+                </div>
+                <p class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
+                    It follows {{ shareOf?.name ?? 'the income' }}: paid when it is, for as long as it runs, and rising as it does.
+                </p>
+            </template>
+
+            <template v-else>
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <Field label="How often" :error="form.errors.frequency">
+                        <select v-model="form.frequency">
+                            <option v-for="(frequency, key) in lists.frequencies" :key="key" :value="key">{{ frequency.label }}</option>
+                        </select>
+                    </Field>
+                    <div>
+                        <Field :label="amountLabel" prefix="$" :error="form.errors.amount || form.errors.is_exact">
+                            <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
+                        </Field>
+                        <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
+                            <input v-model="form.is_exact" type="checkbox">
+                            Exact
+                        </label>
+                    </div>
+                    <Field v-if="form.frequency === 'hourly'" label="Hours a week" :error="form.errors.hours_per_week">
+                        <input v-model.number="form.hours_per_week" type="number" min="0" max="168" step="0.25">
+                    </Field>
+                    <Field v-else label="Each year" :error="form.errors.is_inflation_adjusted">
+                        <select v-model="growthMode">
+                            <option v-for="(label, key) in growthModes" :key="key" :value="key">{{ label }}</option>
+                        </select>
+                    </Field>
+                </div>
+
+                <div v-if="form.frequency !== 'hourly' && growthMode !== 'static'" class="grid gap-4 sm:grid-cols-3">
+                    <Field v-if="growthMode === 'fixed'" label="Rising by" suffix="% / yr" :error="form.errors.annual_growth_rate" class="sm:col-span-1">
+                        <input v-model.number="form.annual_growth_rate" type="number" step="0.1" required>
+                    </Field>
+                    <Field v-else label="Rising by" suffix="% / yr" class="sm:col-span-1">
+                        <input :value="inflationRate" type="number" disabled>
+                    </Field>
+                </div>
+
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <Field :label="form.frequency === 'once' ? 'On' : 'Starts'" hint="Blank means already running." :error="form.errors.starts_on">
+                        <input v-model="form.starts_on" type="date">
+                    </Field>
+                    <Field v-if="form.frequency !== 'once'" label="Ends" hint="Blank means open-ended." :error="form.errors.ends_on">
+                        <input v-model="form.ends_on" type="date">
+                    </Field>
+                </div>
+
+                <div v-if="['weekly', 'biweekly', 'semimonthly', 'monthly', 'quarterly', 'annual'].includes(form.frequency)" class="grid gap-4 sm:grid-cols-2">
+                    <Field v-if="['weekly', 'biweekly'].includes(form.frequency)" label="Day of the week" :error="scheduleError">
+                        <select v-model="form.schedule.weekday">
+                            <option :value="null">Not set</option>
+                            <option v-for="(weekday, index) in WEEKDAYS" :key="weekday" :value="index">{{ weekday }}</option>
+                        </select>
+                    </Field>
+
+                    <template v-else-if="form.frequency === 'semimonthly'">
+                        <Field v-for="(label, index) in ['First day', 'Second day']" :key="label" :label="label" :hint="index === 1 ? 'A short month uses its last day.' : ''" :error="index === 0 ? scheduleError : ''">
+                            <select v-model="form.schedule.days[index]">
+                                <option :value="null">Not set</option>
+                                <option v-for="day in 31" :key="day" :value="day">{{ ordinal(day) }}</option>
+                            </select>
+                        </Field>
+                    </template>
+
+                    <Field v-else-if="form.frequency === 'monthly'" label="Day of the month" hint="A short month uses its last day." :error="scheduleError">
+                        <select v-model="form.schedule.day">
+                            <option :value="null">Not set</option>
+                            <option v-for="day in 31" :key="day" :value="day">{{ ordinal(day) }}</option>
+                        </select>
+                    </Field>
+
+                    <!-- Not a Field: a <label> would pass every click inside it, the month dialog's included, on to its first button. -->
+                    <div v-else-if="form.frequency === 'quarterly'" class="sm:col-span-2" role="group" aria-labelledby="quarter-months-label">
+                        <span id="quarter-months-label" class="mb-1 block text-xs font-medium text-fin-grey-600">Months</span>
+                        <QuarterMonthsPicker v-model="form.schedule.months" />
+                        <span v-if="scheduleError" class="mt-1 block text-xs text-fin-red-600">{{ scheduleError }}</span>
+                        <span v-else class="mt-1 block text-xs text-fin-grey-500">Click one to change it.</span>
+                    </div>
+
+                    <template v-else-if="form.frequency === 'annual'">
+                        <Field label="Month" :error="scheduleError">
+                            <select v-model="form.schedule.month">
+                                <option :value="null">Not set</option>
+                                <option v-for="(month, index) in MONTHS" :key="month.short" :value="index + 1">{{ month.long }}</option>
+                            </select>
+                        </Field>
+                        <Field label="Day" hint="Optional.">
+                            <select v-model="form.schedule.day" :disabled="!form.schedule.month">
+                                <option :value="null">Any day</option>
+                                <option v-for="day in annualDays" :key="day" :value="day">{{ ordinal(day) }}</option>
+                            </select>
+                        </Field>
+                    </template>
+                </div>
+            </template>
 
             <Field v-if="holdings.length && !holdingId && !isItem" label="Belongs to" hint="Hang it off an asset or a debt — rent on a property, its insurance." :error="form.errors.holding_id">
                 <select v-model="form.holding_id">

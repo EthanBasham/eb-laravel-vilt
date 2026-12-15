@@ -27,6 +27,11 @@ const props = defineProps({
     parent: { type: Object, default: null },
     // The armada a new holding starts in — set when adding from an armada's page.
     armadaId: { type: Number, default: null },
+    // The flotilla it is in or is being added to, as { id, name, kind }. It
+    // narrows the types to the kind's, and takes the place of "secured
+    // against" and the armada: a loan in a flotilla is secured by its asset,
+    // and everything in one sails in its armada.
+    flotilla: { type: Object, default: null },
 });
 
 const emit = defineEmits(['close']);
@@ -42,12 +47,16 @@ const form = useForm({
     tax_type: null,
     parent_id: null,
     armada_id: null,
+    flotilla_id: null,
     name: '',
     institution: '',
     balance: 0,
     credit_limit: null,
     is_liquid: true,
     annual_rate: 0,
+    // Grow at the market return instead of the rate above, which is kept for
+    // when this is turned off again.
+    follows_market: false,
     monthly_contribution: 0,
     secured_by_id: null,
     notes: '',
@@ -56,6 +65,13 @@ const form = useForm({
 // What the type select offers. Inside a compound account, only the types it
 // can hold; otherwise everything, grouped by side of the balance sheet.
 const grouped = computed(() => {
+    if (props.flotilla) {
+        const kind = lists.value.flotilla_kinds[props.flotilla.kind];
+        const side = props.holding?.side ?? props.side;
+
+        return { [`In ${props.flotilla.name}`]: kind[side === 'asset' ? 'asset_types' : 'loan_types'].map((key) => [key, types.value[key]]) };
+    }
+
     if (props.parent) {
         const holds = types.value[props.parent.type]?.holds ?? [];
 
@@ -92,6 +108,7 @@ watch(() => props.open, (open) => {
         form.tax_type = props.holding.tax_type;
         form.parent_id = props.holding.parent_id;
         form.armada_id = props.holding.armada_id;
+        form.flotilla_id = props.holding.flotilla_id ?? null;
         // A built name is left out, so the field stays blank and the name
         // keeps following the account's facts unless one is typed in.
         form.name = props.holding.has_own_name ? props.holding.name : '';
@@ -100,6 +117,7 @@ watch(() => props.open, (open) => {
         form.credit_limit = props.holding.credit_limit;
         form.is_liquid = props.holding.is_liquid;
         form.annual_rate = props.holding.annual_rate;
+        form.follows_market = props.holding.follows_market;
         form.monthly_contribution = props.holding.monthly_contribution;
         form.secured_by_id = props.holding.secured_by_id;
         form.notes = props.holding.notes ?? '';
@@ -111,6 +129,7 @@ watch(() => props.open, (open) => {
     form.type = firstTypeOn(props.side);
     form.parent_id = props.parent?.id ?? null;
     form.armada_id = props.armadaId;
+    form.flotilla_id = props.flotilla?.id ?? null;
     form.annual_rate = types.value[form.type].rate;
     fillRetirementFacts();
 }, { immediate: true });
@@ -129,6 +148,11 @@ const builtName = computed(() => {
 
     return [form.institution?.trim(), label].filter(Boolean).join(' ');
 });
+
+// Brokerage, retirement and HSA accounts may follow the market return, set
+// once on the settings page, instead of a rate of their own.
+const canFollowMarket = computed(() => Boolean(types.value[form.type]?.follows_market));
+const marketReturnRate = computed(() => usePage().props.market_return_rate);
 
 const hasLiquidityChoice = computed(() => Boolean(types.value[form.type]?.has_liquidity_choice));
 const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit_limit));
@@ -160,7 +184,7 @@ const save = () => {
 </script>
 
 <template>
-    <FinDialog ref="dialog" :open="open" :title="holding ? `Edit ${holding.name}` : (parent ? `Add an account inside ${parent.name}` : 'Add to your fleet')" @close="emit('close')">
+    <FinDialog ref="dialog" :open="open" :title="holding ? `Edit ${holding.name}` : (parent ? `Add an account inside ${parent.name}` : (flotilla ? `Add to ${flotilla.name}` : 'Add to your fleet'))" @close="emit('close')">
         <form class="flex flex-col gap-4" @submit.prevent="save">
             <Field label="Type" :error="form.errors.type || form.errors.parent_id">
                 <select v-model="form.type" @change="onTypeChange">
@@ -215,9 +239,19 @@ const save = () => {
                 >
                     <input v-model.number="form.balance" type="number" min="0" step="0.01" required>
                 </Field>
-                <Field :label="isLiability ? 'Interest rate (APR)' : 'Expected growth'" suffix="% / yr" :error="form.errors.annual_rate">
-                    <input v-model.number="form.annual_rate" type="number" step="0.001" :required="!isLiability">
-                </Field>
+                <div>
+                    <Field
+                        :label="isLiability ? 'Interest rate (APR)' : 'Expected growth'" suffix="% / yr" :error="form.errors.annual_rate || form.errors.follows_market"
+                        :hint="canFollowMarket && form.follows_market && holding?.positions_count ? 'Used in place of its positions\' returns.' : ''"
+                    >
+                        <input v-if="canFollowMarket && form.follows_market" :value="marketReturnRate" type="number" disabled>
+                        <input v-else v-model.number="form.annual_rate" type="number" step="0.001" :required="!isLiability">
+                    </Field>
+                    <label v-if="canFollowMarket" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="Grows at the market return set on the settings page.">
+                        <input v-model="form.follows_market" type="checkbox">
+                        Follows market
+                    </label>
+                </div>
                 <Field :label="isLiability ? 'Monthly payment' : 'Monthly contribution'" prefix="$" :error="form.errors.monthly_contribution">
                     <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability">
                 </Field>
@@ -232,15 +266,15 @@ const save = () => {
                 <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
             </Field>
 
-            <Field v-if="isLiability && assets.length" label="Secured against" hint="The asset this debt is borrowed against, if any." :error="form.errors.secured_by_id">
+            <Field v-if="isLiability && assets.length && !form.flotilla_id" label="Secured against" hint="The asset this debt is borrowed against, if any." :error="form.errors.secured_by_id">
                 <select v-model="form.secured_by_id">
                     <option :value="null">Nothing</option>
                     <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
                 </select>
             </Field>
 
-            <!-- An account inside another sails with the outer one. -->
-            <Field v-if="armadas.length && !form.parent_id" label="Armada" hint="The part of the fleet it belongs with." :error="form.errors.armada_id">
+            <!-- An account inside another sails with the outer one, and a holding in a flotilla with the flotilla. -->
+            <Field v-if="armadas.length && !form.parent_id && !form.flotilla_id" label="Armada" hint="The part of the fleet it belongs with." :error="form.errors.armada_id">
                 <select v-model="form.armada_id">
                     <option :value="null">Unassigned</option>
                     <option v-for="armada in armadas" :key="armada.id" :value="armada.id">{{ armada.name }}</option>

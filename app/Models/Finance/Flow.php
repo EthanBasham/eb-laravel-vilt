@@ -27,26 +27,57 @@ use Database\Factories\Finance\FlowFactory;
  * it is paid into or out of. `armada_id` is the armada it sails in when it
  * belongs to no holding; see `armada_key`.
  *
+ * An expense can be a share of an income instead of an amount of its own —
+ * a property manager's 8% of the rent. `percent_of_id` names the income and
+ * `percent` the share; while set, every amount below is the income's times
+ * the share, so it follows the income's frequency, dates and growth, and its
+ * own amount, frequency, rate and dates are ignored. Load `percentOf` before
+ * reading amounts across a list — Fleet::flows() does.
+ *
  * @property-read bool $is_compound
  * @property-read bool $is_itemized
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read bool $is_income
+ * @property-read bool $is_share
  * @property-read float $annual_amount
  * @property-read float $monthly_amount
  * @property-read float $current_monthly_amount
  * @property-read bool $is_earned
  * @property-read float $taxable_share
  * @property-read string $category_label
+ * @property-read ?string $schedule_label
+ * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'account_id', 'direction', 'category', 'name', 'amount', 'frequency', 'hours_per_week', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
     use HasFactory;
 
     protected $table = 'fin_flows';
+
+    /**
+     * When in its period each frequency lands, as the keys of `schedule`:
+     * the day of the week (0 Sunday to 6 Saturday), the days or day of the
+     * month (1 to 31, a short month's last day standing in for one it lacks),
+     * the four months of a quarterly flow, or an annual one's month and, if
+     * given, day. One-time and hourly flows have no schedule.
+     *
+     * @var array<string, list<string>>
+     */
+    public const SCHEDULE_FIELDS = [
+        'weekly' => ['weekday'],
+        'biweekly' => ['weekday'],
+        'semimonthly' => ['days'],
+        'monthly' => ['day'],
+        'quarterly' => ['months'],
+        'annual' => ['month', 'day'],
+    ];
+
+    /** The months a quarterly flow lands in until others are chosen. */
+    public const DEFAULT_QUARTER_MONTHS = [3, 6, 9, 12];
 
     /**
      * An income is taxed whole unless a smaller portion is set.
@@ -66,7 +97,9 @@ class Flow extends OwnedModel
     {
         return [
             'amount' => 'float',
+            'percent' => 'float',
             'hours_per_week' => 'float',
+            'schedule' => 'array',
             'annual_growth_rate' => 'float',
             'is_inflation_adjusted' => 'boolean',
             'taxed_portion' => 'float',
@@ -97,10 +130,18 @@ class Flow extends OwnedModel
      * from: the years after it compound from that amount, taken as a whole
      * year's, instead of from today's. Dates and retirement apply as ever.
      *
+     * A share of an income is the income's own year, by its own rate, times
+     * the share: neither `$growthRate` nor `$restart` reaches it.
+     * OutlookBoard::rows() puts it on the income's outlook figures instead.
+     *
      * @param  array{year: int, amount: float}|null  $restart
      */
     public function amountInYear(int $year, ?int $retirementYear = null, ?float $growthRate = null, ?array $restart = null, ?float $inflationRate = null): float
     {
+        if ($this->is_share) {
+            return $this->percentOf->amountInYear($year, $retirementYear, inflationRate: $inflationRate) * $this->percent / 100;
+        }
+
         if ($this->is_compound) {
             return (float) $this->children->sum(fn (self $item): float => $item->amountInYear($year, $retirementYear, $growthRate, inflationRate: $inflationRate));
         }
@@ -150,6 +191,10 @@ class Flow extends OwnedModel
      */
     public function plannedFor(CarbonInterface $month, ?float $inflationRate = null): float
     {
+        if ($this->is_share) {
+            return $this->percentOf->plannedFor($month, $inflationRate) * $this->percent / 100;
+        }
+
         if ($this->is_compound) {
             return (float) $this->children->sum(fn (self $item): float => $item->plannedFor($month, $inflationRate));
         }
@@ -240,9 +285,36 @@ class Flow extends OwnedModel
         }
     }
 
+    /**
+     * Turns the expenses that are a share of this income into ordinary ones
+     * at what they come to today — monthly, on the income's dates and
+     * growth — so removing the income does not leave them meaning nothing.
+     */
+    public function freezeShares(): void
+    {
+        $this->shares->each(fn (self $share) => $share->update([
+            'percent_of_id' => null,
+            'percent' => null,
+            'amount' => round($this->annual_amount * $share->percent / 100 / 12, 2),
+            'frequency' => 'monthly',
+            'hours_per_week' => null,
+            'schedule' => null,
+            'annual_growth_rate' => $this->annual_growth_rate,
+            'is_inflation_adjusted' => $this->is_inflation_adjusted,
+            'starts_on' => $this->starts_on,
+            'ends_on' => $this->ends_on,
+        ]));
+    }
+
     protected function isIncome(): Attribute
     {
         return Attribute::get(fn (): bool => $this->direction === 'income');
+    }
+
+    /** Whether it is a percentage of an income rather than an amount of its own. */
+    protected function isShare(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->percent_of_id !== null && $this->percentOf !== null);
     }
 
     /** Whether other flows sit inside this one. */
@@ -292,6 +364,10 @@ class Flow extends OwnedModel
     protected function annualAmount(): Attribute
     {
         return Attribute::get(function (): float {
+            if ($this->is_share) {
+                return $this->percentOf->annual_amount * $this->percent / 100;
+            }
+
             if ($this->is_compound) {
                 return (float) $this->children->sum->annual_amount;
             }
@@ -324,6 +400,10 @@ class Flow extends OwnedModel
     protected function currentMonthlyAmount(): Attribute
     {
         return Attribute::get(function (): float {
+            if ($this->is_share) {
+                return $this->percentOf->current_monthly_amount * $this->percent / 100;
+            }
+
             if ($this->is_compound) {
                 return (float) $this->children->sum->current_monthly_amount;
             }
@@ -362,6 +442,59 @@ class Flow extends OwnedModel
         return Attribute::get(fn (): string => config("finance.flow_categories.{$this->direction}.{$this->category}.label", $this->category));
     }
 
+    /**
+     * How it changes from year to year, as the form offers it: `inflation`
+     * follows the inflation of whatever projects it, `fixed` rises by a
+     * known rate of its own (a lease escalator, a set pension increase), and
+     * `static` never changes. Fixed at 0% is static: the two differ only in
+     * name, so the columns hold no mode of their own.
+     */
+    protected function growthMode(): Attribute
+    {
+        return Attribute::get(function (): string {
+            if ($this->is_inflation_adjusted) {
+                return 'inflation';
+            }
+
+            return $this->annual_growth_rate == 0 ? 'static' : 'fixed';
+        });
+    }
+
+    /**
+     * When it lands, in words — "Fridays", "1st & 15th", "Mar, Jun, Sep,
+     * Dec", "Apr 15" — or null with no schedule.
+     */
+    protected function scheduleLabel(): Attribute
+    {
+        return Attribute::get(function (): ?string {
+            if ($this->is_share) {
+                return $this->percentOf->schedule_label;
+            }
+
+            $schedule = $this->schedule ?? [];
+            $ordinal = fn (int $day): string => $day.match (true) {
+                in_array($day % 100, [11, 12, 13], true) => 'th',
+                $day % 10 === 1 => 'st',
+                $day % 10 === 2 => 'nd',
+                $day % 10 === 3 => 'rd',
+                default => 'th',
+            };
+            $weekday = fn (int $day): string => now()->startOfWeek(CarbonInterface::SUNDAY)->addDays($day)->format('l');
+            $month = fn (int $month, string $format = 'M'): string => now()->setDate(2000, $month, 1)->format($format);
+
+            return match (true) {
+                isset($schedule['weekday']) && $this->frequency === 'biweekly' => 'Every other '.$weekday($schedule['weekday']),
+                isset($schedule['weekday']) => $weekday($schedule['weekday']).'s',
+                ! empty($schedule['days']) => implode(' & ', array_map($ordinal, $schedule['days'])),
+                ! empty($schedule['months']) => implode(', ', array_map($month, $schedule['months'])),
+                isset($schedule['month'], $schedule['day']) => $month($schedule['month']).' '.$schedule['day'],
+                isset($schedule['month']) => 'In '.$month($schedule['month'], 'F'),
+                isset($schedule['day']) => 'On the '.$ordinal($schedule['day']),
+                default => null,
+            };
+        });
+    }
+
     protected function props(): Attribute
     {
         return Attribute::get(fn (): array => [
@@ -379,11 +512,19 @@ class Flow extends OwnedModel
             'category_label' => $this->category_label,
             'name' => $this->name,
             'amount' => $this->amount,
+            'percent_of_id' => $this->percent_of_id,
+            'percent' => $this->percent,
+            'percent_of_name' => $this->percentOf?->name,
             'frequency' => $this->frequency,
-            'frequency_label' => config("finance.frequencies.{$this->frequency}.label", $this->frequency),
+            'frequency_label' => $this->is_share
+                ? config("finance.frequencies.{$this->percentOf->frequency}.label", $this->percentOf->frequency)
+                : config("finance.frequencies.{$this->frequency}.label", $this->frequency),
             'hours_per_week' => $this->hours_per_week,
+            'schedule' => $this->schedule,
+            'schedule_label' => $this->schedule_label,
             'annual_growth_rate' => $this->annual_growth_rate,
             'is_inflation_adjusted' => $this->is_inflation_adjusted,
+            'growth_mode' => $this->growth_mode,
             'taxation' => $this->taxation,
             'taxation_label' => config("finance.flow_taxations.{$this->taxation}.label"),
             'taxed_portion' => $this->taxed_portion,
@@ -395,11 +536,13 @@ class Flow extends OwnedModel
             'annual_amount' => round($this->annual_amount, 2),
             // What it brings in or costs a month today, which a table totals.
             'current_monthly_amount' => round($this->current_monthly_amount, 2),
-            'is_running' => $this->is_compound || $this->frequency === 'once' || $this->current_monthly_amount > 0 || $this->amount == 0,
+            'is_running' => $this->is_share
+                ? $this->percentOf->current_monthly_amount > 0 || $this->percentOf->amount == 0 || $this->percentOf->is_compound
+                : $this->is_compound || $this->frequency === 'once' || $this->current_monthly_amount > 0 || $this->amount == 0,
             // Not running because it has yet to begin, rather than because
             // it is over. Decided here, in app time: a browser's idea of
             // today is UTC's by the evening.
-            'starts_later' => (bool) $this->starts_on?->isAfter(today()),
+            'starts_later' => (bool) ($this->is_share ? $this->percentOf : $this)->starts_on?->isAfter(today()),
         ]);
     }
 
@@ -457,6 +600,26 @@ class Flow extends OwnedModel
     public function children(): HasMany
     {
         return $this->hasMany(self::class, 'parent_id');
+    }
+
+    /**
+     * The income this expense is a percentage of.
+     *
+     * @return BelongsTo<Flow, $this>
+     */
+    public function percentOf(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'percent_of_id');
+    }
+
+    /**
+     * The expenses that are a percentage of this income.
+     *
+     * @return HasMany<Flow, $this>
+     */
+    public function shares(): HasMany
+    {
+        return $this->hasMany(self::class, 'percent_of_id');
     }
 
     /** @return HasMany<Actual, $this> */

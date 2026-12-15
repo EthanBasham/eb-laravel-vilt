@@ -319,3 +319,56 @@ it('plans a month in a later year at the amount the flow has grown to', function
     expect($flow->plannedFor(now()))->toEqualWithDelta(1000, 0.01)
         ->and($flow->plannedFor(now()->addYears(2)))->toEqualWithDelta(1102.50, 0.01);
 });
+
+// When a flow lands
+
+it('saves when in its period a flow lands, keeping only what its frequency takes', function (string $frequency, array $sent, ?array $stored, ?string $label) {
+    $user = User::factory()->create();
+    $everything = ['weekday' => 5, 'day' => 15, 'days' => [null, null], 'months' => [3, 6, 9, 12], 'month' => null];
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['direction' => 'income', 'category' => 'salary', 'frequency' => $frequency, 'hours_per_week' => 40, 'schedule' => [...$everything, ...$sent]]))
+        ->assertSessionHasNoErrors();
+
+    $flow = Flow::query()->sole();
+
+    expect($flow->schedule)->toBe($stored)
+        ->and($flow->props['schedule_label'])->toBe($label);
+})->with([
+    'weekly, on a day of the week' => ['weekly', [], ['weekday' => 5], 'Fridays'],
+    'biweekly' => ['biweekly', ['weekday' => 1], ['weekday' => 1], 'Every other Monday'],
+    'semi-monthly, days in order' => ['semimonthly', ['days' => [31, 15]], ['days' => [15, 31]], '15th & 31st'],
+    'monthly' => ['monthly', ['day' => 1], ['day' => 1], 'On the 1st'],
+    'quarterly' => ['quarterly', ['months' => [10, 1, 4, 7]], ['months' => [1, 4, 7, 10]], 'Jan, Apr, Jul, Oct'],
+    'annual, with a day' => ['annual', ['month' => 4, 'day' => 15], ['month' => 4, 'day' => 15], 'Apr 15'],
+    'annual, the month only' => ['annual', ['month' => 12, 'day' => null], ['month' => 12], 'In December'],
+    'nothing for one-time' => ['once', [], null, null],
+    'nothing for hourly' => ['hourly', [], null, null],
+    'nothing when nothing is set' => ['weekly', ['weekday' => null], null, null],
+]);
+
+it('lands a quarterly flow at the end of each quarter unless told otherwise', function () {
+    $this->actingAs(User::factory()->create())->post(route('finance.flows.store'), flowPayload(['frequency' => 'quarterly']))->assertSessionHasNoErrors();
+
+    expect(Flow::query()->sole()->schedule)->toBe(['months' => [3, 6, 9, 12]]);
+});
+
+it('refuses a schedule that cannot happen', function (string $frequency, array $schedule, string $field) {
+    $this->actingAs(User::factory()->create())->post(route('finance.flows.store'), flowPayload(['frequency' => $frequency, 'schedule' => $schedule]))
+        ->assertSessionHasErrors($field);
+})->with([
+    'an eighth weekday' => ['weekly', ['weekday' => 7], 'schedule.weekday'],
+    'a 32nd' => ['monthly', ['day' => 32], 'schedule.day'],
+    'the same day twice' => ['semimonthly', ['days' => [15, 15]], 'schedule.days'],
+    'three quarters' => ['quarterly', ['months' => [3, 6, 9]], 'schedule.months'],
+    'a month twice' => ['quarterly', ['months' => [3, 3, 9, 12]], 'schedule.months'],
+    'February 30th' => ['annual', ['month' => 2, 'day' => 30], 'schedule.day'],
+]);
+
+it('names how a flow changes each year: static, fixed or following inflation', function (array $attributes, string $mode) {
+    expect(Flow::factory()->make($attributes)->growth_mode)->toBe($mode);
+})->with([
+    'never changes' => [['annual_growth_rate' => 0], 'static'],
+    'a known rate' => [['annual_growth_rate' => 3], 'fixed'],
+    'a known fall' => [['annual_growth_rate' => -2], 'fixed'],
+    'inflation, whatever rate is kept underneath' => [['annual_growth_rate' => 3, 'is_inflation_adjusted' => true], 'inflation'],
+]);

@@ -5820,3 +5820,109 @@ copies of it. Renamed (all were still uncommitted): `IraProjectorBoard` → `Acc
 - Query string key `iras` → `accounts`. CSV route is now `finance.projectors.export`
   (`/finance/projectors/{tool}/export.csv`).
 - Not modelled: employer match / the §415(c) total limit, 457(b)'s special 3-year catch-up.
+
+## 2026-12-15 — When a flow lands (`fin_flows.schedule`)
+
+Flows gain a nullable JSON `schedule` (migration `add_schedule_to_fin_flows`), set below the
+Starts/Ends dates in `FlowForm.vue`. Its keys follow the frequency (`Flow::SCHEDULE_FIELDS`):
+
+- Weekly / Biweekly: `weekday`, 0 (Sunday) to 6.
+- Semi-Monthly: `days`, two days of the month, in order. Monthly: `day`. Both use 1–31, and a
+  short month uses its last day.
+- Quarterly: `months`, four distinct months, defaulting to Mar/Jun/Sep/Dec
+  (`Flow::DEFAULT_QUARTER_MONTHS`). Chosen through `QuarterMonthsPicker.vue`: four pill buttons,
+  each opening a small `FinDialog` (new `small` size) with a 4×3 month grid.
+- Annually: `month`, plus an optional `day` checked against the month's length (Feb allows 29).
+- One time and Hourly: none.
+
+The form sends every key; `SaveFlowRequest::schedule()` keeps only the frequency's own, so switching
+frequency in the form loses nothing until save. Shown in the cashflow table after the frequency
+(`schedule_label`: "Fridays", "1st & 15th", "Apr 15"). It's offered on expenses as well as income.
+
+**Display only for now:** no projection, budget month or actual reads it yet.
+
+Frequency labels renamed: "Every two weeks" → "Biweekly", "Twice a month" → "Semi-Monthly".
+
+Running `migrate` for this also ran the pending `drop_fin_goals_table` from the Goals removal
+commit (484e939), which hadn't been run locally yet.
+
+## 2026-12-15 — Flow yearly change: Static / Fixed / Follows inflation; market return
+
+**Flows.** The flow form's "Yearly change" field and "Inflation-adjusted" checkbox became one
+"Each year" select:
+- **Static:** never changes (rate 0).
+- **Fixed:** a known rate, shown in a "Rising by" field, with a hint that estimates belong in an
+  outlook.
+- **Follows inflation:** the existing flag.
+
+There's **no schema change**. `Flow::growth_mode` derives the mode from `is_inflation_adjusted` and
+`annual_growth_rate` (Fixed at 0% *is* Static), and the form maps its choice back on save. The
+cashflow table marks static flows "static". Outlook blanket rates ("set every income to X%") still
+apply to Fixed flows; making them skip Fixed was discussed but not done.
+
+**Market return.** `fin_profiles.market_return_rate` (default 8, migration
+`add_market_return_rate_to_fin_profiles`) is set on the Settings page beside Inflation and shared to
+every page as `market_return_rate`.
+
+`fin_holdings.follows_market` (migration `add_follows_market_to_fin_holdings`, default false) is a
+"Follows market" checkbox under the holding form's rate. It's offered on types with
+`holding_types.*.follows_market`: brokerage, retirement and HSA. When ticked, `Holding::expected_rate`
+is the profile's market return, ignoring the holding's own rate and its positions, so every
+projection that reads `expected_rate` picks it up. The own rate is kept for when it's unticked.
+`Fleet::holdings()` sets the `profile` relation on every holding from one query.
+
+An outlook's own `market_return_rate` replaces the profile's only in the account projectors
+(unchanged). `OutlookBoard`/`FleetLedger` still use the profile's for following holdings. Wiring the
+outlook's in there is the open decision noted on 2026-12-14.
+
+Existing holdings start *not* following the market, so nothing projected moved on deploy.
+
+### 2026-12-15 — Expenses as a percentage of an income
+
+For fees charged on rent, such as property management: `fin_flows.percent_of_id` (FK to an
+income, null on delete) and `percent` (migration `add_percent_of_income_to_fin_flows`). The flow
+form offers expenses "Costs: A set amount / A percentage of an income". A percentage hides the
+amount, frequency, yearly change, dates and schedule, because the expense follows the income on
+all of them.
+
+The amounts derive at read time (`Flow::is_share`), not copied on save, so editing the rent moves
+the fee. In outlooks, a share's year is the income's year as projected there (the outlook's rate
+and pinned years on the income included) times the percentage. The outlook takes no rate for a
+share, and the blanket "every expense" rate skips them. A year pinned on the share itself still
+wins.
+
+Deleting an income first freezes its shares into ordinary monthly expenses at today's amount, with
+the income's dates and growth (`Flow::freezeShares()`), rather than deleting them. An income with
+shares can't be switched to an expense. The incomes list is shared to every finance page as
+`incomes`.
+
+### 2026-12-15 — Flotillas: real estate under one name
+
+**What it is.** A flotilla is one named record over an asset, the loans secured against it, and the
+income and expenses hung off them (`fin_flotillas`, and `fin_holdings.flotilla_id`; migrations
+`create_fin_flotillas_table`, `add_flotilla_id_to_fin_holdings`). The holdings and flows stay
+ordinary rows, so every projection, budget and tax tool reads them unchanged.
+
+**Design calls.**
+- *Write-through sync, not read-through.* A flotilla's armada is written onto its holdings, and a
+  loan in one is secured by its asset (`Flotilla::revise()`, `Flotilla::launch()`,
+  `SaveHoldingRequest`). Making `armada_key` read through the flotilla would have meant loading it
+  everywhere a holding is read.
+- *Kind-driven.* Config `finance.flotilla_kinds` holds which types a kind takes. Only `real_estate`
+  exists today (asset `real_estate`; loans `mortgage`, the new `heloc` type, `other_liability`). A
+  vehicle with its auto loan would be one more config entry.
+- *Renames follow.* Renaming a flotilla renames the holdings whose names began with its old name.
+  Loans named something else ("Chase loan") are left alone.
+- *Removing asks.* The page asks whether to ungroup (keep everything) or delete everything. Deleting
+  first freezes any expense elsewhere that was a percentage of the flotilla's income.
+
+**Where it shows.**
+- The Fleet page has a Real Estate card, and flotilla holdings are left out of the Assets and
+  Liabilities lists. Net worth and the quick balance update still include them.
+- Each flotilla has its own page at `/finance/flotillas/{id}`. Its monthly cash flow subtracts the
+  loans' monthly payments as well as the costs.
+- A held-in-a-flotilla holding's own page links back to the flotilla.
+
+**Data.** The owner's 753 Radiant Dr was grouped into a flotilla by hand, not by a migration. Its
+holdings were renamed "753 Radiant Dr" and "753 Radiant Dr Mortgage". The sample fleet's Maple St
+duplex is now a flotilla too.

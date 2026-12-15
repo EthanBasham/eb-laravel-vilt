@@ -18,6 +18,8 @@ const props = defineProps({
     open: { type: Boolean, default: false },
     title: { type: String, default: '' },
     wide: { type: Boolean, default: false },
+    // A narrow dialog for a quick choice, such as a month.
+    small: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close']);
@@ -46,7 +48,7 @@ defineExpose({ close });
         v-if="open"
         ref="dialog"
         class="fin fin-dialog"
-        :class="{ 'fin-dialog--wide': wide }"
+        :class="{ 'fin-dialog--wide': wide, 'fin-dialog--small': small }"
         :aria-label="title"
         @click.self="close"
         @close="emit('close')"

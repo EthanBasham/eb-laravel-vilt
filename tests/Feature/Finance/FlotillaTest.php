@@ -1,0 +1,228 @@
+<?php
+
+use App\Models\Finance\Armada;
+use App\Models\Finance\Flotilla;
+use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
+use App\Models\User;
+
+beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
+
+/**
+ * @return array<string, mixed>
+ */
+function flotillaPayload(array $overrides = []): array
+{
+    return [
+        'name' => '753 Radiant Dr',
+        'armada_id' => null,
+        'notes' => null,
+        'asset' => ['balance' => 310000, 'annual_rate' => 3.5, 'monthly_contribution' => 0],
+        'loan' => ['type' => 'mortgage', 'balance' => 220000, 'annual_rate' => 7, 'monthly_contribution' => 1700],
+        ...$overrides,
+    ];
+}
+
+/**
+ * A rental with its mortgage, its rent and the manager's fee on the rent.
+ *
+ * @return array{flotilla: Flotilla, house: Holding, mortgage: Holding, rent: Flow, fee: Flow}
+ */
+function rental(User $user, ?Armada $armada = null): array
+{
+    $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => '753 Radiant Dr', 'armada_id' => $armada?->id]);
+    $house = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'armada_id' => $armada?->id, 'name' => '753 Radiant Dr', 'balance' => 310000, 'annual_rate' => 3.5]);
+    $mortgage = Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'armada_id' => $armada?->id, 'name' => '753 Radiant Dr Mortgage', 'balance' => 220000, 'annual_rate' => 7, 'monthly_contribution' => 1700, 'secured_by_id' => $house->id]);
+    $rent = Flow::factory()->income('rental')->create(['user_id' => $user->id, 'holding_id' => $house->id, 'name' => 'Rent', 'amount' => 1800]);
+    $fee = Flow::factory()->create(['user_id' => $user->id, 'holding_id' => $house->id, 'category' => 'management', 'name' => 'Manager', 'amount' => 0, 'percent_of_id' => $rent->id, 'percent' => 10]);
+
+    return compact('flotilla', 'house', 'mortgage', 'rent', 'fee');
+}
+
+// Launching
+
+it('launches a flotilla with its property and the loan secured against it, in its armada', function () {
+    $user = User::factory()->create();
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->post(route('finance.flotillas.store'), flotillaPayload(['armada_id' => $armada->id]))
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('finance.flotillas.show', Flotilla::query()->sole()));
+
+    $flotilla = Flotilla::query()->sole();
+    $house = Holding::query()->where('side', 'asset')->sole();
+    $mortgage = Holding::query()->where('side', 'liability')->sole();
+
+    expect($flotilla)->name->toBe('753 Radiant Dr')->kind->toBe('real_estate')->armada_id->toBe($armada->id)
+        ->and($house)->type->toBe('real_estate')->name->toBe('753 Radiant Dr')->flotilla_id->toBe($flotilla->id)->armada_id->toBe($armada->id)
+        ->and($mortgage)->name->toBe('753 Radiant Dr Mortgage')->secured_by_id->toBe($house->id)->flotilla_id->toBe($flotilla->id)->armada_id->toBe($armada->id);
+});
+
+it('launches a flotilla owned outright', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flotillas.store'), flotillaPayload(['loan' => null]))->assertSessionHasNoErrors();
+
+    expect(Holding::query()->count())->toBe(1);
+});
+
+it('refuses a flotilla it cannot make sense of', function (Closure $overrides, string $field) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flotillas.store'), flotillaPayload($overrides()))->assertSessionHasErrors($field);
+
+    expect(Flotilla::query()->count())->toBe(0);
+})->with([
+    'no name' => [fn () => ['name' => ''], 'name'],
+    'no property' => [fn () => ['asset' => null], 'asset'],
+    'a loan that is no loan against a house' => [fn () => ['loan' => ['type' => 'credit_card', 'balance' => 100]], 'loan.type'],
+    'another user\'s armada' => [fn () => ['armada_id' => Armada::factory()->create()->id], 'armada_id'],
+]);
+
+// The fleet page
+
+it('lists a flotilla on its own and leaves its holdings out of the assets and liabilities, but not out of net worth', function () {
+    $user = User::factory()->create();
+    rental($user);
+    Holding::factory()->create(['user_id' => $user->id, 'balance' => 5000]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->has('assets', 1)
+            ->has('liabilities', 0)
+            ->has('flotillas', 1)
+            ->where('flotillas.0.name', '753 Radiant Dr')
+            ->where('flotillas.0.value', 310000)
+            ->where('flotillas.0.owed', 220000)
+            ->where('flotillas.0.equity', 90000)
+            ->where('flotillas.0.monthly_income', 1800)
+            ->where('flotillas.0.monthly_expenses', 180)
+            ->where('flotillas.0.loan_payments', 1700)
+            ->where('totals.net_worth', 95000));
+});
+
+it('shows a flotilla\'s page with its holdings, income and costs', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+
+    $this->actingAs($user)->get(route('finance.flotillas.show', $rental['flotilla']))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Flotilla')
+            ->where('flotilla.asset.id', $rental['house']->id)
+            ->where('flotilla.loans.0.id', $rental['mortgage']->id)
+            ->has('flows', 2)
+            ->where('flows.0.name', 'Rent')
+            // 1,800 in, 180 to the manager, 1,700 to the mortgage: -80 a
+            // month, -960 a year on 310,000.
+            ->where('flotilla.cash_yield', -0.31));
+});
+
+it('will not show, change or remove another user\'s flotilla', function (string $method, string $route) {
+    $flotilla = Flotilla::factory()->create();
+
+    $this->actingAs(User::factory()->create())->{$method}(route($route, $flotilla), ['name' => 'Mine', 'members' => 'delete'])->assertNotFound();
+
+    expect($flotilla->fresh())->not->toBeNull()->name->not->toBe('Mine');
+})->with([
+    ['get', 'finance.flotillas.show'],
+    ['patch', 'finance.flotillas.update'],
+    ['delete', 'finance.flotillas.destroy'],
+]);
+
+// Editing
+
+it('renames what is named for it and moves everything in it to its armada', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    $rental['mortgage']->update(['name' => 'Chase loan']);
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->patch(route('finance.flotillas.update', $rental['flotilla']), ['name' => '753 Radiant Drive', 'armada_id' => $armada->id])->assertSessionHasNoErrors();
+
+    expect($rental['flotilla']->fresh())->name->toBe('753 Radiant Drive')->armada_id->toBe($armada->id)
+        ->and($rental['house']->fresh())->name->toBe('753 Radiant Drive')->armada_id->toBe($armada->id)
+        ->and($rental['mortgage']->fresh())->name->toBe('Chase loan')->armada_id->toBe($armada->id);
+});
+
+it('adds a loan to a flotilla secured against its property and in its armada, whatever was sent', function () {
+    $user = User::factory()->create();
+    $rental = rental($user, Armada::factory()->create(['user_id' => $user->id]));
+    $other = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->post(route('finance.fleet.store'), [
+        'type' => 'heloc', 'name' => 'HELOC', 'balance' => 15000, 'annual_rate' => 8.5, 'monthly_contribution' => 200, 'credit_limit' => 50000,
+        'flotilla_id' => $rental['flotilla']->id, 'secured_by_id' => $other->id, 'armada_id' => null,
+    ])->assertSessionHasNoErrors()->assertRedirect(route('finance.flotillas.show', $rental['flotilla']));
+
+    expect(Holding::query()->where('type', 'heloc')->sole())
+        ->flotilla_id->toBe($rental['flotilla']->id)
+        ->secured_by_id->toBe($rental['house']->id)
+        ->armada_id->toBe($rental['flotilla']->armada_id)
+        ->credit_limit->toEqual(50000);
+});
+
+it('keeps a holding in its flotilla through an edit that does not mention it', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $rental['mortgage']), [
+        'type' => 'mortgage', 'name' => '753 Radiant Dr Mortgage', 'balance' => 219000, 'annual_rate' => 7, 'monthly_contribution' => 1700, 'secured_by_id' => null,
+    ])->assertSessionHasNoErrors();
+
+    expect($rental['mortgage']->fresh())->flotilla_id->toBe($rental['flotilla']->id)->secured_by_id->toBe($rental['house']->id);
+});
+
+it('refuses a holding a flotilla cannot take', function (Closure $payload, string $field) {
+    $user = User::factory()->create();
+    $rental = rental($user);
+
+    $this->actingAs($user)->post(route('finance.fleet.store'), [
+        'name' => 'Something', 'balance' => 100, 'annual_rate' => 1, 'monthly_contribution' => 0, ...$payload($rental),
+    ])->assertSessionHasErrors($field);
+})->with([
+    'a second property' => [fn (array $rental) => ['type' => 'real_estate', 'flotilla_id' => $rental['flotilla']->id], 'flotilla_id'],
+    'a type the kind does not take' => [fn (array $rental) => ['type' => 'credit_card', 'flotilla_id' => $rental['flotilla']->id], 'type'],
+    'another user\'s flotilla' => [fn () => ['type' => 'mortgage', 'flotilla_id' => Flotilla::factory()->create()->id], 'flotilla_id'],
+]);
+
+// Removing
+
+it('ungroups a flotilla and keeps everything that was in it', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+
+    $this->actingAs($user)->delete(route('finance.flotillas.destroy', $rental['flotilla']), ['members' => 'ungroup'])
+        ->assertRedirect(route('finance.fleet'));
+
+    expect(Flotilla::query()->count())->toBe(0)
+        ->and($rental['house']->fresh()->flotilla_id)->toBeNull()
+        ->and($rental['mortgage']->fresh())->flotilla_id->toBeNull()->secured_by_id->toBe($rental['house']->id)
+        ->and(Flow::query()->count())->toBe(2);
+});
+
+it('deletes a flotilla with everything in it, keeping an expense elsewhere that was a share of its rent', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    $elsewhere = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Bookkeeping', 'percent_of_id' => $rental['rent']->id, 'percent' => 5]);
+
+    $this->actingAs($user)->delete(route('finance.flotillas.destroy', $rental['flotilla']), ['members' => 'delete'])
+        ->assertRedirect(route('finance.fleet'));
+
+    expect(Flotilla::query()->count())->toBe(0)
+        ->and(Holding::query()->count())->toBe(0)
+        ->and(Flow::query()->pluck('name')->all())->toBe(['Bookkeeping'])
+        ->and($elsewhere->fresh())->percent_of_id->toBeNull()->amount->toEqual(90);
+});
+
+it('asks what to do with what is in a flotilla before removing it', function (array $sent) {
+    $user = User::factory()->create();
+    $rental = rental($user);
+
+    $this->actingAs($user)->delete(route('finance.flotillas.destroy', $rental['flotilla']), $sent)->assertSessionHasErrors('members');
+
+    expect(Flotilla::query()->count())->toBe(1);
+})->with([
+    'nothing' => [[]],
+    'something else' => [['members' => 'sink']],
+]);

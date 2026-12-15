@@ -21,10 +21,13 @@ class FleetController extends Controller
     public function index(Request $request, Fleet $fleet): Response
     {
         $holdings = $fleet->holdings($request->user());
+        // A flotilla's holdings are listed with it, not on their own.
+        $standalone = $holdings->whereNull('flotilla_id');
 
         return Inertia::render('Fleet', [
-            'assets' => $holdings->where('side', 'asset')->map->props->values(),
-            'liabilities' => $holdings->where('side', 'liability')->map->props->values(),
+            'assets' => $standalone->where('side', 'asset')->map->props->values(),
+            'liabilities' => $standalone->where('side', 'liability')->map->props->values(),
+            'flotillas' => $fleet->flotillas($request->user(), $holdings, $fleet->flows($request->user()))->map->props->values(),
             'totals' => $fleet->totals($holdings),
             'breakdown' => $fleet->netWorthBreakdown($holdings),
             'credit' => $fleet->credit($holdings),
@@ -57,8 +60,13 @@ class FleetController extends Controller
     {
         $holding = Holding::query()->create([...$request->holdingAttributes(), 'user_id' => $request->user()->id]);
 
-        // An account added inside another lands back on the outer one, which
-        // is the page it was added from and where it is now listed.
+        // An account added inside another lands back on the outer one, and a
+        // loan added to a flotilla on the flotilla: the page it was added
+        // from, and where it is now listed.
+        if ($holding->flotilla_id) {
+            return to_route('finance.flotillas.show', $holding->flotilla_id)->with('success', "{$holding->name} added.");
+        }
+
         return to_route('finance.fleet.show', $holding->parent_id ?? $holding)->with('success', "{$holding->name} added to your fleet.");
     }
 
@@ -76,10 +84,16 @@ class FleetController extends Controller
         abort_unless($holding->isOwnedBy($request->user()), 404);
 
         $parentId = $holding->parent_id;
+        $flotillaId = $holding->flotilla_id;
 
         $holding->delete();
 
-        return ($parentId ? to_route('finance.fleet.show', $parentId) : to_route('finance.fleet'))
-            ->with('success', "{$holding->name} removed, along with everything inside it.");
+        $back = match (true) {
+            $parentId !== null => to_route('finance.fleet.show', $parentId),
+            $flotillaId !== null => to_route('finance.flotillas.show', $flotillaId),
+            default => to_route('finance.fleet'),
+        };
+
+        return $back->with('success', "{$holding->name} removed, along with everything inside it.");
     }
 }

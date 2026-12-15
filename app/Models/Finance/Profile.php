@@ -20,7 +20,7 @@ use App\Models\User;
  * @property-read ?string $state_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate'])]
+#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate'])]
 class Profile extends OwnedModel
 {
     protected $table = 'fin_profiles';
@@ -35,6 +35,7 @@ class Profile extends OwnedModel
         'retirement_age' => 65,
         'life_expectancy' => 92,
         'inflation_rate' => 2.5,
+        'market_return_rate' => 8,
         'state_deduction' => 0,
         'local_deduction' => 0,
         'se_tax_rate' => 15.3,
@@ -52,6 +53,7 @@ class Profile extends OwnedModel
             'retirement_age' => 'integer',
             'life_expectancy' => 'integer',
             'inflation_rate' => 'float',
+            'market_return_rate' => 'float',
             'state_deduction' => 'float',
             'state_brackets' => 'array',
             'local_deduction' => 'float',
@@ -162,6 +164,7 @@ class Profile extends OwnedModel
             'retirement_age' => $this->retirement_age,
             'life_expectancy' => $this->life_expectancy,
             'inflation_rate' => $this->inflation_rate,
+            'market_return_rate' => $this->market_return_rate,
             'rmd_start_age' => $this->rmd_start_age,
             'state' => $this->state,
             'state_label' => $this->state_label,

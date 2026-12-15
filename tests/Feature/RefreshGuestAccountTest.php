@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Hash;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
@@ -149,6 +150,9 @@ it('replaces every name in the copied fleet and drops institutions, notes and de
 it('points every copied reference at the guest\'s copy and leaves the owner\'s fleet as it was', function () {
     $owner = guestSource();
     $fleet = ownerFleet($owner);
+    Flow::factory()->for($owner)->create(['category' => 'housing', 'amount' => 0, 'percent' => 8, 'percent_of_id' => $fleet['salary']->id]);
+    $flotilla = Flotilla::factory()->for($owner)->create(['name' => '12 Elm St']);
+    $fleet['home']->update(['flotilla_id' => $flotilla->id]);
 
     $this->artisan('guest:refresh');
 
@@ -161,6 +165,9 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and($holdings['mortgage']->secured_by_id)->toBe($holdings['real_estate']->id)
         ->and($flows['salary']->account_id)->toBe($holdings['brokerage']->id)
         ->and($flows['food']->parent_id)->toBe($flows['household']->id)
+        ->and($flows['housing']->percent_of_id)->toBe($flows['salary']->id)
+        ->and($holdings['real_estate']->flotilla_id)->toBe(Flotilla::query()->onlyOwnedBy($guest)->sole()->id)
+        ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($guest)->first())
         ->conversion_strategy_id->toBe($strategy->id)

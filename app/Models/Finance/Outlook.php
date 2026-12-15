@@ -108,14 +108,15 @@ class Outlook extends OwnedModel
      * The rate is written on the flows as they are listed. An item inside a
      * group is handed back to the group's rate instead of being given the
      * rate itself: it comes to the same figure today, and a rate set on the
-     * group afterwards still reaches it.
+     * group afterwards still reaches it. An expense that is a percentage of
+     * an income takes no rate: it rises as the income does.
      */
     public function setRateForDirection(string $direction, float $rate): void
     {
         $flows = Flow::query()->where('user_id', $this->user_id)->where('direction', $direction);
 
         DB::transaction(function () use ($flows, $rate): void {
-            $rows = (clone $flows)->onlyTopLevel()->pluck('id')
+            $rows = (clone $flows)->onlyTopLevel()->whereNull('percent_of_id')->pluck('id')
                 ->map(fn (int $flowId): array => ['outlook_id' => $this->id, 'flow_id' => $flowId, 'annual_growth_rate' => $rate])
                 ->all();
 

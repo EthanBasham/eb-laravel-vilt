@@ -48,7 +48,8 @@ class GuestFleet
             $this->copyProfile($source, $guest);
 
             $armadas = $this->copyArmadas($source, $guest);
-            $holdings = $this->copyHoldings($source, $guest, $armadas);
+            $flotillas = $this->copyFlotillas($source, $guest, $armadas);
+            $holdings = $this->copyHoldings($source, $guest, $armadas, $flotillas);
             $this->copyPositions($holdings);
             $flows = $this->copyFlows($source, $guest, $holdings, $armadas);
             $this->copyActuals($source, $guest, $flows);
@@ -98,14 +99,36 @@ class GuestFleet
     }
 
     /**
+     * @param  array<int, int>  $armadas
+     * @return array<int, int> New id by old.
+     */
+    private function copyFlotillas(User $source, User $guest, array $armadas): array
+    {
+        $ids = [];
+
+        foreach ($this->rowsOf('fin_flotillas', 'user_id', [$source->id]) as $row) {
+            $ids[$row['id']] = $this->insert('fin_flotillas', [
+                ...$row,
+                'user_id' => $guest->id,
+                'armada_id' => $this->mapped($armadas, $row['armada_id']),
+                'name' => $this->numbered('flotillas', config("finance.flotilla_kinds.{$row['kind']}.label") ?? 'Flotilla', always: true),
+                'notes' => null,
+            ]);
+        }
+
+        return $ids;
+    }
+
+    /**
      * Inserted with no parent and nothing securing them, then pointed at
      * their copies once every holding has one: either can refer to a holding
      * later in the list.
      *
      * @param  array<int, int>  $armadas
+     * @param  array<int, int>  $flotillas
      * @return array<int, int> New id by old.
      */
-    private function copyHoldings(User $source, User $guest, array $armadas): array
+    private function copyHoldings(User $source, User $guest, array $armadas, array $flotillas): array
     {
         $rows = $this->rowsOf('fin_holdings', 'user_id', [$source->id]);
         $ids = [];
@@ -117,6 +140,7 @@ class GuestFleet
                 'parent_id' => null,
                 'secured_by_id' => null,
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
+                'flotilla_id' => $this->mapped($flotillas, $row['flotilla_id']),
                 'name' => $this->numbered('holdings', $this->holdingLabel($row)),
                 'institution' => null,
                 'notes' => null,
@@ -158,7 +182,7 @@ class GuestFleet
 
     /**
      * Two passes, as for holdings: an item can be listed before the
-     * household expense it belongs to.
+     * household expense it belongs to, and a share before its income.
      *
      * @param  array<int, int>  $holdings
      * @param  array<int, int>  $armadas
@@ -174,6 +198,7 @@ class GuestFleet
                 ...$row,
                 'user_id' => $guest->id,
                 'parent_id' => null,
+                'percent_of_id' => null,
                 'holding_id' => $this->mapped($holdings, $row['holding_id']),
                 'account_id' => $this->mapped($holdings, $row['account_id']),
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
@@ -183,8 +208,11 @@ class GuestFleet
         }
 
         foreach ($rows as $row) {
-            if ($row['parent_id'] !== null) {
-                DB::table('fin_flows')->where('id', $ids[$row['id']])->update(['parent_id' => $this->mapped($ids, $row['parent_id'])]);
+            if ($row['parent_id'] !== null || $row['percent_of_id'] !== null) {
+                DB::table('fin_flows')->where('id', $ids[$row['id']])->update([
+                    'parent_id' => $this->mapped($ids, $row['parent_id']),
+                    'percent_of_id' => $this->mapped($ids, $row['percent_of_id']),
+                ]);
             }
         }
 

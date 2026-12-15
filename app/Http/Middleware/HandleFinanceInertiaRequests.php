@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
 use App\Models\Finance\Armada;
+use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Services\Finance\Fleet;
@@ -46,6 +47,7 @@ class HandleFinanceInertiaRequests extends Middleware
              */
             'lists' => [
                 'holding_types' => config('finance.holding_types'),
+                'flotilla_kinds' => config('finance.flotilla_kinds'),
                 'retirement_plans' => config('finance.retirement_plans'),
                 'retirement_tax_types' => config('finance.retirement_tax_types'),
                 'position_classes' => config('finance.position_classes'),
@@ -57,17 +59,22 @@ class HandleFinanceInertiaRequests extends Middleware
             ],
             /*
              * The user's own lists, which the flow, holding and transfer
-             * forms pick from wherever they are opened: their armadas, and
-             * the accounts money can land in or leave — every asset that
-             * carries a balance of its own. Closures, so a partial reload
+             * forms pick from wherever they are opened: their armadas, the
+             * accounts money can land in or leave — every asset that carries
+             * a balance of its own — and their incomes. Closures, so a partial reload
              * that does not ask for them does not pay for them.
              */
             'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values() : [],
             'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side])->values() : [],
+            // The incomes an expense can be a percentage of.
+            'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an
             // inflation-adjusted income or expense rising by.
             'inflation_rate' => fn () => $user ? Profile::for($user)->inflation_rate : null,
+            // The profile's market return: what the holding form shows an
+            // account that follows the market growing at.
+            'market_return_rate' => fn () => $user ? Profile::for($user)->market_return_rate : null,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

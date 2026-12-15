@@ -110,6 +110,9 @@ const points = computed(() => props.flow.series.map((point) => {
 
 const pinnedCount = computed(() => points.value.filter((point) => point.is_pinned).length);
 const rate = computed(() => draft.rate ?? props.flow.own_rate);
+// A one-time amount has nothing to compound, and a share of an income grows
+// as the income does, so neither takes a rate here.
+const takesRate = computed(() => !props.flow.is_one_time && !props.flow.percent);
 </script>
 
 <template>
@@ -121,7 +124,7 @@ const rate = computed(() => draft.rate ?? props.flow.own_rate);
                 <span v-if="flow.holding_name" class="ml-2 whitespace-nowrap rounded-full bg-fin-navy-100 px-2 py-0.5 text-[11px] text-fin-navy-700">{{ flow.holding_name }}</span>
             </span>
 
-            <span v-if="!flow.is_one_time" class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium" :class="rateTone(flow.direction, rate)">
+            <span v-if="takesRate" class="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium" :class="rateTone(flow.direction, rate)">
                 {{ percentSigned(rate) }} / yr<template v-if="draft.rate === null && flow.own_is_inflation"> · inflation</template>
             </span>
             <span v-if="pinnedCount" class="whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] font-medium text-fin-gold-600">
@@ -136,19 +139,20 @@ const rate = computed(() => draft.rate ?? props.flow.own_rate);
 
         <div v-if="open" class="flex flex-col gap-4 border-t border-fin-grey-100 bg-fin-white px-5 pb-5 pt-4">
             <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
-                <label v-if="!flow.is_one_time" class="block">
+                <label v-if="takesRate" class="block">
                     <span class="mb-1 block text-xs font-medium text-fin-grey-600">Change each year</span>
                     <span class="relative block w-36">
                         <input :value="rate" type="number" min="-50" max="50" step="0.1" class="!pr-14" @change="setRate">
                         <span class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-fin-grey-400">% / yr</span>
                     </span>
                 </label>
+                <p v-else-if="flow.percent" class="text-sm text-fin-grey-600">{{ flow.frequency_label }}: it rises and falls with that income here, years set by hand included. Set a year of its own by hand below.</p>
                 <p v-else class="text-sm text-fin-grey-600">A one-time amount: it lands in its own year, and no rate applies. Move it by hand below.</p>
 
-                <button v-if="draft.rate !== null" type="button" class="fin-btn fin-btn-quiet" @click="useOwnRate">
+                <button v-if="draft.rate !== null && takesRate" type="button" class="fin-btn fin-btn-quiet" @click="useOwnRate">
                     Use its own rate ({{ flow.own_is_inflation ? 'inflation, ' : '' }}{{ percentSigned(flow.own_rate) }})
                 </button>
-                <p v-else-if="!flow.is_one_time" class="pb-2 text-xs text-fin-grey-500">
+                <p v-else-if="takesRate" class="pb-2 text-xs text-fin-grey-500">
                     <template v-if="flow.own_is_inflation">Its own rate: inflation-adjusted in Income &amp; expenses, so it follows your inflation rate.</template>
                     <template v-else>Its own rate, from Income &amp; expenses. A negative rate is a steady decrease.</template>
                 </p>
@@ -158,7 +162,7 @@ const rate = computed(() => draft.rate ?? props.flow.own_rate);
 
             <p v-if="error" class="text-xs text-fin-red-600" role="alert">{{ error }}</p>
 
-            <YearSliderChart :points="points" :color="color" :retirement-year="retirementYear" :label="flow.name" :restartable="!flow.is_one_time" @pin="pin" @unpin="unpin" @restart="restart" @unrestart="unrestart" />
+            <YearSliderChart :points="points" :color="color" :retirement-year="retirementYear" :label="flow.name" :restartable="takesRate" @pin="pin" @unpin="unpin" @restart="restart" @unrestart="unrestart" />
         </div>
     </div>
 </template>

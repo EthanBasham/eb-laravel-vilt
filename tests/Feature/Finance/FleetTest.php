@@ -4,6 +4,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Position;
 use App\Models\User;
+use App\Services\Finance\Fleet;
 
 /**
  * @return array<string, mixed>
@@ -405,3 +406,47 @@ it('refuses a balance it cannot apply, and writes none of the others', function 
         return [$account->id, 100];
     }, 'balances'],
 ]);
+
+// Following the market
+
+it('keeps following the market only on a type that offers it, and through an edit that leaves it out', function (string $type, bool $kept) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.fleet.store'), holdingPayload(['type' => $type, 'follows_market' => true]))->assertSessionHasNoErrors();
+    $holding = Holding::query()->onlyOwnedBy($user)->sole();
+    expect($holding->follows_market)->toBe($kept);
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $holding), holdingPayload(['type' => $type, 'balance' => 500]))->assertSessionHasNoErrors();
+    expect($holding->fresh()->follows_market)->toBe($kept);
+})->with([
+    'a brokerage account' => ['brokerage', true],
+    'an HSA' => ['hsa', true],
+    'a savings account' => ['savings', false],
+]);
+
+it('grows a holding that follows the market at the profile\'s market return, whatever its own rate or positions', function () {
+    $user = User::factory()->create();
+    $follows = Holding::factory()->create(['user_id' => $user->id, 'annual_rate' => 5, 'follows_market' => true]);
+    $own = Holding::factory()->create(['user_id' => $user->id, 'annual_rate' => 5]);
+    Position::query()->create(['holding_id' => $follows->id, 'name' => 'Bond fund', 'asset_class' => 'bond', 'value' => 1000, 'expected_return' => 3, 'expense_ratio' => 0]);
+
+    expect($follows->fresh()->expected_rate)->toBe(8.0)
+        ->and($own->fresh()->expected_rate)->toBe(5.0);
+
+    $this->actingAs($user)->put(route('finance.settings.update'), [
+        'birth_date' => null, 'filing_status' => 'single', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 2.5, 'market_return_rate' => 6.5,
+        'state_deduction' => 0, 'state_brackets' => [], 'local_deduction' => 0, 'local_brackets' => [],
+    ])->assertSessionHasNoErrors();
+
+    $listed = app(Fleet::class)->holdings($user)->keyBy('id');
+
+    expect($listed[$follows->id]->expected_rate)->toBe(6.5)
+        ->and($listed[$own->id]->expected_rate)->toBe(5.0);
+});
+
+it('refuses a market return out of range', function () {
+    $this->actingAs(User::factory()->create())->put(route('finance.settings.update'), [
+        'birth_date' => null, 'filing_status' => 'single', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 2.5, 'market_return_rate' => 45,
+        'state_deduction' => 0, 'state_brackets' => [], 'local_deduction' => 0, 'local_brackets' => [],
+    ])->assertSessionHasErrors('market_return_rate');
+});

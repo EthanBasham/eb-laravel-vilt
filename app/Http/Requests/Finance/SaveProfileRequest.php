@@ -23,6 +23,9 @@ class SaveProfileRequest extends FinanceRequest
             'retirement_age' => ['required', 'integer', 'between:30,90'],
             'life_expectancy' => ['required', 'integer', 'between:50,120', 'gt:retirement_age'],
             'inflation_rate' => ['required', 'numeric', 'between:0,15'],
+            // What every holding that follows the market grows at. Left
+            // out, as older callers do, it stays as it was.
+            'market_return_rate' => ['sometimes', 'required', 'numeric', 'between:-20,30'],
 
             // A preset's key, or "other" for a state typed in by hand. The
             // figures below are taken as given either way: a preset only

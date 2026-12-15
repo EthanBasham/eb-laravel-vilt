@@ -5,6 +5,7 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\Armada;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Holding;
 
 /**
@@ -13,6 +14,10 @@ use App\Models\Finance\Holding;
  * `side` is not accepted: it follows from the type, and holdingAttributes()
  * sets it from config so the two can never disagree. `armada_id` is cleared
  * on an account inside another, which follows the outer account's.
+ *
+ * A holding in a flotilla takes the flotilla's armada, and a loan in one is
+ * secured by the flotilla's asset, whatever was sent. Left out, as the
+ * ordinary holding form does, `flotilla_id` stays as it was.
  */
 class SaveHoldingRequest extends FinanceRequest
 {
@@ -44,6 +49,10 @@ class SaveHoldingRequest extends FinanceRequest
             // Required for an asset. A debt may leave either blank, which is
             // saved as 0 — an interest-free loan, a deferred payment.
             'annual_rate' => [Rule::requiredIf($isAsset), 'nullable', 'numeric', 'between:-100,100'],
+            // Grow at the market return instead of the rate above, which is
+            // kept for when this is turned off. Only on a type that offers
+            // it; left out, as older callers do, it stays as it was.
+            'follows_market' => ['sometimes', 'boolean'],
             'monthly_contribution' => [Rule::requiredIf($isAsset), 'nullable', 'numeric', 'min:0', 'max:999999999'],
             /*
              * Only one of the user's own assets can stand behind a debt.
@@ -70,6 +79,7 @@ class SaveHoldingRequest extends FinanceRequest
                 Rule::notIn([$this->route('holding')?->id]),
             ],
             'armada_id' => ['nullable', 'integer', $this->owned(Armada::class)],
+            'flotilla_id' => ['sometimes', 'nullable', 'integer', $this->owned(Flotilla::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
         ];
     }
@@ -83,8 +93,25 @@ class SaveHoldingRequest extends FinanceRequest
     {
         return [
             function (Validator $validator): void {
-                if ($validator->errors()->hasAny(['type', 'parent_id'])) {
+                if ($validator->errors()->hasAny(['type', 'parent_id', 'flotilla_id'])) {
                     return;
+                }
+
+                if ($flotilla = $this->flotilla()) {
+                    $kind = config("finance.flotilla_kinds.{$flotilla->kind}");
+                    $isAsset = config("finance.holding_types.{$this->input('type')}.side") === 'asset';
+
+                    if (! in_array($this->input('type'), $isAsset ? $kind['asset_types'] : $kind['loan_types'], true)) {
+                        $validator->errors()->add('type', "{$flotilla->name} cannot hold this type.");
+                    }
+
+                    if ($isAsset && $flotilla->holdings()->onlyAssets()->whereKeyNot($this->route('holding')?->id)->exists()) {
+                        $validator->errors()->add('flotilla_id', "{$flotilla->name} already has its asset.");
+                    }
+
+                    if ($this->filled('parent_id')) {
+                        $validator->errors()->add('parent_id', 'A holding in a flotilla cannot sit inside another.');
+                    }
                 }
 
                 $type = $this->input('type');
@@ -116,6 +143,17 @@ class SaveHoldingRequest extends FinanceRequest
     }
 
     /**
+     * The flotilla the holding is in once saved: the one sent, or with none
+     * sent, the one it is already in.
+     */
+    public function flotilla(): ?Flotilla
+    {
+        $id = $this->has('flotilla_id') ? $this->input('flotilla_id') : $this->route('holding')?->flotilla_id;
+
+        return $id ? Flotilla::query()->whereKey($id)->where('user_id', $this->user()->id)->first() : null;
+    }
+
+    /**
      * The validated input as the columns to write: `side` filled in from the
      * type, and the retirement facts cleared on anything that is not a
      * retirement account, so a holding changed from one to another type does
@@ -130,6 +168,17 @@ class SaveHoldingRequest extends FinanceRequest
     {
         $validated = $this->validated();
         $isRetirement = $validated['type'] === 'retirement';
+        $flotilla = $this->flotilla();
+
+        if ($flotilla) {
+            $isAsset = config("finance.holding_types.{$validated['type']}.side") === 'asset';
+            $validated = [
+                ...$validated,
+                'flotilla_id' => $flotilla->id,
+                'armada_id' => $flotilla->armada_id,
+                'secured_by_id' => $isAsset ? null : $flotilla->holdings()->onlyAssets()->value('id'),
+            ];
+        }
 
         return [
             ...$validated,
@@ -139,6 +188,7 @@ class SaveHoldingRequest extends FinanceRequest
             'annual_rate' => $validated['annual_rate'] ?? 0,
             'monthly_contribution' => $validated['monthly_contribution'] ?? 0,
             'is_liquid' => config("finance.holding_types.{$validated['type']}.has_liquidity_choice", false) && ($validated['is_liquid'] ?? false),
+            'follows_market' => config("finance.holding_types.{$validated['type']}.follows_market", false) && ($validated['follows_market'] ?? $this->route('holding')?->follows_market ?? false),
             'credit_limit' => config("finance.holding_types.{$validated['type']}.has_credit_limit", false) ? ($validated['credit_limit'] ?? null) : null,
             'parent_id' => $validated['parent_id'] ?? null,
             // An account inside another sails with the outer one.

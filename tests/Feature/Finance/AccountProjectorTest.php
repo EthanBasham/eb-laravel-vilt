@@ -410,3 +410,11 @@ it('has no CSV for an account projector the fleet holds nothing for', function (
 
     $this->actingAs($user)->get(route('finance.projectors.export', 'hsa'))->assertNotFound();
 });
+
+it('grows an IRA that follows the market at the profile\'s market return when no outlook is chosen', function () {
+    $user = iraOwner(['market_return_rate' => 6]);
+    $ira = ira($user, ['follows_market' => true]);
+
+    $this->actingAs($user)->get(route('finance.projectors', ['tool' => 'ira', 'accounts' => [$ira->id => ['mode' => 'flat', 'amount' => 0]]]))
+        ->assertInertia(fn ($page) => $page->where('accounts.0.rate', 6)->where("views.{$ira->id}.0.balance", 10600));
+});

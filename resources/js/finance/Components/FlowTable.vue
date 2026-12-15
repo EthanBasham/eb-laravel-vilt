@@ -70,15 +70,21 @@ const remove = (flow) => {
                         <Link href="/finance/budget" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
                         <span class="block text-xs text-fin-grey-500">Set up on the budget</span>
                     </td>
+                    <!-- A share of an income has no amount of its own: it follows the income. -->
+                    <td v-else-if="flow.percent_of_id" class="px-3 py-3 text-fin-grey-600">
+                        <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ flow.percent }}%</span> of {{ flow.percent_of_name }}</span>
+                        <span class="block text-xs text-fin-grey-500">{{ moneyExact(flow.monthly_amount) }} a month</span>
+                    </td>
                     <td v-else class="px-3 py-3 text-fin-grey-600">
                         <span class="whitespace-nowrap">
                             <span class="text-fin-charcoal">{{ moneyExact(flow.amount) }}</span>
-                            {{ flow.frequency_label }}<template v-if="flow.frequency === 'hourly'"> · {{ flow.hours_per_week }} h/wk</template>
+                            {{ flow.frequency_label }}<template v-if="flow.frequency === 'hourly'"> · {{ flow.hours_per_week }} h/wk</template><template v-else-if="flow.schedule_label"> · {{ flow.schedule_label }}</template>
+                            <sup v-if="flow.frequency !== 'once' && flow.growth_mode === 'static'" class="ml-0.5 text-[10px] font-medium text-fin-grey-500" title="Never changes">static</sup>
                             <sup
-                                v-if="flow.frequency !== 'once'"
+                                v-else-if="flow.frequency !== 'once'"
                                 class="ml-0.5 text-[10px] font-medium"
                                 :class="rateTextTone(flow.direction, yearlyChange(flow))"
-                                :title="flow.is_inflation_adjusted ? 'Yearly change: inflation-adjusted' : 'Yearly change'"
+                                :title="flow.is_inflation_adjusted ? 'Follows inflation' : 'Fixed yearly change'"
                             >{{ yearlyChangeLabel(flow) }}<template v-if="flow.is_inflation_adjusted"> infl.</template></sup>
                         </span>
                         <Link v-if="flow.is_itemized" href="/finance/budget" class="block text-xs text-fin-green-600 hover:underline">An estimate · itemise it</Link>

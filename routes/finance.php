@@ -7,6 +7,7 @@ use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\FleetController;
+use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
 use App\Http\Controllers\Finance\MonteCarloController;
 use App\Http\Controllers\Finance\OutlookController;
@@ -43,6 +44,12 @@ Route::put('/fleet/balances', [FleetController::class, 'updateBalances'])->name(
 Route::get('/fleet/{holding}', [FleetController::class, 'show'])->name('fleet.show');
 Route::patch('/fleet/{holding}', [FleetController::class, 'update'])->name('fleet.update');
 Route::delete('/fleet/{holding}', [FleetController::class, 'destroy'])->name('fleet.destroy');
+
+// Flotillas: an asset with the loans against it and what it earns and costs.
+Route::post('/flotillas', [FlotillaController::class, 'store'])->name('flotillas.store');
+Route::get('/flotillas/{flotilla}', [FlotillaController::class, 'show'])->name('flotillas.show');
+Route::patch('/flotillas/{flotilla}', [FlotillaController::class, 'update'])->name('flotillas.update');
+Route::delete('/flotillas/{flotilla}', [FlotillaController::class, 'destroy'])->name('flotillas.destroy');
 
 Route::post('/fleet/{holding}/positions', [PositionController::class, 'store'])->name('positions.store');
 Route::patch('/positions/{position}', [PositionController::class, 'update'])->name('positions.update');

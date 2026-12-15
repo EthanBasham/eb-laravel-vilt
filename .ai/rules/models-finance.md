@@ -3,6 +3,8 @@ paths:
   - 'app/Models/Finance/*.php'
   - 'app/Models/Finance/Conversion*.php'
   - app/Models/Finance/Flow.php
+  - app/Models/Finance/Holding.php
+  - app/Models/Finance/Flotilla.php
 ---
 
 # Models Finance
@@ -27,3 +29,15 @@ fin_flows.is_inflation_adjusted makes a flow grow at the inflation of whatever i
 
 ## Outlook means assumptions; Scenario is reserved for curveballs
 Since 2026-12-14 the named sets of assumptions (per-flow/holding rates and pinned years) are Outlooks: Outlook/OutlookFlow/OutlookHolding, fin_outlooks*, /finance/outlooks — renamed from Scenario. Vocabulary: Fleet = facts today; Outlook = what you assume about the world; Strategy = a decision you control; Projection = a computed timeline (fleet × outlook × strategies); Strategizer = compares strategies across outlooks. "Scenario" is kept free for future curveball events (buy a house, have a kid) thrown at a plan — don't reuse it for assumptions, and don't call an outlook a "projection" in UI text. The null outlook choice is labelled "As entered".
+
+## Follows market: a holding's rate comes from the profile's market return
+fin_holdings.follows_market (only on types with config holding_types.*.follows_market: brokerage, retirement, hsa) makes expected_rate return fin_profiles.market_return_rate (default 8), ignoring annual_rate and positions; annual_rate is kept for when it is turned off. It reads the `profile` relation (user_id → fin_profiles.user_id), which Fleet::holdings() sets on every holding and child from one query; a holding loaded elsewhere lazy-loads it. An outlook's market_return_rate overrides it only in AccountProjectorBoard so far; OutlookBoard/FleetLedger still use the profile's.
+
+## A flow's yearly change is Static, Fixed or Follows inflation, derived from two columns
+Flow::growth_mode is derived, not stored: is_inflation_adjusted → `inflation`; otherwise annual_growth_rate 0 → `static`, any other rate → `fixed` (a known rate such as a lease escalator — estimates belong in an outlook). FlowForm maps its select back onto the two columns on save (Static writes rate 0; inflation keeps the rate underneath). Don't add a growth_mode column unless Fixed-at-0% must be told apart from Static.
+
+## An expense can be a percentage of an income (percent_of_id + percent)
+fin_flows.percent_of_id (an income of the same user) + percent make an expense a share of that income (a manager's fee on rent). While set, Flow::is_share is true and every amount (annual/monthly/current, amountInYear, plannedFor) is the income's × percent: it follows the income's frequency, dates and growth, ignoring its own amount, frequency, rate, dates and any outlook rate passed in. Fleet::flows() hands each share its income from the same list; OutlookBoard::rows() rebuilds a share's series from the income's row so outlook rates/pins on the income carry through, and only a year pinned on the share itself differs. Outlook::setRateForDirection skips shares. Deleting an income must call freezeShares() first (FlowController::destroy does), which turns its shares into ordinary monthly expenses; the FK's null-on-delete is only a backstop. GuestFleet maps percent_of_id in its second pass.
+
+## Flotillas group an asset, its loans and their flows; holdings stay ordinary rows
+A Flotilla (fin_flotillas) is one name over one asset + the loans secured by it; holdings point at it via fin_holdings.flotilla_id, and flows belong through holding_id as before. Every tool keeps reading the holdings/flows directly — nothing else needs to know flotillas exist. To keep that true, the flotilla's armada is written onto its holdings (Flotilla::revise, Flotilla::launch, SaveHoldingRequest) and a loan in one is always secured by its asset; don't make armada_key read through the flotilla instead. Kinds and allowed holding types live in config finance.flotilla_kinds (real estate only so far; one asset per flotilla). The Fleet page lists members only under their flotilla (FleetController filters flotilla_id), but totals/net worth and the quick balance update still include them. Removing asks: ungroup() keeps members, scuttle() deletes them after freezing outside shares of their income. GuestFleet copies fin_flotillas before holdings and maps flotilla_id.

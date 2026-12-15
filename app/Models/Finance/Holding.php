@@ -43,7 +43,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'monthly_contribution', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -71,6 +71,7 @@ class Holding extends OwnedModel
             'credit_limit' => 'float',
             'is_liquid' => 'boolean',
             'annual_rate' => 'float',
+            'follows_market' => 'boolean',
             'monthly_contribution' => 'float',
         ];
     }
@@ -235,10 +236,14 @@ class Holding extends OwnedModel
 
     /**
      * The annual rate the projector should use. For a compound holding, its
-     * children's rates weighted by value. Otherwise the positions' returns net of
-     * their expense ratios, weighted by value, when there are positions; the
-     * holding's own rate when there are none (or when they are worth nothing,
-     * which would otherwise divide by zero).
+     * children's rates weighted by value. One that follows the market grows
+     * at the owner's market return, whatever its positions say. Otherwise the
+     * positions' returns net of their expense ratios, weighted by value, when
+     * there are positions; the holding's own rate when there are none (or
+     * when they are worth nothing, which would otherwise divide by zero).
+     *
+     * The market return is the profile's. A tool run under an outlook that
+     * means to use the outlook's market return instead must ask for it.
      */
     protected function expectedRate(): Attribute
     {
@@ -251,6 +256,10 @@ class Holding extends OwnedModel
                 }
 
                 return $this->annual_rate;
+            }
+
+            if ($this->follows_market) {
+                return ($this->profile ?? new Profile)->market_return_rate;
             }
 
             $total = (float) $this->positions->sum('value');
@@ -352,6 +361,7 @@ class Holding extends OwnedModel
             'side' => $this->side,
             'armada_id' => $this->armada_key,
             'parent_id' => $this->parent_id,
+            'flotilla_id' => $this->flotilla_id,
             'type' => $this->type,
             'plan_type' => $this->plan_type,
             'tax_type' => $this->tax_type,
@@ -367,6 +377,7 @@ class Holding extends OwnedModel
             'credit_utilization' => $this->credit_utilization,
             'is_liquid' => $this->is_liquid,
             'annual_rate' => $this->annual_rate,
+            'follows_market' => $this->follows_market,
             'expected_rate' => round($this->expected_rate, 3),
             'monthly_contribution' => $this->monthly_contribution,
             'contribution' => $this->contribution,
@@ -411,6 +422,28 @@ class Holding extends OwnedModel
     public function armada(): BelongsTo
     {
         return $this->belongsTo(Armada::class);
+    }
+
+    /**
+     * The flotilla it sails in, if any: a house with its mortgage. Its
+     * armada is kept the flotilla's (Flotilla::revise()).
+     *
+     * @return BelongsTo<Flotilla, $this>
+     */
+    public function flotilla(): BelongsTo
+    {
+        return $this->belongsTo(Flotilla::class);
+    }
+
+    /**
+     * The owner's profile, for the market return. Fleet::holdings() sets it
+     * on every holding from one query.
+     *
+     * @return BelongsTo<Profile, $this>
+     */
+    public function profile(): BelongsTo
+    {
+        return $this->belongsTo(Profile::class, 'user_id', 'user_id');
     }
 
     /** @return BelongsTo<Holding, $this> */

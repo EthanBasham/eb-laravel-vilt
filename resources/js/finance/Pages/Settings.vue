@@ -24,6 +24,7 @@ const form = useForm({
     retirement_age: props.profile.retirement_age,
     life_expectancy: props.profile.life_expectancy,
     inflation_rate: props.profile.inflation_rate,
+    market_return_rate: props.profile.market_return_rate,
     state: props.profile.state,
     state_deduction: props.profile.state_deduction,
     state_brackets: props.profile.state_brackets.map((bracket) => ({ ...bracket })),
@@ -197,7 +198,7 @@ const clear = () => {
                                 </Field>
                             </div>
 
-                            <div class="grid gap-4 sm:grid-cols-3">
+                            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                                 <Field label="Retire at" suffix="years old" hint="Earned income stops here." :error="form.errors.retirement_age">
                                     <input v-model.number="form.retirement_age" type="number" min="30" max="90" required>
                                 </Field>
@@ -206,6 +207,9 @@ const clear = () => {
                                 </Field>
                                 <Field label="Inflation" suffix="% / yr" :error="form.errors.inflation_rate">
                                     <input v-model.number="form.inflation_rate" type="number" min="0" max="15" step="0.1" required>
+                                </Field>
+                                <Field label="Market return" suffix="% / yr" hint="What accounts that follow the market grow at." :error="form.errors.market_return_rate">
+                                    <input v-model.number="form.market_return_rate" type="number" min="-20" max="30" step="0.1" required>
                                 </Field>
                             </div>
                         </div>

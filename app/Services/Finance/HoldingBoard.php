@@ -16,7 +16,7 @@ class HoldingBoard
      */
     public function for(User $user, Holding $holding): array
     {
-        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'securedBy', 'securedDebts.positions', 'securedDebts.children.positions']);
+        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'securedBy', 'securedDebts.positions', 'securedDebts.children.positions']);
 
         // As Fleet::holdings() does: each account inside is handed its parent
         // and an empty set of children, which its accessors would otherwise
@@ -32,6 +32,7 @@ class HoldingBoard
         return [
             'holding' => $holding->props,
             'parent' => $holding->parent?->only(['id', 'name', 'type']),
+            'flotilla' => $holding->flotilla?->only(['id', 'name', 'kind']),
             // The accounts inside a compound holding, largest first.
             'children' => $holding->children->sortByDesc->value->map->props->values(),
             'positions' => $holding->positions->sortByDesc('value')->map->props->values(),

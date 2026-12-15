@@ -41,11 +41,16 @@ return [
     | to tell — read as for a position class, below.
     |
     | `has_credit_limit` marks a revolving debt whose limit may be recorded,
-    | so the fleet can show the credit still available on it. Only credit
-    | cards today; giving another liability the flag is all it takes.
+    | so the fleet can show the credit still available on it. Credit cards
+    | and HELOCs; giving another liability the flag is all it takes.
     |
     | `builds_name` makes the name optional: left blank, the holding is called
     | by its institution and type label — "Fidelity Roth IRA", "HSA".
+    |
+    | `follows_market` offers an asset a "Follows market" checkbox: ticked, it
+    | grows at the profile's market return rather than its own rate (or its
+    | positions'), so the stock accounts can all be moved together. Only
+    | brokerage, retirement and HSA accounts today.
     |
     | `has_liquidity_choice` gives an asset a "Liquid" checkbox, which decides
     | whether the fleet's net worth breakdown counts it as liquid or invested
@@ -56,12 +61,12 @@ return [
     'holding_types' => [
         'cash' => ['label' => 'Checking / cash', 'side' => 'asset', 'group' => 'Cash', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
         'savings' => ['label' => 'Savings / HYSA', 'side' => 'asset', 'group' => 'Cash', 'rate' => 4.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 'all'],
-        'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 1.5],
+        'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 1.5, 'follows_market' => true],
         'retirement' => [
-            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true, 'yield' => 1.5, 'builds_name' => true,
+            'label' => 'Retirement account', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 7.0, 'tax' => 'deferred', 'investable' => true, 'yield' => 1.5, 'builds_name' => true, 'follows_market' => true,
             'holds' => ['brokerage', 'savings', 'cash', 'crypto'],
         ],
-        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true, 'yield' => 1.5, 'builds_name' => true],
+        'hsa' => ['label' => 'HSA', 'side' => 'asset', 'group' => 'Retirement', 'rate' => 6.0, 'tax' => 'free', 'investable' => true, 'yield' => 1.5, 'builds_name' => true, 'follows_market' => true],
         'crypto' => ['label' => 'Crypto', 'side' => 'asset', 'group' => 'Investments', 'rate' => 8.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 0.0],
         'real_estate' => ['label' => 'Real estate', 'side' => 'asset', 'group' => 'Property', 'rate' => 3.5, 'tax' => 'taxable', 'investable' => false],
         'business' => ['label' => 'Business', 'side' => 'asset', 'group' => 'Business', 'rate' => 5.0, 'tax' => 'taxable', 'investable' => false],
@@ -69,11 +74,31 @@ return [
         'other_asset' => ['label' => 'Other asset', 'side' => 'asset', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_liquidity_choice' => true],
 
         'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false],
+        'heloc' => ['label' => 'HELOC', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 8.5, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
         'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false],
         'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false],
         'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
         'personal_loan' => ['label' => 'Personal loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 11.0, 'tax' => 'taxable', 'investable' => false],
         'other_liability' => ['label' => 'Other liability', 'side' => 'liability', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Flotilla kinds
+    |--------------------------------------------------------------------------
+    |
+    | A flotilla ties one asset to the loans secured by it, under one name,
+    | with the income and expenses hung off either: a rental house with its
+    | mortgage, rent and costs. Each kind says which holding types it takes:
+    | `asset_types` for its one asset, `loan_types` for the debts against it.
+    | Its holdings leave the fleet's asset and liability lists and are shown
+    | together under the kind's label. Only real estate today; a vehicle and
+    | its auto loan would be one more entry.
+    |
+    */
+
+    'flotilla_kinds' => [
+        'real_estate' => ['label' => 'Real Estate', 'asset_types' => ['real_estate'], 'loan_types' => ['mortgage', 'heloc', 'other_liability']],
     ],
 
     /*
@@ -244,8 +269,8 @@ return [
         'once' => ['label' => 'One time / per project', 'per_year' => 0],
         'hourly' => ['label' => 'Hourly', 'per_year' => 52],
         'weekly' => ['label' => 'Weekly', 'per_year' => 52],
-        'biweekly' => ['label' => 'Every two weeks', 'per_year' => 26],
-        'semimonthly' => ['label' => 'Twice a month', 'per_year' => 24],
+        'biweekly' => ['label' => 'Biweekly', 'per_year' => 26],
+        'semimonthly' => ['label' => 'Semi-Monthly', 'per_year' => 24],
         'monthly' => ['label' => 'Monthly', 'per_year' => 12],
         'quarterly' => ['label' => 'Quarterly', 'per_year' => 4],
         'annual' => ['label' => 'Annually', 'per_year' => 1],

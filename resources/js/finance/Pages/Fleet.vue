@@ -7,12 +7,16 @@ import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
+import FlotillaForm from '../Components/FlotillaForm.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
-import { money, moneyExact, percent } from '../lib/format';
+import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
 const props = defineProps({
     assets: Array,
     liabilities: Array,
+    // Each property with the loans against it, under one name. Their
+    // holdings are in neither list above.
+    flotillas: Array,
     totals: Object,
     // Net worth by kind of money: retirement, liquid, invested, equity, and
     // the unsecured debt that belongs to none of them.
@@ -29,6 +33,22 @@ const adding = ref(null);
 
 // Whether the quick balance update stands in for the two lists.
 const updatingBalances = ref(false);
+
+// Whether the form to add a flotilla is open.
+const launching = ref(false);
+
+// What a flotilla clears a month once its loans are paid.
+const cashflowOf = (flotilla) => flotilla.monthly_net - flotilla.loan_payments;
+
+/*
+ * The quick balance update covers every holding, a flotilla's included: its
+ * property and its loans join each side under the flotillas' own heading.
+ */
+const balanceSides = computed(() => sides.value.map((side) => {
+    const members = props.flotillas.flatMap((flotilla) => (side.key === 'asset' ? [flotilla.asset].filter(Boolean) : flotilla.loans));
+
+    return members.length ? { ...side, groups: { ...side.groups, 'Real Estate': members } } : side;
+}));
 
 // The holding being edited from its row, or null.
 const editing = ref(null);
@@ -115,7 +135,7 @@ const parts = computed(() => [
     { label: 'Equity', value: props.breakdown.equity },
 ]);
 
-const isEmpty = computed(() => !props.assets.length && !props.liabilities.length);
+const isEmpty = computed(() => !props.assets.length && !props.liabilities.length && !props.flotillas.length);
 </script>
 
 <template>
@@ -123,6 +143,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
         <EmptyState v-if="isEmpty" title="Nothing in the fleet yet" body="Start with whatever is easiest — a savings account is a name, a balance and a rate.">
             <button type="button" class="fin-btn fin-btn-primary" @click="adding = 'asset'"><IconPlus :size="16" /> Add an asset</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="adding = 'liability'"><IconPlus :size="16" /> Add a liability</button>
+            <button type="button" class="fin-btn fin-btn-quiet" @click="launching = true"><IconPlus :size="16" /> Add real estate</button>
             <Link href="/finance" class="fin-btn fin-btn-quiet">Or load the sample from the overview</Link>
         </EmptyState>
 
@@ -159,7 +180,50 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                 </div>
             </Card>
 
-            <BalanceUpdateForm v-if="updatingBalances" :sides="sides" :accounts-inside="accounts_inside" @close="updatingBalances = false" />
+            <Card
+                v-if="!updatingBalances" title="Real Estate" flush
+                :subtitle="flotillas.length ? `${money(flotillas.reduce((sum, flotilla) => sum + flotilla.equity, 0))} of equity` : ''"
+            >
+                <template #actions>
+                    <button type="button" class="fin-btn fin-btn-primary" @click="launching = true"><IconPlus :size="16" /> Real estate</button>
+                </template>
+
+                <p v-if="!flotillas.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
+                    No properties yet. Each one gathers the house, the loans against it, and what it earns and costs under one name.
+                </p>
+
+                <div v-else class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
+                                <th class="px-5 py-2 font-medium">Property</th>
+                                <th class="px-3 py-2 text-right font-medium">Value</th>
+                                <th class="px-3 py-2 text-right font-medium">Owed</th>
+                                <th class="px-3 py-2 text-right font-medium">Equity</th>
+                                <th class="px-5 py-2 text-right font-medium">Cash flow / mo</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="flotilla in flotillas" :key="flotilla.id" class="border-b border-fin-grey-100 last:border-0 hover:bg-fin-cream-50">
+                                <td class="px-5 py-3">
+                                    <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>
+                                    <span class="block text-xs text-fin-grey-500">
+                                        <template v-if="flotilla.loans.length">{{ flotilla.loans.map((loan) => loan.type_label).join(', ') }} at {{ flotilla.loans.map((loan) => percent(loan.expected_rate)).join(', ') }}</template>
+                                        <template v-else>Owned outright</template>
+                                        <template v-if="flotilla.monthly_income"> · {{ moneyExact(flotilla.monthly_income) }}/mo coming in</template>
+                                    </span>
+                                </td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ money(flotilla.value) }}</td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ flotilla.owed ? money(flotilla.owed) : '—' }}</td>
+                                <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(flotilla.equity) }}</td>
+                                <td class="px-5 py-3 text-right font-medium" :class="cashflowOf(flotilla) >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'">{{ moneySigned(cashflowOf(flotilla)) }}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </Card>
+
+            <BalanceUpdateForm v-if="updatingBalances" :sides="balanceSides" :accounts-inside="accounts_inside" @close="updatingBalances = false" />
 
             <div v-else class="grid items-start gap-5 xl:grid-cols-2">
                 <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.note ? `${money(side.total)} · ${side.note}` : money(side.total)" flush>
@@ -191,7 +255,9 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                             <template v-if="holding.credit_limit !== null"> · {{ money(holding.available_credit) }} available</template>
                                         </span>
                                     </td>
-                                    <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
+                                    <td class="px-3 py-3 text-right text-fin-grey-600">
+                                        {{ percent(holding.expected_rate) }}<sup v-if="holding.follows_market" class="ml-0.5 text-[10px] font-medium" title="Follows the market return">mkt</sup>
+                                    </td>
                                     <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.contribution ? moneyExact(holding.contribution) : '—' }}</td>
                                     <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(holding.value) }}</td>
                                     <td class="py-3 pr-3 text-right">
@@ -205,6 +271,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
             </div>
         </div>
 
+        <FlotillaForm :open="launching" @close="launching = false" />
         <HoldingForm :open="adding !== null" :side="adding ?? 'asset'" :assets="assets" @close="adding = null" />
         <HoldingForm :open="editing !== null" :holding="editing" :assets="securableAssets" @close="editing = null" />
     </FinShell>

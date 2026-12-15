@@ -15,6 +15,8 @@ import { money, moneySigned, percent } from '../lib/format';
 const props = defineProps({
     holding: Object,
     parent: Object,
+    // The flotilla it sails in, as { id, name, kind }, if any.
+    flotilla: Object,
     children: Array,
     positions: Array,
     flows: Array,
@@ -52,6 +54,7 @@ const valueHint = computed(() => {
 
 const rateHint = computed(() => {
     if (isCompound.value) return 'Weighted across the accounts inside';
+    if (props.holding.follows_market) return 'Follows the market return';
 
     return isAsset.value && props.holding.positions_count ? 'Weighted across positions, net of fees' : 'A year';
 });
@@ -132,6 +135,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
     <FinShell :title="holding.name" :subtitle="[holding.type_label, holding.institution].filter(Boolean).join(' · ')">
         <template #actions>
             <Link v-if="parent" :href="`/finance/fleet/${parent.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ parent.name }}</Link>
+            <Link v-else-if="flotilla" :href="`/finance/flotillas/${flotilla.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ flotilla.name }}</Link>
             <Link v-else href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
             <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="removeHolding"><IconTrash :size="16" /> Remove</button>
@@ -168,6 +172,11 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 Held inside
                 <Link :href="`/finance/fleet/${parent.id}`" class="font-medium text-fin-green-600 hover:underline">{{ parent.name }}</Link>,
                 and taxed as it is.
+            </p>
+            <p v-if="flotilla" class="text-sm text-fin-grey-600">
+                Part of
+                <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>,
+                and sails in its armada.
             </p>
             <p v-if="secured_by" class="text-sm text-fin-grey-600">
                 Secured against
@@ -284,7 +293,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             </div>
         </div>
 
-        <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" @close="editing = false" />
+        <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" :flotilla="flotilla" @close="editing = false" />
         <HoldingForm :open="addingChild" :parent="holding" @close="addingChild = false" />
 
         <FlowForm

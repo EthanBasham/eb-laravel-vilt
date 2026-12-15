@@ -357,6 +357,10 @@ body:has(.fin) {
     width: min(46rem, calc(100vw - 2rem));
 }
 
+.fin-dialog--small {
+    width: min(20rem, calc(100vw - 2rem));
+}
+
 .fin-dialog::backdrop {
     background-color: rgba(18, 21, 19, 0.45);
     backdrop-filter: blur(2px);

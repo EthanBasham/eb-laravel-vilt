@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Armada;
 use App\Models\Finance\ConversionStrategy;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
@@ -126,8 +127,11 @@ class SampleFleet
             $home = $holding('real_estate', 'Family home', 525000, ['armada_id' => $foundational]);
             $holding('mortgage', 'Home mortgage', 284000, ['annual_rate' => 3.25, 'monthly_contribution' => 1680, 'secured_by_id' => $home->id, 'armada_id' => $foundational]);
 
-            $rental = $holding('real_estate', 'Maple St duplex', 345000, ['annual_rate' => 3.8, 'armada_id' => $realEstate]);
-            $holding('mortgage', 'Duplex mortgage', 212000, ['annual_rate' => 6.1, 'monthly_contribution' => 1495, 'secured_by_id' => $rental->id, 'armada_id' => $realEstate]);
+            // The rental is a flotilla: the duplex, its mortgage, and what
+            // it earns and costs, under one name.
+            $duplex = Flotilla::query()->create(['user_id' => $user->id, 'name' => 'Maple St duplex', 'armada_id' => $realEstate]);
+            $rental = $holding('real_estate', 'Maple St duplex', 345000, ['annual_rate' => 3.8, 'armada_id' => $realEstate, 'flotilla_id' => $duplex->id]);
+            $holding('mortgage', 'Maple St duplex mortgage', 212000, ['annual_rate' => 6.1, 'monthly_contribution' => 1495, 'secured_by_id' => $rental->id, 'armada_id' => $realEstate, 'flotilla_id' => $duplex->id]);
 
             $flow('income', 'rental', 'Duplex rent', 3150, 'monthly', ['holding_id' => $rental->id, 'annual_growth_rate' => 3, 'account_id' => $checking->id]);
             $flow('expense', 'management', 'Property manager', 252, 'monthly', ['holding_id' => $rental->id]);
@@ -198,6 +202,7 @@ class SampleFleet
             Actual::query()->onlyOwnedBy($user)->delete();
             Flow::query()->onlyOwnedBy($user)->delete();
             Holding::query()->onlyOwnedBy($user)->delete();
+            Flotilla::query()->onlyOwnedBy($user)->delete();
             // After the holdings: a transfer goes with either of its ends,
             // and what is left of the rest has nothing pointing at it.
             Transfer::query()->onlyOwnedBy($user)->delete();

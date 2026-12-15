@@ -43,7 +43,9 @@ class FlowController extends Controller
     {
         abort_unless($flow->isOwnedBy($request->user()), 404);
 
-        // Its items go with it, by cascade.
+        // Its items go with it, by cascade. Expenses that were a percentage
+        // of it stay, as amounts of their own.
+        $flow->freezeShares();
         $flow->delete();
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} removed.");
