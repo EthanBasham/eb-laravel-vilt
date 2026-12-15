@@ -19,7 +19,7 @@ dataset('pages', [
     'cashflow' => ['finance.cashflow', 'Cashflow'],
     'outlooks' => ['finance.outlooks', 'Outlooks'],
     'budget' => ['finance.budget', 'Budget'],
-    'projector' => ['finance.projector', 'Projector'],
+    'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
     'retirement' => ['finance.retirement', 'Retirement'],
     'reality' => ['finance.reality', 'Reality'],
@@ -92,7 +92,7 @@ it('projects only the investable accounts, across three outlooks', function () {
     Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 7]);
     Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'balance' => 500000]);
 
-    $this->actingAs($user)->get(route('finance.projector', ['years' => 1, 'spread' => 2]))
+    $this->actingAs($user)->get(route('finance.projectors', ['years' => 1, 'spread' => 2]))
         ->assertInertia(fn ($page) => $page
             ->has('holdings', 1)
             ->has('series', 2)
@@ -107,7 +107,7 @@ it('takes inflation out when asked for today\'s dollars', function () {
     Profile::query()->create(['user_id' => $user->id, 'inflation_rate' => 7]);
     Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 7]);
 
-    $this->actingAs($user)->get(route('finance.projector', ['years' => 1, 'real' => 1]))
+    $this->actingAs($user)->get(route('finance.projectors', ['years' => 1, 'real' => 1]))
         ->assertInertia(fn ($page) => $page->where('series.1.expected', 10000));
 });
 

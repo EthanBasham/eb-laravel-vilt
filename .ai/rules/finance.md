@@ -3,6 +3,7 @@ paths:
   - 'app/Services/Finance/**'
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard}.php'
   - 'app/Services/Finance/{TaxCalculator,OutlookBoard,ConversionBoard,WithdrawalBoard}.php'
+  - 'app/Services/Finance/{AccountProjectorBoard,ContributionLimits,AccountProjectionCsv}.php'
 ---
 
 # Finance
@@ -27,3 +28,6 @@ ConversionBoard and WithdrawalBoard call OutlookBoard::yearly(..., socialSecurit
 
 ## Call recordExactActuals() before reading fin_actuals; edit flows through Flow::revise()
 An exact expense (fin_flows.is_exact, exact_from) has its months written into fin_actuals lazily: Flow::recordExactActuals($inflationRate) fills each month from exact_from up to the current one (never future) at that month's planned amount, skipping months that plan 0 or already have a figure. BudgetBoard and RealityBoard call it on the leaves before reading actuals; a new reader of actuals must too, or recent months look unrecorded. FlowController::update goes through Flow::revise(), which records the months so far at the old amount before saving, so a change of amount never rewrites past months; the current month follows the new amount only if its figure is still the auto-filled one.
+
+## Account projectors are one board driven by config; limits are per limit group
+IRA, 401(k)/403(b), 457(b) and HSA projectors all run through AccountProjectorBoard, configured by finance.account_projectors (which accounts, which finance.contribution_limits kind). Add a new account kind there rather than copying the board. 401(k) and 403(b) share one elective limit (one tool); 457(b) has its own. A limit belongs to a limit group: one owner's accounts, or for family HSA coverage the household's with a catch-up per owner old enough — over-limit flags and rebalancing work per group, never across. Each kind's `known` IRS figures must be updated yearly. SEP/SIMPLE deliberately have no projector.

@@ -9,7 +9,7 @@ import Field from '../Components/Field.vue';
 import FinDialog from '../Components/FinDialog.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
-import { colorOf, money, moneyBrief, moneyBriefSigned, moneySigned } from '../lib/format';
+import { colorOf, money, moneyBrief, moneyBriefSigned, moneySigned, percent } from '../lib/format';
 
 const props = defineProps({
     horizon: Object,
@@ -21,7 +21,8 @@ const props = defineProps({
 const dialog = ref(null);
 const open = ref(false);
 const editing = ref(null);
-const form = useForm({ name: '', description: '' });
+// A new outlook assumes 2.5% inflation and an 8% market until told otherwise.
+const form = useForm({ name: '', description: '', inflation_rate: 2.5, market_return_rate: 8 });
 
 const show = (outlook = null) => {
     editing.value = outlook;
@@ -36,6 +37,8 @@ watch(open, (isOpen) => {
     if (editing.value) {
         form.name = editing.value.name;
         form.description = editing.value.description ?? '';
+        form.inflation_rate = editing.value.inflation_rate;
+        form.market_return_rate = editing.value.market_return_rate;
 
         return;
     }
@@ -119,6 +122,7 @@ const lines = computed(() => [
                                         <span class="mt-0.5 block pl-[1.125rem] text-xs text-fin-grey-500">
                                             {{ outlook.description || (outlook.adjusted_count ? '' : 'Nothing adjusted yet.') }}
                                             <template v-if="outlook.adjusted_count">{{ outlook.description ? ' · ' : '' }}{{ outlook.adjusted_count }} adjusted</template>
+                                            <span class="block">{{ percent(outlook.inflation_rate, 1) }} inflation · {{ percent(outlook.market_return_rate, 1) }} market return</span>
                                         </span>
                                     </td>
                                     <td class="px-3 py-3 text-right font-medium" :class="outlook.net_vs_baseline >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'" :title="moneySigned(outlook.net_vs_baseline)">
@@ -137,7 +141,7 @@ const lines = computed(() => [
                                         <CashflowSparkline v-if="outlook.totals.length" :totals="outlook.totals" />
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-3 text-right">
-                                        <button type="button" class="fin-icon-btn" :aria-label="`Rename ${outlook.name}`" @click="show(outlook)"><IconPencil :size="16" /></button>
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Edit ${outlook.name}`" @click="show(outlook)"><IconPencil :size="16" /></button>
                                         <button type="button" class="fin-icon-btn" :aria-label="`Copy ${outlook.name}`" @click="duplicate(outlook)"><IconCopy :size="16" /></button>
                                         <button type="button" class="fin-icon-btn" :aria-label="`Remove ${outlook.name}`" @click="remove(outlook)"><IconTrash :size="16" /></button>
                                     </td>
@@ -149,7 +153,7 @@ const lines = computed(() => [
             </template>
         </div>
 
-        <FinDialog ref="dialog" :open="open" :title="editing ? `Rename ${editing.name}` : 'Add an outlook'" @close="open = false">
+        <FinDialog ref="dialog" :open="open" :title="editing ? `Edit ${editing.name}` : 'Add an outlook'" @close="open = false">
             <form class="flex flex-col gap-4" @submit.prevent="save">
                 <Field label="Name" :error="form.errors.name">
                     <input v-model="form.name" type="text" required maxlength="80" placeholder="e.g. Optimistic">
@@ -157,6 +161,14 @@ const lines = computed(() => [
                 <Field label="What it assumes" hint="Optional. A line to remember it by." :error="form.errors.description">
                     <input v-model="form.description" type="text" maxlength="200" placeholder="e.g. Raises every year, rent keeps pace">
                 </Field>
+                <div class="grid gap-4 sm:grid-cols-2">
+                    <Field label="Inflation" suffix="% / yr" :error="form.errors.inflation_rate">
+                        <input v-model="form.inflation_rate" type="number" step="0.1" required>
+                    </Field>
+                    <Field label="Stock market return" suffix="% / yr" :error="form.errors.market_return_rate">
+                        <input v-model="form.market_return_rate" type="number" step="0.1" required>
+                    </Field>
+                </div>
 
                 <div class="mt-2 flex justify-end gap-2">
                     <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>

@@ -260,16 +260,33 @@ it('has no left over to report for an outlook with nothing to project', function
 
 // Managing outlooks
 
-it('adds an outlook and opens it', function () {
+it('adds an outlook, with the inflation and market return it assumes, and opens it', function () {
     $user = outlookUser();
 
-    $response = $this->actingAs($user)->post(route('finance.outlooks.store'), ['name' => 'Optimistic', 'description' => 'Raises every year']);
+    $response = $this->actingAs($user)->post(route('finance.outlooks.store'), ['name' => 'Optimistic', 'description' => 'Raises every year', 'inflation_rate' => 2, 'market_return_rate' => 9.5]);
 
     $outlook = Outlook::query()->onlyOwnedBy($user)->sole();
 
     $response->assertRedirect(route('finance.outlooks.show', $outlook));
-    expect($outlook->only(['name', 'description']))->toBe(['name' => 'Optimistic', 'description' => 'Raises every year']);
+    expect($outlook->only(['name', 'description', 'inflation_rate', 'market_return_rate']))->toBe(['name' => 'Optimistic', 'description' => 'Raises every year', 'inflation_rate' => 2.0, 'market_return_rate' => 9.5]);
 });
+
+it('assumes 2.5% inflation and an 8% market until told otherwise', function () {
+    $outlook = new Outlook;
+
+    expect($outlook->only(['inflation_rate', 'market_return_rate']))->toBe(['inflation_rate' => 2.5, 'market_return_rate' => 8.0]);
+});
+
+it('refuses an outlook without its rates, or with ones out of range', function (array $rates, string $field) {
+    $this->actingAs(outlookUser())->post(route('finance.outlooks.store'), ['name' => 'Odd', ...$rates])->assertSessionHasErrors($field);
+
+    expect(Outlook::query()->count())->toBe(0);
+})->with([
+    'no inflation' => [['market_return_rate' => 8], 'inflation_rate'],
+    'no market return' => [['inflation_rate' => 2.5], 'market_return_rate'],
+    'runaway inflation' => [['inflation_rate' => 31, 'market_return_rate' => 8], 'inflation_rate'],
+    'an impossible market' => [['inflation_rate' => 2.5, 'market_return_rate' => 51], 'market_return_rate'],
+]);
 
 it('refuses an outlook with no name', function () {
     $this->actingAs(outlookUser())->post(route('finance.outlooks.store'), ['name' => ''])->assertSessionHasErrors('name');
@@ -281,8 +298,8 @@ it('renames and removes an outlook', function () {
     $user = outlookUser();
     $outlook = Outlook::factory()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->patch(route('finance.outlooks.update', $outlook), ['name' => 'Cautious', 'description' => null])->assertSessionHasNoErrors();
-    expect($outlook->fresh()->name)->toBe('Cautious');
+    $this->actingAs($user)->patch(route('finance.outlooks.update', $outlook), ['name' => 'Cautious', 'description' => null, 'inflation_rate' => 3.5, 'market_return_rate' => 6])->assertSessionHasNoErrors();
+    expect($outlook->fresh()->only(['name', 'inflation_rate', 'market_return_rate']))->toBe(['name' => 'Cautious', 'inflation_rate' => 3.5, 'market_return_rate' => 6.0]);
 
     $this->actingAs($user)->delete(route('finance.outlooks.destroy', $outlook))->assertRedirect(route('finance.outlooks'));
     expect($outlook->fresh())->toBeNull();

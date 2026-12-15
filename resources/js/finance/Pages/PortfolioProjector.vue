@@ -5,6 +5,7 @@ import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
+import ProjectorTabs from '../Components/ProjectorTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import ToolNumber from '../Components/ToolNumber.vue';
 import { useToolQuery } from '../composables/useToolQuery';
@@ -18,6 +19,7 @@ const props = defineProps({
     summary: Object,
     holdings: Array,
     milestones: Array,
+    tools: Array,
 });
 
 const params = useToolQuery(props.options);
@@ -41,6 +43,8 @@ const lastYear = computed(() => props.series[props.series.length - 1]?.year);
 
 <template>
     <FinShell title="Portfolio projector" subtitle="Your investable accounts, grown forward at their own expected returns — with a cautious and an optimistic line either side, because the expected one never happens exactly.">
+        <ProjectorTabs current="portfolio" :tools="tools" />
+
         <EmptyState v-if="!has_holdings" title="Nothing to project yet" body="The projector reads savings, brokerage, retirement, HSA and crypto holdings from your fleet.">
             <Link href="/finance/fleet" class="fin-btn fin-btn-primary">Add an account</Link>
         </EmptyState>

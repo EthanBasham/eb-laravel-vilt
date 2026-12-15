@@ -39,7 +39,7 @@ const groups = [
         { href: '/finance/budget', label: 'Monthly budget', icon: IconWallet },
     ],
     [
-        { href: '/finance/projector', label: 'Portfolio projector', icon: IconTrendingUp },
+        { href: '/finance/projectors', label: 'Projectors', icon: IconTrendingUp },
         { href: '/finance/real-estate', label: 'Real estate comparator', icon: IconBuildingEstate },
         { href: '/finance/retirement', label: 'Retirement strategizer', icon: IconBeach },
         { href: '/finance/reality', label: 'Projected vs reality', icon: IconScale },

@@ -14,18 +14,42 @@ use Database\Factories\Finance\OutlookFactory;
  * A named outlook — "Optimistic", "Pessimistic" — on every income and
  * expense from this year to the end of the plan.
  *
- * It holds no figures of its own, only what it changes about each flow; see
- * OutlookFlow.
+ * Beyond what it changes about each flow (OutlookFlow) and holding
+ * (OutlookHolding), it assumes two things about the world: `inflation_rate`
+ * and `market_return_rate`. Only the account projectors (IRAs, 401(k)s, HSAs…) read them so far.
  *
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'description'])]
+#[Fillable(['user_id', 'name', 'description', 'inflation_rate', 'market_return_rate'])]
 class Outlook extends OwnedModel
 {
     /** @use HasFactory<OutlookFactory> */
     use HasFactory;
 
     protected $table = 'fin_outlooks';
+
+    /**
+     * What a new outlook assumes until it is told otherwise.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'inflation_rate' => 2.5,
+        'market_return_rate' => 8.0,
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'inflation_rate' => 'float',
+            'market_return_rate' => 'float',
+        ];
+    }
 
     /**
      * What this outlook says about one flow, written whole. A rate of null
@@ -141,6 +165,8 @@ class Outlook extends OwnedModel
             'id' => $this->id,
             'name' => $this->name,
             'description' => $this->description,
+            'inflation_rate' => $this->inflation_rate,
+            'market_return_rate' => $this->market_return_rate,
         ]);
     }
 

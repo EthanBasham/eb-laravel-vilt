@@ -474,6 +474,95 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Contribution limits
+    |--------------------------------------------------------------------------
+    |
+    | What one person (or, for a family HSA, one household) may put into a
+    | kind of account in a year, as the IRS has set it (`known`, by tax year).
+    | Add each year's figures when they are announced, usually in November:
+    | the account projectors start from the latest year listed and project
+    | from it.
+    |
+    | Beyond the latest year the base limit rises `step` every `every` years.
+    | With `until`, it does so only until it reaches that figure, and then
+    | rises `then_step` every `then_every` years from the year it got there.
+    |
+    | The catch-up, for those `catch_up_age` or older by the end of the year,
+    | is held where the latest year has it. `super_catch_up_ages` is the
+    | range of ages (SECURE 2.0's 60 to 63) whose catch-up is the larger
+    | `super_catch_up` instead.
+    |
+    | `ira` is traditional and Roth together. `elective` is the employee's
+    | own deferrals to a 401(k) or 403(b), which share one limit, and
+    | separately to a 457(b), which has its own of the same size.
+    |
+    */
+
+    'contribution_limits' => [
+        'ira' => [
+            'catch_up_age' => 50,
+            'known' => [
+                2025 => ['base' => 7000, 'catch_up' => 1000],
+                2026 => ['base' => 7500, 'catch_up' => 1100],
+            ],
+            'projection' => ['step' => 500, 'every' => 3, 'until' => 10000, 'then_step' => 1000, 'then_every' => 4],
+        ],
+
+        'elective' => [
+            'catch_up_age' => 50,
+            'super_catch_up_ages' => [60, 63],
+            'known' => [
+                2025 => ['base' => 23500, 'catch_up' => 7500, 'super_catch_up' => 11250],
+                2026 => ['base' => 24500, 'catch_up' => 8000, 'super_catch_up' => 11250],
+            ],
+            'projection' => ['step' => 1000, 'every' => 2],
+        ],
+
+        'hsa_self' => [
+            'catch_up_age' => 55,
+            'known' => [
+                2025 => ['base' => 4300, 'catch_up' => 1000],
+                2026 => ['base' => 4400, 'catch_up' => 1000],
+            ],
+            'projection' => ['step' => 100, 'every' => 1],
+        ],
+
+        'hsa_family' => [
+            'catch_up_age' => 55,
+            'known' => [
+                2025 => ['base' => 8550, 'catch_up' => 1000],
+                2026 => ['base' => 8750, 'catch_up' => 1000],
+            ],
+            'projection' => ['step' => 200, 'every' => 1],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Account projectors
+    |--------------------------------------------------------------------------
+    |
+    | The Projectors' tabs beyond the Portfolio one, each shown only when the
+    | fleet holds a top-level account it projects: of holding `type`, and for
+    | a retirement account one of `plans`. `account` / `accounts` are what
+    | the page calls them. `limits` names the contribution limits above that
+    | the accounts share; for an HSA it is chosen by coverage, and a family
+    | limit is the household's, shared by every HSA listed.
+    |
+    | SEP and SIMPLE IRAs have no projector: they are one plan type here but
+    | have different limits, and a SEP's are the employer's to make.
+    |
+    */
+
+    'account_projectors' => [
+        'ira' => ['account' => 'IRA', 'accounts' => 'IRAs', 'type' => 'retirement', 'plans' => ['ira'], 'limits' => 'ira'],
+        '401k' => ['account' => 'plan', 'accounts' => 'plans', 'type' => 'retirement', 'plans' => ['401k', '403b'], 'limits' => 'elective'],
+        '457b' => ['account' => '457(b)', 'accounts' => '457(b)s', 'type' => 'retirement', 'plans' => ['457b'], 'limits' => 'elective'],
+        'hsa' => ['account' => 'HSA', 'accounts' => 'HSAs', 'type' => 'hsa', 'plans' => null, 'limits' => ['self' => 'hsa_self', 'family' => 'hsa_family']],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Roth conversion strategies
     |--------------------------------------------------------------------------
     |

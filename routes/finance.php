@@ -90,7 +90,12 @@ Route::post('/reality/snapshots', [RealityController::class, 'store'])->name('sn
 Route::delete('/reality/snapshots/{snapshot}', [RealityController::class, 'destroy'])->name('snapshots.destroy');
 
 // The tools. Read-only, and driven entirely by the query string.
-Route::get('/projector', [ProjectorController::class, 'index'])->name('projector');
+// The Projectors are tabs, one tool to a tab; each account projector (IRAs,
+// 401(k)s, 457(b)s, HSAs) only for a fleet holding such an account. The old
+// single projector's address still lands here.
+Route::get('/projectors/{tool}/export.csv', [ProjectorController::class, 'export'])->whereIn('tool', array_keys(config('finance.account_projectors')))->name('projectors.export');
+Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', ...array_keys(config('finance.account_projectors'))])->name('projectors');
+Route::redirect('/projector', '/finance/projectors');
 Route::get('/real-estate', [RealEstateController::class, 'index'])->name('real-estate');
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies
 // are saved rows.

@@ -5726,3 +5726,97 @@ transaction. No data changes.
 **Follow-up, not done:** moving inflation and growth onto Outlooks, replacing the per-tab
 `conversion_*`/`withdrawal_*` rates on `fin_profiles`. This reverses the 2026-12-09 decision and
 needs its own discussion.
+
+## 2026-12-14 — Projectors, and the IRA Projector
+
+`/finance/projector` became **Projectors** (`/finance/projectors/{tool?}`, route
+`finance.projectors`), a set of tabs like the Retirement Strategizer's. The old address redirects
+there. Each projector shows only when the fleet holds what it projects:
+`ProjectorController` builds the `tools` list, and `ProjectorTabs.vue` shows only those. The
+Portfolio projector is always present and is the old page, renamed `PortfolioProjector.vue`.
+
+**IRA Projector** (`IraProjectorBoard`, `IraProjector.vue`):
+- **Appears when** the fleet has a top-level holding of type `retirement` with `plan_type`
+  `ira`. A traditional or Roth IRA that holds accounts of its own counts as one IRA.
+- **Contributions per IRA:** a set amount rising by a percentage each year, or a share of the
+  owner's limit. They run between a first and last year; a blank first year means this year, and
+  a blank last year runs to the end of the plan. An IRA the form hasn't touched yet starts from
+  the fleet's monthly contribution ×12, or an even share of the limit (100% ÷ the number of
+  IRAs listed) if it has none.
+- **Inputs** live in the query string like every tool's, so there's no migration. The owner can
+  be set to "spouse" when the profile has a spouse birth date. Holdings have no owner column, so
+  this choice exists only on the form.
+- **Growth:** the IRA's own expected rate, or what the chosen Outlook sets for it (for a compound
+  IRA, for each account inside, weighted by value). The balance uses the mid-year convention.
+- **Limits** (`IraLimits`, config `finance.ira_limits`): starts from the latest year in `known`.
+  2026 is $7,500 plus a $1,100 catch-up from 50. After that the base rises $500 every 3 years
+  until $10,000, then $1,000 every 4 years. The catch-up is held flat.
+  **Add each year's IRS figures to `known` when they are announced**, or the projection keeps
+  starting from an old year.
+- **Over the limit:** the limit is per person across all their IRAs. Going over it is flagged in
+  the table, not cut.
+
+The chart is a new `BalanceBarsChart.vue`: year-end balance as bars, with cumulative
+contributions and that year's gain as lines on the same dollar axis.
+
+**Later the same day:** the year-by-year table exports as CSV (`IraProjectionCsv`, route
+`finance.projectors.ira.export`). It's built from the page's own query string, so it matches what
+is shown. There is a line per IRA per year, then "All IRAs" when there is more than one, plus a
+share-of-limit % and an over-limit flag. On the page, the four limit columns became one:
+`Limit [current + increase + catch-up]`, with the catch-up only when it applies.
+
+## 2026-12-14 — Outlook rates; IRA Projector dollars, rebalancing, lookaheads, milestones
+
+**Outlook rates.** `fin_outlooks` gains `inflation_rate` (default 2.5) and `market_return_rate`
+(default 8), from migration `add_inflation_and_market_return_to_fin_outlooks`. Existing outlooks
+take the defaults. The model sets the same defaults in `$attributes`. Both are edited in the outlook
+dialog, which now opens as "Edit" rather than "Rename". This partly reverses the 2026-12-09 "an
+outlook has no inflation of its own": **only the IRA Projector reads them for now**. Outlook pages
+and the retirement tabs still use the profile's and the tabs' rates. The rule in
+`.ai/rules/models-finance.md` says so.
+
+**IRA Projector**
+- **Growth under an outlook:** an IRA grows at the rate the outlook gives that holding, or
+  otherwise at the outlook's market return. With no outlook, it grows at its own rate.
+- **Dollars:** an "Each year's" / "Today's" choice (`dollars`). Today's dollars deflate year-end
+  balances by end-of-year prices, and contributions and limits by mid-year prices (they go in at
+  mid-year). The inflation is the outlook's, or the profile's with no outlook.
+- **Rebalancing:** a "Rebalance accounts with contributions first" checkbox (`rebalance`). Each
+  year, each *owner's* contributions fill their smallest open IRAs first, until they are within
+  `REBALANCE_TOLERANCE` (2%) of the largest. Anything left over is split as configured. The year's
+  total never changes, and money never moves between owners, since each has their own limit. The
+  simulation now runs all IRAs together year by year instead of one IRA at a time.
+- **Side cards** beside the table: "10-year lookaheads" (balance, contributed, cumulative gains
+  every 10 years) and "Milestones" (the first seven round balances ahead, with year and age).
+  Both are per view and computed on the server.
+- **CSV:** gains a Dollars column and follows both new inputs.
+
+## 2026-12-15 — Account projectors: 401(k)/403(b), 457(b) and HSA beside IRAs
+
+The IRA Projector became one of several **account projectors**, all run by one board instead of
+copies of it. Renamed (all were still uncommitted): `IraProjectorBoard` → `AccountProjectorBoard`,
+`IraLimits` → `ContributionLimits`, `IraProjectionCsv` → `AccountProjectionCsv`,
+`IraProjector.vue` → `AccountProjector.vue`, `IraProjectorTest` → `AccountProjectorTest`.
+
+- **Tools** are config, `finance.account_projectors`: `ira`, `401k` (401(k) **and** 403(b), which
+  share one elective-deferral limit), `457b` (its own limit of the same size), `hsa`. Each tab
+  shows only when the fleet holds a top-level account of that kind
+  (`AccountProjectorBoard::toolsFor()`); `tools` is now a list of `{key, label}` and the 401(k)
+  tab is named for the plans actually held ("401(k)", "403(b)", "401(k) & 403(b)").
+- **SEP / SIMPLE IRAs get no projector**: they share one `plan_type` but have different limit
+  regimes, and a SEP's contributions are the employer's.
+- **Limits** are `finance.contribution_limits.{ira,elective,hsa_self,hsa_family}`, each with
+  `known` years and a `projection`. `until`/`then_*` are now optional (only IRAs use them).
+  - Elective (401k/403b/457b): 2026 $24,500, catch-up $8,000 from 50, SECURE 2.0's $11,250 from
+    60 to 63 (`super_catch_up_ages`). Projected **+$1,000 every 2 years**, as asked.
+  - HSA: 2026 $4,400 self-only / $8,750 family, $1,000 catch-up from 55 (statutory, not
+    indexed). Projected **+$100 / +$200 a year** — roughly the IRA projection's pace (~2%/yr).
+    Asked for "more like IRAs"; tune in config if wanted.
+  - **Add each year's IRS figures to every `known` list** when announced.
+- **Limit groups replace owners.** A limit is shared by one person's accounts — or, under
+  family HSA coverage, by the whole household, with a catch-up per HSA owner old enough.
+  Over-limit flags and rebalancing work per group. The HSA page has a Coverage choice
+  (`coverage`), defaulting to family when the profile has a spouse.
+- Query string key `iras` → `accounts`. CSV route is now `finance.projectors.export`
+  (`/finance/projectors/{tool}/export.csv`).
+- Not modelled: employer match / the §415(c) total limit, 457(b)'s special 3-year catch-up.

@@ -14,6 +14,8 @@ class SaveOutlookRequest extends FinanceRequest
         return [
             'name' => ['required', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:200'],
+            'inflation_rate' => ['required', 'numeric', 'between:-5,30'],
+            'market_return_rate' => ['required', 'numeric', 'between:-50,50'],
         ];
     }
 }
