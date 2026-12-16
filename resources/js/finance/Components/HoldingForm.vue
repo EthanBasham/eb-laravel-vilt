@@ -252,8 +252,11 @@ const save = () => {
                         Follows market
                     </label>
                 </div>
-                <Field :label="isLiability ? 'Monthly payment' : 'Monthly contribution'" prefix="$" :error="form.errors.monthly_contribution">
-                    <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability">
+                <Field
+                    :label="isLiability ? 'Monthly payment' : 'Monthly contribution'" prefix="$" :error="form.errors.monthly_contribution"
+                    :hint="holding?.set_by_payroll ? 'Set by payroll: the paycheck lines paid into it.' : ''"
+                >
+                    <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability" :disabled="holding?.set_by_payroll">
                 </Field>
             </div>
 

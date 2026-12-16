@@ -226,3 +226,69 @@ it('asks what to do with what is in a flotilla before removing it', function (ar
     'nothing' => [[]],
     'something else' => [['members' => 'sink']],
 ]);
+
+// Elsewhere
+
+it('lists a flotilla\'s income and costs as one line each on income & expenses, its loan payments counted in', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix', 'amount' => 100]);
+
+    $this->actingAs($user)->get(route('finance.cashflow'))
+        ->assertInertia(fn ($page) => $page
+            ->has('income', 1)
+            ->where('income.0.is_flotilla', true)
+            ->where('income.0.flotilla_id', $rental['flotilla']->id)
+            ->where('income.0.name', '753 Radiant Dr')
+            ->where('income.0.monthly_amount', 1800)
+            ->has('expenses', 2)
+            ->where('expenses.0.name', 'Netflix')
+            ->where('expenses.1.is_flotilla', true)
+            ->where('expenses.1.items_count', 2)
+            ->where('expenses.1.loan_payments', 1700)
+            ->where('expenses.1.current_monthly_amount', 1880)
+            ->where('cashflow.income', 1800)
+            ->where('cashflow.expenses', 1980)
+            ->where('cashflow.net', fn ($net) => abs($net - (1800 - $page->toArray()['props']['cashflow']['taxes'] - 1980)) < 0.01)
+            ->where('expenses_by_category.0', ['label' => 'Loan payments', 'value' => 1700]));
+});
+
+it('takes a rental flotilla\'s costs and loan payments off the top of what the household has to spend', function () {
+    $user = User::factory()->create();
+    rental($user);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix', 'amount' => 100]);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            // The manager's 10% of the rent, and the mortgage payment.
+            ->where('base.properties', 1880)
+            ->where('split.0.amount', 0)
+            ->where('split.1.amount', 100)
+            ->where('categories', [['label' => 'Subscriptions', 'value' => 100]]));
+});
+
+it('counts the loan payments of a flotilla that earns no rent as a need', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    $rental['rent']->delete();
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            ->where('base.properties', 0)
+            ->where('split.0.amount', 1700)
+            ->where('categories.0', ['label' => 'Loan payments', 'value' => 1700]));
+});
+
+it('offers a flotilla as one choice of what a flow belongs to, which hangs it off the asset', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    $rental['house']->update(['name' => 'The house']);
+    $savings = Holding::factory()->create(['user_id' => $user->id, 'name' => 'Savings']);
+
+    $this->actingAs($user)->get(route('finance.cashflow'))
+        ->assertInertia(fn ($page) => $page
+            ->where('holdings', [
+                ['id' => $rental['house']->id, 'name' => '753 Radiant Dr'],
+                ['id' => $savings->id, 'name' => 'Savings'],
+            ]));
+});

@@ -157,7 +157,7 @@ it('will not change or remove another user\'s flow', function (string $method, s
 
 // Budget
 
-it('budgets each flow at its monthly amount and splits needs from wants', function () {
+it('budgets each flow at its monthly amount', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 5000]);
     Flow::factory()->create(['user_id' => $user->id, 'category' => 'housing', 'amount' => 2000, 'is_essential' => true]);
@@ -174,9 +174,7 @@ it('budgets each flow at its monthly amount and splits needs from wants', functi
             ->where('totals.planned_income', 5000)
             ->where('totals.planned_expenses', 2500)
             ->where('totals.planned_net', 2500)
-            ->where('split.0.share', 40)
-            ->where('split.1.share', 10)
-            ->where('split.2.share', 50));
+            ->missing('split'));
 });
 
 it('lists the budget\'s expenses needs first, then wants, the largest of each first', function () {

@@ -22,6 +22,8 @@ const props = defineProps({
     flows: Array,
     secured_by: Object,
     secured_debts: Array,
+    // The paycheck lines paid into it, which set its contribution.
+    payroll: Array,
     summary: Object,
     assets: Array,
 });
@@ -177,6 +179,14 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 Part of
                 <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>,
                 and sails in its armada.
+            </p>
+            <p v-if="payroll.length" class="text-sm text-fin-grey-600">
+                Paid into by payroll:
+                <template v-for="(line, index) in payroll" :key="line.id">
+                    <Link :href="`/finance/paychecks/${line.flow_id}`" class="font-medium text-fin-green-600 hover:underline">{{ line.label }}</Link>
+                    from {{ line.job }} ({{ money(line.current_monthly_amount) }}/mo)<template v-if="index < payroll.length - 1">, </template>
+                </template>.
+                Its monthly contribution follows them.
             </p>
             <p v-if="secured_by" class="text-sm text-fin-grey-600">
                 Secured against

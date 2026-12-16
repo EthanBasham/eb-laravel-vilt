@@ -6,11 +6,14 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\IncomeShift;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\User;
 use App\Models\WotAccount;
@@ -153,6 +156,10 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
     Flow::factory()->for($owner)->create(['category' => 'housing', 'amount' => 0, 'percent' => 8, 'percent_of_id' => $fleet['salary']->id]);
     $flotilla = Flotilla::factory()->for($owner)->create(['name' => '12 Elm St']);
     $fleet['home']->update(['flotilla_id' => $flotilla->id]);
+    PaycheckLine::factory()->on($fleet['salary'], 'employer_match')->create(['name' => 'Real Bank match', 'basis' => 'percent', 'amount' => 5, 'account_id' => $fleet['inside']->id]);
+    PaycheckLine::factory()->on($fleet['salary'], 'federal_withholding')->create(['amount' => 200]);
+    TaxPayment::factory()->for($owner)->create(['amount' => 1000, 'notes' => 'Confirmation 555']);
+    IncomeShift::factory()->of($fleet['salary'])->create(['amount' => 1000, 'notes' => 'Real deferral']);
 
     $this->artisan('guest:refresh');
 
@@ -167,6 +174,13 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and($flows['food']->parent_id)->toBe($flows['household']->id)
         ->and($flows['housing']->percent_of_id)->toBe($flows['salary']->id)
         ->and($holdings['real_estate']->flotilla_id)->toBe(Flotilla::query()->onlyOwnedBy($guest)->sole()->id)
+        ->and(IncomeShift::query()->onlyOwnedBy($guest)->sole())->flow_id->toBe($flows['salary']->id)->amount->toEqual(1500)->notes->toBeNull()
+        ->and(TaxPayment::query()->onlyOwnedBy($guest)->sole())->amount->toEqual(1500)->notes->toBeNull()
+        ->and(PaycheckLine::query()->onlyOwnedBy($guest)->orderBy('id')->get()->map->only(['flow_id', 'account_id', 'name', 'amount'])->all())->toEqual([
+            // A percent stays a percent; a sum is scaled, and a name dropped.
+            ['flow_id' => $flows['salary']->id, 'account_id' => $holdings['brokerage']->id, 'name' => null, 'amount' => 5.0],
+            ['flow_id' => $flows['salary']->id, 'account_id' => null, 'name' => null, 'amount' => 300.0],
+        ])
         ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($guest)->first())

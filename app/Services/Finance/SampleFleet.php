@@ -14,6 +14,7 @@ use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Snapshot;
 use App\Models\Finance\SocialSecurityStrategy;
+use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
@@ -213,6 +214,7 @@ class SampleFleet
             MonteCarloRun::query()->onlyOwnedBy($user)->delete();
             Outlook::query()->onlyOwnedBy($user)->delete();
             Snapshot::query()->onlyOwnedBy($user)->delete();
+            TaxPayment::query()->onlyOwnedBy($user)->delete();
             Profile::query()->onlyOwnedBy($user)->delete();
         });
     }

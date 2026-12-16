@@ -33,6 +33,14 @@ use Closure;
  */
 class TaxCalculator
 {
+    /**
+     * The part of a W-2 wage taken out ahead of income tax but not payroll
+     * tax — a traditional 401(k) deduction — as a key of flowTaxFor()'s
+     * `$amounts`. Not in config flow_taxations: no flow is taxed this way
+     * on its own; splitWages() makes it out of one that is.
+     */
+    public const PAYROLL_ONLY = 'payroll_only';
+
     /** @var array<string, array{deduction: float, brackets: list<array{0: int|float, 1: int|float|null}>}> */
     private array $tables = [];
 
@@ -132,6 +140,10 @@ class TaxCalculator
      *    amount of retirement income from an age. Local tax is figured on the
      *    same income, as New York City's is on New York's.
      *
+     * A W-2 wage's before-tax deductions are already out of `w2`, by
+     * splitWages(): a traditional 401(k)'s share comes in as PAYROLL_ONLY,
+     * taxed for payroll alone, and an HSA's or a premium's not at all.
+     *
      * `$age` is the filer's age that year, for the additional deduction from
      * 65 and a state's retirement exclusion; null leaves both out.
      *
@@ -160,6 +172,13 @@ class TaxCalculator
             $payroll = 0.0;
 
             foreach ($amounts as $taxation => $amount) {
+                // Out of income, but still a wage for payroll tax.
+                if ($taxation === self::PAYROLL_ONLY) {
+                    $payroll += $amount * $taxations['w2']['payroll'] * $payrollRate;
+
+                    continue;
+                }
+
                 if (! isset($taxations[$taxation])) {
                     continue;
                 }
@@ -210,14 +229,154 @@ class TaxCalculator
      */
     public function monthlyRunRateTax(Collection $flows, Profile $profile): float
     {
+        ['amounts' => $amounts, 'kinds' => $kinds] = self::runRateAmounts($flows);
+
+        return $this->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds)['total'] / 12;
+    }
+
+    /**
+     * What is coming in right now, as a year, the way flowTaxFor() takes it:
+     * the taxed part of each running income by treatment, a W-2 wage less
+     * its before-tax deductions, and the kinds a state may exclude.
+     *
+     * A rental's rent comes in less its property's expenses and mortgage
+     * interest (rentalDeductions()); `rental_deductions` is how much that
+     * took off.
+     *
+     * Given a `$year`, the run rate is taken as that year's, and each
+     * income's shifts (IncomeShift) move pay into or out of it; `shifted`
+     * is the taxed amount they moved in, less what they moved out.
+     *
+     * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float}, rental_deductions: float, shifted: float}
+     */
+    public static function runRateAmounts(Collection $flows, ?int $year = null): array
+    {
         $taxed = $flows->where('direction', 'income')->whereNotNull('taxation');
         $yearly = fn (Flow $flow): float => $flow->current_monthly_amount * 12 * $flow->taxable_share;
+        $amounts = [];
+        $properties = [];
 
-        $amounts = $taxed->groupBy('taxation')
-            ->map(fn (Collection $group): float => (float) $group->sum($yearly))
-            ->all();
+        foreach ($taxed as $flow) {
+            foreach (self::splitWages($flow->taxation, $yearly($flow), $flow->current_monthly_amount * 12, $flow->pretax_shares) as $taxation => $amount) {
+                $amounts[$taxation] = ($amounts[$taxation] ?? 0.0) + $amount;
+            }
 
-        return $this->flowTaxFor($profile)($amounts, 1.0, $profile->age, self::kindsOf($taxed, $yearly))['total'] / 12;
+            if ($flow->is_rental) {
+                $property = &$properties[$flow->property_key];
+                $property['taxed'][$flow->taxation] = ($property['taxed'][$flow->taxation] ?? 0.0) + $yearly($flow);
+                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->interestByYear(now()->year)[now()->year]);
+                unset($property);
+            }
+        }
+
+        foreach ($flows->where('direction', 'expense') as $flow) {
+            if (isset($properties[$flow->property_key]) && self::isRentalExpense($flow->category)) {
+                $properties[$flow->property_key]['deductions'] += $flow->current_monthly_amount * 12;
+            }
+        }
+
+        $reductions = self::rentalDeductions($properties);
+
+        foreach ($reductions as $taxation => $reduction) {
+            $amounts[$taxation] -= $reduction;
+        }
+
+        $shifted = 0.0;
+
+        foreach ($year === null ? [] : $taxed as $flow) {
+            foreach (self::shifted($flow->taxation, $flow->shiftIn($year), $flow->taxable_share, $flow->pretax_shares) as $taxation => $amount) {
+                $amounts[$taxation] = max(0.0, ($amounts[$taxation] ?? 0.0) + $amount);
+                $shifted += $amount;
+            }
+        }
+
+        return ['amounts' => $amounts, 'kinds' => self::kindsOf($taxed, $yearly), 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
+    }
+
+    /**
+     * Pay an income's shifts move into a year (positive) or out of it
+     * (negative), by treatment as the income is taxed: its taxed share of
+     * it, a W-2 wage's before-tax deductions taken out as splitWages() does.
+     *
+     * @param  array{income?: float, both?: float}|null  $pretax
+     * @return array<string, float>
+     */
+    public static function shifted(string $taxation, float $pay, float $taxableShare, ?array $pretax): array
+    {
+        if ($pay == 0.0) {
+            return [];
+        }
+
+        $sign = $pay < 0 ? -1.0 : 1.0;
+
+        return array_map(fn (float $amount): float => $sign * $amount, self::splitWages($taxation, abs($pay) * $taxableShare, abs($pay), $pretax));
+    }
+
+    /**
+     * Whether an expense of this category is set against its property's
+     * rent. A debt payment is not: its principal is not deductible, and its
+     * interest is worked out from the property's loans instead.
+     */
+    public static function isRentalExpense(?string $category): bool
+    {
+        return $category !== 'debt';
+    }
+
+    /**
+     * What each tax treatment loses to rental properties' expenses: each
+     * property's deductions (its expenses and mortgage interest) come off its
+     * own taxed rent, never past nothing — a loss is not set against other
+     * income here, as the passive-loss rules mostly forbid — and spread
+     * over its rent's treatments by their size.
+     *
+     * @param  array<string, array{taxed?: array<string, float>, deductions?: float}>  $properties
+     * @return array<string, float>
+     */
+    public static function rentalDeductions(array $properties): array
+    {
+        $reductions = [];
+
+        foreach ($properties as $property) {
+            $rent = array_sum($property['taxed'] ?? []);
+
+            if ($rent <= 0) {
+                continue;
+            }
+
+            $deduction = min($rent, $property['deductions'] ?? 0.0);
+
+            foreach ($property['taxed'] as $taxation => $amount) {
+                $reductions[$taxation] = ($reductions[$taxation] ?? 0.0) + $deduction * $amount / $rent;
+            }
+        }
+
+        return $reductions;
+    }
+
+    /**
+     * One income's taxed amount by treatment, a W-2 wage's before-tax
+     * deductions taken out first: what skips income tax only moves to
+     * PAYROLL_ONLY, what skips both leaves altogether. Anything else, or a
+     * wage with none, is its treatment and amount as given.
+     *
+     * @param  float  $gross  What the shares are of: the income before any of it is set aside.
+     * @param  array{income?: float, both?: float}|null  $shares  Flow::pretax_shares.
+     * @return array<string, float>
+     */
+    public static function splitWages(string $taxation, float $taxed, float $gross, ?array $shares): array
+    {
+        $incomeOnly = $gross * ($shares['income'] ?? 0.0);
+        $both = $gross * ($shares['both'] ?? 0.0);
+
+        if ($taxation !== 'w2' || $incomeOnly + $both <= 0.0) {
+            return [$taxation => $taxed];
+        }
+
+        $both = min($both, $taxed);
+        $incomeOnly = min($incomeOnly, $taxed - $both);
+
+        return ['w2' => $taxed - $both - $incomeOnly, self::PAYROLL_ONLY => $incomeOnly];
     }
 
     /**

@@ -1,0 +1,233 @@
+<?php
+
+namespace App\Services\Finance;
+
+use Illuminate\Support\Collection;
+use App\Models\Finance\Flow;
+use App\Models\Finance\IncomeShift;
+use App\Models\Finance\PaycheckLine;
+use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
+use App\Models\User;
+
+/**
+ * Taxes: this year's estimate, worked through from the incomes as they run
+ * today, set against what is being withheld from paychecks — and the years
+ * ahead, as the incomes are projected.
+ *
+ * The estimate is TaxCalculator::flowTaxFor()'s, the same every other page
+ * uses, so the figures here explain theirs. What is paid comes from the
+ * tax lines of each W-2 wage's paycheck (PaycheckLine), at today's run rate,
+ * and from the estimated payments recorded for the year (TaxPayment), as
+ * they were actually paid.
+ *
+ * Paid and estimated are set side by side in three groups, which is how
+ * the money actually moves: federal (income tax and capital gains, plus
+ * self-employment tax, which is paid with them), Social Security and
+ * Medicare withheld from wages, and state and local.
+ */
+class TaxBoard
+{
+    /** How many years ahead the projection runs. */
+    public const YEARS_AHEAD = 10;
+
+    public function __construct(
+        private Fleet $fleet,
+        private TaxCalculator $tax,
+        private OutlookBoard $outlooks,
+    ) {}
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function for(User $user): array
+    {
+        $flows = $this->fleet->flows($user);
+        $profile = Profile::for($user);
+        $incomes = $flows->where('direction', 'income');
+        $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
+
+        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::runRateAmounts($flows, now()->year);
+        $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
+
+        $gross = (float) $incomes->sum->current_monthly_amount * 12;
+        $wagePayroll = $this->wagePayroll($amounts, $profile);
+        $taxations = config('finance.flow_taxations');
+        $ordinary = (float) collect($amounts)->filter(fn (float $amount, string $taxation): bool => ($taxations[$taxation]['schedule'] ?? null) === 'ordinary')->sum();
+        $beforeTax = (float) $incomes->sum(fn (Flow $flow): float => array_sum($flow->pretax_shares) * $flow->current_monthly_amount * 12);
+        $deduction = $this->tax->forProfile($profile)->deduction($profile->filing_status, 1.0, $profile->age);
+
+        $withheld = $this->paid($incomes);
+        $payments = TaxPayment::query()->onlyOwnedBy($user)->where('tax_year', '>=', now()->year - 1)->inDefaultOrder()->get();
+        $paidByHand = ['federal' => 0.0, 'payroll' => 0.0, 'state_local' => 0.0];
+
+        foreach ($payments->where('tax_year', now()->year) as $payment) {
+            $paidByHand[$payment->tax] += $payment->amount;
+        }
+
+        $paid = [];
+
+        foreach ($withheld as $group => $amount) {
+            $paid[$group] = $amount + $paidByHand[$group];
+        }
+        $estimated = [
+            'federal' => $estimate['income'] + $estimate['capital_gains'] + ($estimate['payroll'] - $wagePayroll),
+            'payroll' => $wagePayroll,
+            'state_local' => $estimate['state_local'],
+        ];
+
+        return [
+            'year' => now()->year,
+            'filing_status' => config("finance.tax.filing_statuses.{$profile->filing_status}", $profile->filing_status),
+            'state' => $profile->state,
+            'income' => [
+                'gross' => round($gross, 2),
+                'by_treatment' => collect($amounts)->except(TaxCalculator::PAYROLL_ONLY)
+                    ->map(fn (float $amount, string $taxation): array => ['label' => $taxations[$taxation]['label'] ?? $taxation, 'amount' => round($amount, 2)])
+                    ->filter(fn (array $row): bool => $row['amount'] > 0)->values(),
+                // Incomes with no tax treatment, and the untaxed part of the rest.
+                'untaxed' => round($gross - array_sum(collect($amounts)->except(TaxCalculator::PAYROLL_ONLY)->all()) - $beforeTax - $rentalDeductions + $shifted, 2),
+                // Taxed pay moved in from other years, less what moved out.
+                'shifted' => round($shifted, 2),
+                // A rental's expenses and mortgage interest, off its rent.
+                'rental_deductions' => round($rentalDeductions, 2),
+                'before_tax_deductions' => round($beforeTax, 2),
+                'standard_deduction' => round($deduction, 2),
+                'taxable_ordinary' => round(max(0.0, $ordinary - $deduction), 2),
+            ],
+            'estimate' => [
+                'income' => round($estimate['income'], 2),
+                'capital_gains' => round($estimate['capital_gains'], 2),
+                'wage_payroll' => round($wagePayroll, 2),
+                'self_employment' => round($estimate['payroll'] - $wagePayroll, 2),
+                'state_local' => round($estimate['state_local'], 2),
+                'total' => round($estimate['total'], 2),
+                'effective_rate' => $gross > 0 ? round($estimate['total'] / $gross * 100, 1) : 0.0,
+                'marginal_rate' => $this->tax->forProfile($profile)->marginalRate($ordinary, $profile->filing_status, 1.0, $profile->age),
+            ],
+            'comparison' => collect([
+                'federal' => 'Federal income tax',
+                'payroll' => 'Social Security & Medicare',
+                'state_local' => 'State & local',
+            ])->map(fn (string $label, string $group): array => [
+                'key' => $group,
+                'label' => $label,
+                'estimated' => round($estimated[$group], 2),
+                'paid' => round($paid[$group], 2),
+                'withheld' => round($withheld[$group], 2),
+                'paid_by_hand' => round($paidByHand[$group], 2),
+                // Above nothing, more is paid than owed: a refund.
+                'difference' => round($paid[$group] - $estimated[$group], 2),
+            ])->values(),
+            'jobs' => $incomes->filter(fn (Flow $flow): bool => $flow->paycheckLines->isNotEmpty() || in_array($flow->taxation, ['w2', 'self_employed'], true))
+                ->map(fn (Flow $flow): array => [
+                    'id' => $flow->id,
+                    'name' => $flow->name,
+                    'has_paycheck' => $flow->has_paycheck,
+                    'taxation_label' => $taxations[$flow->taxation]['label'] ?? 'Not taxed',
+                    'gross' => round($flow->current_monthly_amount * 12, 2),
+                    'paid' => round((float) $flow->paycheckLines->where('section', 'tax')->sum->current_monthly_amount * 12, 2),
+                    'before_tax' => round(array_sum($flow->pretax_shares) * $flow->current_monthly_amount * 12, 2),
+                ])->values(),
+            'projection' => $this->projection($flows, $profile),
+            // This year's and last year's, the last for January's payment.
+            'payments' => $payments->sortByDesc(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())->map->props->values(),
+            'schedule' => $this->schedule($payments->where('tax_year', now()->year), $estimated, $withheld),
+            'jurisdictions' => config('finance.tax_payment_jurisdictions'),
+            'shifts' => IncomeShift::query()->onlyOwnedBy($user)->with('flow')->orderByDesc('from_year')->orderBy('id')->get()->map->props->values(),
+            // What a shift can move: the taxed incomes.
+            'taxed_incomes' => $incomes->whereNotNull('taxation')->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->name])->values(),
+        ];
+    }
+
+    /**
+     * This year's four estimated payments: each one's due date, a quarter of
+     * what the estimate leaves after withholding (federal, and state & local
+     * apart), and what has been recorded against it.
+     *
+     * @param  Collection<int, TaxPayment>  $payments
+     * @param  array{federal: float, payroll: float, state_local: float}  $estimated
+     * @param  array{federal: float, payroll: float, state_local: float}  $withheld
+     * @return list<array<string, mixed>>
+     */
+    private function schedule(Collection $payments, array $estimated, array $withheld): array
+    {
+        $year = now()->year;
+        $quarterOf = fn (string $group): float => round(max(0.0, $estimated[$group] - $withheld[$group]) / 4, 2);
+
+        return collect(config('finance.estimated_tax_due'))->map(function (array $due, int $quarter) use ($year, $payments, $quarterOf): array {
+            $dueOn = now()->setDate($year + $due['year_offset'], $due['month'], $due['day'])->startOfDay();
+            $paid = fn (string $group): float => round((float) $payments->where('quarter', $quarter)->filter(fn (TaxPayment $payment): bool => $payment->tax === $group)->sum('amount'), 2);
+
+            return [
+                'quarter' => $quarter,
+                'due_on' => $dueOn->toDateString(),
+                'is_past' => $dueOn->isPast(),
+                'federal' => ['due' => $quarterOf('federal'), 'paid' => $paid('federal')],
+                'state_local' => ['due' => $quarterOf('state_local'), 'paid' => $paid('state_local')],
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * Social Security and Medicare on wages: the share of payroll tax the
+     * W-2 treatments carry, a traditional 401(k)'s share of a wage included.
+     *
+     * @param  array<string, float>  $amounts
+     */
+    private function wagePayroll(array $amounts, Profile $profile): float
+    {
+        $share = config('finance.flow_taxations.w2.payroll');
+
+        return (($amounts['w2'] ?? 0.0) + ($amounts[TaxCalculator::PAYROLL_ONLY] ?? 0.0)) * $share * $profile->se_tax_rate / 100;
+    }
+
+    /**
+     * What the paychecks' tax lines pay a year at today's run rate, by the
+     * estimate each is set against.
+     *
+     * @param  Collection<int, Flow>  $incomes
+     * @return array{federal: float, payroll: float, state_local: float}
+     */
+    private function paid(Collection $incomes): array
+    {
+        $paid = ['federal' => 0.0, 'payroll' => 0.0, 'state_local' => 0.0];
+
+        foreach ($incomes->flatMap->paycheckLines->where('section', 'tax') as $line) {
+            /** @var PaycheckLine $line */
+            $paid[config("finance.paycheck_line_types.{$line->type}.tax", 'federal')] += $line->current_monthly_amount * 12;
+        }
+
+        return $paid;
+    }
+
+    /**
+     * The years ahead as the incomes are projected (no outlook): income,
+     * each part of the tax, and the effective rate, on tables that rise
+     * with the profile's inflation as totals() does.
+     *
+     * @param  Collection<int, Flow>  $flows
+     * @return list<array<string, float|int>>
+     */
+    private function projection(Collection $flows, Profile $profile): array
+    {
+        $years = array_slice($this->outlooks->yearly($this->outlooks->rows($flows, collect(), $profile)), 0, self::YEARS_AHEAD, true);
+        $taxOn = $this->tax->flowTaxFor($profile);
+        $inflation = 1 + $profile->inflation_rate / 100;
+
+        return array_values(array_map(function (array $year) use ($taxOn, $inflation): array {
+            $tax = $taxOn($year['taxed'], $inflation ** ($year['year'] - now()->year), $year['age'], $year['kinds']);
+
+            return [
+                'year' => $year['year'],
+                'age' => $year['age'],
+                'income' => round($year['income'], 2),
+                'federal' => round($tax['income'] + $tax['capital_gains'], 2),
+                'payroll' => round($tax['payroll'], 2),
+                'state_local' => round($tax['state_local'], 2),
+                'total' => round($tax['total'], 2),
+                'effective_rate' => $year['income'] > 0 ? round($tax['total'] / $year['income'] * 100, 1) : 0.0,
+            ];
+        }, $years));
+    }
+}

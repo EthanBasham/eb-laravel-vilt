@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
@@ -12,6 +13,12 @@ use App\Models\User;
 /**
  * Income & expenses: every flow, what they come to a month, and the
  * automated transfers between accounts.
+ *
+ * A flotilla's flows are listed as one line on each side, under its name —
+ * what it brings in, and what it costs with its loans' payments counted in
+ * — and itemised on its own page. Those payments count in the page's
+ * expenses too, so the lines add up to the totals; the payments of a debt
+ * in no flotilla do not, as before.
  */
 class CashflowBoard
 {
@@ -26,17 +33,68 @@ class CashflowBoard
     public function for(User $user): array
     {
         $flows = $this->fleet->flows($user);
+        $flotillas = $this->fleet->flotillas($user, $this->fleet->holdings($user), $flows);
+        $inFlotillas = $flotillas->flatMap->flows->pluck('id');
+        $standalone = $flows->whereNotIn('id', $inFlotillas);
+        $loanPayments = (float) $flotillas->sum->loan_payments;
+
+        $cashflow = $this->fleet->cashflow($flows, $this->tax->monthlyRunRateTax($flows, Profile::for($user)));
+        $cashflow['expenses'] = round($cashflow['expenses'] + $loanPayments, 2);
+        $cashflow['net'] = round($cashflow['net'] - $loanPayments, 2);
+        $cashflow['savings_rate'] = $cashflow['income'] > 0 ? round($cashflow['net'] / $cashflow['income'] * 100, 1) : 0.0;
+
+        $expensesByCategory = $this->byCategory($flows->where('direction', 'expense'));
+
+        if ($loanPayments > 0) {
+            $expensesByCategory = $expensesByCategory->push(['label' => 'Loan payments', 'value' => round($loanPayments, 2)])->sortByDesc('value')->values();
+        }
 
         return [
-            'income' => $flows->where('direction', 'income')->map->props->values(),
-            'expenses' => $flows->where('direction', 'expense')->map->props->values(),
-            'cashflow' => $this->fleet->cashflow($flows, $this->tax->monthlyRunRateTax($flows, Profile::for($user))),
+            'income' => $standalone->where('direction', 'income')->map->props->values()
+                ->concat($flotillas->map(fn (Flotilla $flotilla): ?array => $this->flotillaLine($flotilla, 'income'))->filter()->values()),
+            'expenses' => $standalone->where('direction', 'expense')->map->props->values()
+                ->concat($flotillas->map(fn (Flotilla $flotilla): ?array => $this->flotillaLine($flotilla, 'expense'))->filter()->values()),
+            'cashflow' => $cashflow,
             'income_by_category' => $this->byCategory($flows->where('direction', 'income')),
-            'expenses_by_category' => $this->byCategory($flows->where('direction', 'expense')),
-            // What a flow can belong to. Names only, so the fleet is not
-            // loaded for it.
-            'holdings' => Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->inDefaultOrder()->get(Holding::NAMING_COLUMNS)->map->only(['id', 'name'])->values(),
+            'expenses_by_category' => $expensesByCategory,
+            // What a flow can belong to, a flotilla as one choice.
+            'holdings' => $this->fleet->flowOwners($user),
             'transfers' => Transfer::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['from.parent', 'to.parent'])->get()->map->props->values(),
+        ];
+    }
+
+    /**
+     * A flotilla's one line on a side, or null when it has nothing there.
+     * Shaped as a flow's props are, as far as the table reads them, and
+     * marked `is_flotilla` so the table links it to the flotilla instead of
+     * offering to edit it.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function flotillaLine(Flotilla $flotilla, string $direction): ?array
+    {
+        $flows = $flotilla->flows->where('direction', $direction);
+        $loans = $direction === 'expense' ? $flotilla->loans->filter(fn (Holding $loan): bool => $loan->contribution > 0) : collect();
+
+        if ($flows->isEmpty() && $loans->isEmpty()) {
+            return null;
+        }
+
+        $current = (float) $flows->sum->current_monthly_amount + (float) $loans->sum->contribution;
+
+        return [
+            'id' => "flotilla-{$flotilla->id}-{$direction}",
+            'is_flotilla' => true,
+            'flotilla_id' => $flotilla->id,
+            'direction' => $direction,
+            'name' => $flotilla->name,
+            'category_label' => $flotilla->kind_label,
+            'items_count' => $flows->count() + $loans->count(),
+            'loan_payments' => round((float) $loans->sum->contribution, 2),
+            'frequency' => 'monthly',
+            'monthly_amount' => round($current, 2),
+            'current_monthly_amount' => round($current, 2),
+            'is_running' => true,
         ];
     }
 

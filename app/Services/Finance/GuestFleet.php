@@ -53,6 +53,8 @@ class GuestFleet
             $this->copyPositions($holdings);
             $flows = $this->copyFlows($source, $guest, $holdings, $armadas);
             $this->copyActuals($source, $guest, $flows);
+            $this->copyPaycheckLines($source, $guest, $flows, $holdings);
+            $this->copyIncomeShifts($source, $guest, $flows);
             $this->copyTransfers($source, $guest, $holdings);
 
             $outlooks = $this->copyOutlooks($source, $guest);
@@ -64,6 +66,7 @@ class GuestFleet
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
             $this->copyMonteCarloRun($source, $guest);
             $this->copySnapshots($source, $guest);
+            $this->copyTaxPayments($source, $guest);
         });
     }
 
@@ -231,6 +234,43 @@ class GuestFleet
                 'flow_id' => $flows[$row['flow_id']],
                 'amount' => $this->money($row['amount']),
             ]);
+        }
+    }
+
+    /**
+     * A percent stays a percent; every other amount is scaled.
+     *
+     * @param  array<int, int>  $flows
+     * @param  array<int, int>  $holdings
+     */
+    private function copyPaycheckLines(User $source, User $guest, array $flows, array $holdings): void
+    {
+        foreach ($this->rowsOf('fin_paycheck_lines', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_paycheck_lines', [
+                ...$row,
+                'user_id' => $guest->id,
+                'flow_id' => $flows[$row['flow_id']],
+                'account_id' => $this->mapped($holdings, $row['account_id']),
+                'name' => null,
+                'amount' => $row['basis'] === 'percent' ? $row['amount'] : $this->money($row['amount']),
+            ]);
+        }
+    }
+
+    /**
+     * @param  array<int, int>  $flows
+     */
+    private function copyIncomeShifts(User $source, User $guest, array $flows): void
+    {
+        foreach ($this->rowsOf('fin_income_shifts', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_income_shifts', [...$row, 'user_id' => $guest->id, 'flow_id' => $flows[$row['flow_id']], 'amount' => $this->money($row['amount']), 'notes' => null]);
+        }
+    }
+
+    private function copyTaxPayments(User $source, User $guest): void
+    {
+        foreach ($this->rowsOf('fin_tax_payments', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_tax_payments', [...$row, 'user_id' => $guest->id, 'amount' => $this->money($row['amount']), 'notes' => null]);
         }
     }
 

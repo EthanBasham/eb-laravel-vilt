@@ -2,8 +2,10 @@
 
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
 use App\Models\User;
 
@@ -52,16 +54,114 @@ it('stands at its own estimate until it has items, and at their sum once it does
 
     $this->actingAs($user)->get(route('finance.cashflow'))
         ->assertInertia(fn ($page) => $page
-            // Still one line: the items are set up on the budget.
+            // Still one line: the items are set up on its own page.
             ->has('expenses', 1)
             ->where('expenses.0.items_count', 2)
             ->where('expenses.0.monthly_amount', 1200)
             ->where('cashflow.expenses', 1200));
 });
 
-// Setting it up on the budget
+// Setting it up on its page
 
-it('lists a household expense on the budget apart from the other expenses, item by item', function () {
+it('lists each household expense on its page, item by item, needs first and the largest of each first', function () {
+    $user = User::factory()->create();
+    $household = household($user, ['Groceries' => 800, 'Water' => 60]);
+    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'entertainment', 'name' => 'Takeaway', 'amount' => 150, 'is_essential' => false]);
+    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'charity', 'name' => 'Church', 'amount' => 300, 'is_essential' => false]);
+    $household->children()->whereIn('name', ['Groceries', 'Water'])->update(['is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix', 'amount' => 20]);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Household')
+            ->has('households', 1)
+            ->where('households.0.name', 'Household expenses')
+            ->where('households.0.is_itemised', true)
+            ->where('households.0.current_monthly_amount', 1310)
+            ->where('households.0.items.0.name', 'Groceries')
+            ->where('households.0.items.1.name', 'Water')
+            ->where('households.0.items.2.name', 'Church')
+            ->where('households.0.items.3.name', 'Takeaway')
+            ->missing('households.0.items.0.actual'));
+});
+
+it('shows a household expense with no items as its one estimate', function () {
+    $user = User::factory()->create();
+    household($user);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            ->where('households.0.is_itemised', false)
+            ->where('households.0.current_monthly_amount', 3000)
+            ->has('households.0.items', 0));
+});
+
+it('splits what is left after tax into needs, wants and savings, and by category', function () {
+    $user = User::factory()->create();
+    $salary = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 6000]);
+    household($user, ['Groceries' => 800])->children()->update(['is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'housing', 'amount' => 1200, 'is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'entertainment', 'amount' => 500, 'is_essential' => false]);
+    // Not started yet, so nothing a month today.
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'entertainment', 'amount' => 900, 'is_essential' => false, 'starts_on' => '2040-01-01']);
+
+    $page = $this->actingAs($user)->get(route('finance.household'))->inertiaProps();
+    $taxes = $page['base']['taxes'];
+    $base = 6000 - $taxes;
+
+    expect($taxes)->toBeGreaterThan(0)
+        ->and($page['base']['amount'])->toEqualWithDelta($base, 0.01)
+        ->and($page['split'][0])->toMatchArray(['amount' => 2000, 'share' => round(2000 / $base * 100, 1)])
+        ->and($page['split'][1])->toMatchArray(['amount' => 500, 'share' => round(500 / $base * 100, 1)])
+        ->and($page['split'][2]['amount'])->toEqualWithDelta($base - 2500, 0.01)
+        ->and(collect($page['categories'])->sum('value'))->toEqualWithDelta(2500, 0.01);
+});
+
+it('takes a rental property off the top, keeping a home\'s costs among the needs', function () {
+    $user = User::factory()->create();
+    Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 5000, 'taxation' => null]);
+    $rental = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id]);
+    $home = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id]);
+    Flow::factory()->income('rental')->create(['user_id' => $user->id, 'holding_id' => $rental->id, 'amount' => 1800, 'taxation' => null]);
+    Flow::factory()->create(['user_id' => $user->id, 'holding_id' => $rental->id, 'category' => 'housing', 'amount' => 400, 'is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'holding_id' => $home->id, 'category' => 'housing', 'amount' => 300, 'is_essential' => true]);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            ->where('base.income', 6800)
+            ->where('base.properties', 400)
+            ->where('base.amount', 6400)
+            ->where('split.0.amount', 300)
+            ->where('categories', [['label' => 'Housing', 'value' => 300]]));
+});
+
+it('counts a paycheck deduction into an account as saving, and one that is spent as a need', function () {
+    $user = User::factory()->create();
+    $salary = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 6000, 'frequency' => 'monthly']);
+    PaycheckLine::factory()->on($salary, 'traditional_401k')->create(['basis' => 'per_paycheck', 'amount' => 500]);
+    PaycheckLine::factory()->on($salary, 'medical')->create(['basis' => 'per_paycheck', 'amount' => 200]);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            ->where('payroll_savings', 500)
+            ->where('split.0.amount', 200)
+            ->where('categories', [['label' => 'Paycheck deductions', 'value' => 200]]));
+});
+
+it('gives no shares when nothing is left to spend', function () {
+    $user = User::factory()->create();
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 500, 'is_essential' => true]);
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page
+            ->where('base.amount', 0)
+            ->where('split.0.amount', 500)
+            ->where('split.0.share', null)
+            ->where('split.2.amount', -500));
+});
+
+it('lists a household expense\'s items among the budget\'s expenses, with their actuals', function () {
     $user = User::factory()->create();
     $household = household($user, ['Groceries' => 800, 'Utilities' => 300]);
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix', 'amount' => 20]);
@@ -69,47 +169,13 @@ it('lists a household expense on the budget apart from the other expenses, item 
 
     $this->actingAs($user)->get(route('finance.budget'))
         ->assertInertia(fn ($page) => $page
-            ->has('expenses', 1)
-            ->where('expenses.0.name', 'Netflix')
-            ->has('households', 1)
-            ->where('households.0.name', 'Household expenses')
-            ->where('households.0.is_itemised', true)
-            ->where('households.0.planned', 1100)
-            ->where('households.0.actual', 900)
-            ->has('households.0.items', 2)
-            ->where('households.0.items.0.name', 'Groceries')
-            ->where('households.0.items.0.variance', -100)
+            ->missing('households')
+            ->has('expenses', 3)
+            ->where('expenses.0.name', 'Groceries')
+            ->where('expenses.0.variance', -100)
             // Every dollar once: the two items and the subscription.
             ->where('totals.planned_expenses', 1120)
             ->where('totals.rows', 3));
-});
-
-it('lists a household expense\'s items needs first, then wants, the largest of each first', function () {
-    $user = User::factory()->create();
-    $household = household($user, ['Groceries' => 800, 'Water' => 60]);
-    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'entertainment', 'name' => 'Takeaway', 'amount' => 150, 'is_essential' => false]);
-    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'charity', 'name' => 'Church', 'amount' => 300, 'is_essential' => false]);
-    $household->children()->whereIn('name', ['Groceries', 'Water'])->update(['is_essential' => true]);
-
-    $this->actingAs($user)->get(route('finance.budget'))
-        ->assertInertia(fn ($page) => $page
-            ->where('households.0.items.0.name', 'Groceries')
-            ->where('households.0.items.1.name', 'Water')
-            ->where('households.0.items.2.name', 'Church')
-            ->where('households.0.items.3.name', 'Takeaway'));
-});
-
-it('budgets a household expense with no items as its one estimate', function () {
-    $user = User::factory()->create();
-    household($user);
-
-    $this->actingAs($user)->get(route('finance.budget'))
-        ->assertInertia(fn ($page) => $page
-            ->has('expenses', 0)
-            ->where('households.0.is_itemised', false)
-            ->where('households.0.planned', 3000)
-            ->has('households.0.items', 0)
-            ->where('totals.planned_expenses', 3000));
 });
 
 it('adds an item inside a household expense, belonging to nothing else', function () {

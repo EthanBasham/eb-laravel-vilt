@@ -108,7 +108,7 @@ class OverviewBoard
                 'tone' => $cashflow['savings_rate'] >= 20 ? 'good' : ($cashflow['savings_rate'] >= 10 ? 'info' : 'warn'),
                 'title' => $cashflow['savings_rate'].'% savings rate',
                 'body' => '$'.number_format($cashflow['net']).' a month left after every planned expense.',
-                'href' => '/finance/budget',
+                'href' => '/finance/cashflow/household',
             ];
         }
 

@@ -46,6 +46,9 @@ class FlowController extends Controller
         // Its items go with it, by cascade. Expenses that were a percentage
         // of it stay, as amounts of their own.
         $flow->freezeShares();
+        // Its paycheck's lines go the long way, so the accounts they paid
+        // into stop counting them.
+        $flow->forgetPaycheck();
         $flow->delete();
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} removed.");

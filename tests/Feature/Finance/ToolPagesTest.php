@@ -19,6 +19,7 @@ dataset('pages', [
     'cashflow' => ['finance.cashflow', 'Cashflow'],
     'outlooks' => ['finance.outlooks', 'Outlooks'],
     'budget' => ['finance.budget', 'Budget'],
+    'household expenses' => ['finance.household', 'Household'],
     'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
     'retirement' => ['finance.retirement', 'Retirement'],

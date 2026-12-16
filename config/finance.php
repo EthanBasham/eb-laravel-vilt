@@ -103,6 +103,100 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Paycheck lines
+    |--------------------------------------------------------------------------
+    |
+    | What a job's paycheck is made of beyond its gross, in three sections:
+    | `deduction` (taken from it), `tax` (withheld from it) and `benefit` (paid by the
+    | employer on top: worth something, never income).
+    |
+    | For a deduction, `skips_income_tax` and `skips_payroll_tax` say what it
+    | is taken out ahead of, on a W-2 wage: a traditional 401(k) skips income
+    | tax only, an HSA or a premium through a cafeteria plan skips both, and
+    | a Roth 401(k) skips neither. The tax estimates everywhere take them off
+    | (TaxCalculator::splitWages()).
+    |
+    | Only a recurring W-2 wage has a paycheck (Flow::has_paycheck).
+    |
+    | `tax` groups a tax line with the estimate it is set against on the
+    | Taxes page: `federal` (income tax, and self-employment tax paid with
+    | it), `payroll` (Social Security and Medicare withheld) and
+    | `state_local`.
+    |
+    | `account` lists the holding types a line can be paid into, with
+    | `account_tax` narrowing a retirement account to one tax treatment. A
+    | line paid into an account sets that account's monthly contribution.
+    |
+    | `percent` allows the amount to be a percent of gross.
+    |
+    */
+
+    'paycheck_sections' => [
+        'deduction' => ['label' => 'Deductions'],
+        'tax' => ['label' => 'Taxes'],
+        'benefit' => ['label' => 'Company benefits'],
+    ],
+
+    'paycheck_line_types' => [
+        'traditional_401k' => ['section' => 'deduction', 'label' => 'Traditional 401(k) / 403(b)', 'skips_income_tax' => true, 'account' => ['retirement'], 'account_tax' => 'traditional', 'percent' => true],
+        'roth_401k' => ['section' => 'deduction', 'label' => 'Roth 401(k) / 403(b)', 'account' => ['retirement'], 'account_tax' => 'roth', 'percent' => true],
+        'hsa' => ['section' => 'deduction', 'label' => 'HSA', 'skips_income_tax' => true, 'skips_payroll_tax' => true, 'account' => ['hsa']],
+        'fsa' => ['section' => 'deduction', 'label' => 'FSA', 'skips_income_tax' => true, 'skips_payroll_tax' => true],
+        'medical' => ['section' => 'deduction', 'label' => 'Medical premium', 'skips_income_tax' => true, 'skips_payroll_tax' => true],
+        'dental' => ['section' => 'deduction', 'label' => 'Dental premium', 'skips_income_tax' => true, 'skips_payroll_tax' => true],
+        'vision' => ['section' => 'deduction', 'label' => 'Vision premium', 'skips_income_tax' => true, 'skips_payroll_tax' => true],
+        'life_insurance' => ['section' => 'deduction', 'label' => 'Life insurance'],
+        'other_pre_tax' => ['section' => 'deduction', 'label' => 'Other before-tax', 'skips_income_tax' => true, 'skips_payroll_tax' => true, 'percent' => true],
+        'other_after_tax' => ['section' => 'deduction', 'label' => 'Other after-tax', 'percent' => true],
+
+        'federal_withholding' => ['section' => 'tax', 'label' => 'Federal income tax', 'tax' => 'federal'],
+        'social_security' => ['section' => 'tax', 'label' => 'Social Security', 'tax' => 'payroll'],
+        'medicare' => ['section' => 'tax', 'label' => 'Medicare', 'tax' => 'payroll'],
+        'state_withholding' => ['section' => 'tax', 'label' => 'State income tax', 'tax' => 'state_local'],
+        'local_withholding' => ['section' => 'tax', 'label' => 'Local income tax', 'tax' => 'state_local'],
+
+        'employer_match' => ['section' => 'benefit', 'label' => 'Employer 401(k) match', 'account' => ['retirement'], 'percent' => true],
+        'employer_hsa' => ['section' => 'benefit', 'label' => 'Employer HSA contribution', 'account' => ['hsa']],
+        'employer_premiums' => ['section' => 'benefit', 'label' => 'Employer share of premiums'],
+        'insurance' => ['section' => 'benefit', 'label' => 'Life & disability insurance'],
+        'other_benefit' => ['section' => 'benefit', 'label' => 'Other benefit', 'percent' => true],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Estimated tax payments
+    |--------------------------------------------------------------------------
+    |
+    | Paid by hand on income nothing withholds from. `tax` is the estimate a
+    | payment is set against on the Taxes page, as a paycheck tax line's is.
+    | `estimated_tax_due` gives each quarter's due date as month and day, and
+    | how many years after the tax year it falls: the fourth is January's.
+    | A due date on a weekend or holiday moves to the next business day; this
+    | does not.
+    |
+    */
+
+    'tax_payment_jurisdictions' => [
+        'federal' => ['label' => 'Federal', 'tax' => 'federal'],
+        'state' => ['label' => 'State', 'tax' => 'state_local'],
+        'local' => ['label' => 'Local', 'tax' => 'state_local'],
+    ],
+
+    'estimated_tax_due' => [
+        1 => ['month' => 4, 'day' => 15, 'year_offset' => 0],
+        2 => ['month' => 6, 'day' => 15, 'year_offset' => 0],
+        3 => ['month' => 9, 'day' => 15, 'year_offset' => 0],
+        4 => ['month' => 1, 'day' => 15, 'year_offset' => 1],
+    ],
+
+    'paycheck_bases' => [
+        'per_paycheck' => ['label' => 'Per paycheck'],
+        'percent' => ['label' => '% of gross'],
+        'annual' => ['label' => 'A year'],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Retirement plans
     |--------------------------------------------------------------------------
     |

@@ -336,9 +336,26 @@ class OutlookBoard
             ->map(fn (Flow $flow): array => $this->row($flow, $settings->get($flow->id), $plan, $settings->get($flow->parent_id)?->annual_growth_rate))
             ->keyBy('id');
 
-        return $leaves->map(function (Flow $flow) use ($rows): array {
+        // A rental property's mortgage interest each year, carried once on
+        // the first of its rents for yearly() to set against them.
+        $interestCarried = [];
+
+        return $leaves->map(function (Flow $flow) use ($rows, $plan, &$interestCarried): array {
             if ($flow->is_share && $rows->has($flow->percent_of_id)) {
                 return $this->shareRow($rows[$flow->id], $rows[$flow->percent_of_id], $flow->percent);
+            }
+
+            if ($flow->is_rental && ! isset($interestCarried[$flow->property_key])) {
+                $interestCarried[$flow->property_key] = true;
+                $lastYear = max($plan['years'] ?: [now()->year]);
+
+                return [...$rows[$flow->id], 'property_interest' => $flow->property_loans->reduce(function (array $years, Holding $loan) use ($lastYear): array {
+                    foreach ($loan->interestByYear($lastYear) as $year => $interest) {
+                        $years[$year] = ($years[$year] ?? 0.0) + $interest;
+                    }
+
+                    return $years;
+                }, [])];
             }
 
             return $rows[$flow->id];
@@ -506,6 +523,14 @@ class OutlookBoard
             'taxation_label' => config("finance.flow_taxations.{$flow->taxation}.label"),
             'taxed_portion' => $flow->taxed_portion,
             'taxable_share' => $flow->taxable_share,
+            // A W-2 wage's before-tax deductions, as shares of it.
+            'pretax' => $flow->pretax_shares,
+            // The rental property it belongs to, whose rent its expenses
+            // are set against for tax (yearly()).
+            'property' => $flow->property_key,
+            'is_rental' => $flow->is_rental,
+            // Pay moved into (or out of) a year for tax: IncomeShift.
+            'shifts' => $flow->is_income ? $flow->shiftsByYear() : [],
             'own_rate' => $ownRate,
             // Its own rate is the inflation in effect.
             'own_is_inflation' => $flow->is_inflation_adjusted && $groupRate === null,
@@ -549,8 +574,33 @@ class OutlookBoard
     public function yearly(Collection $rows, bool $socialSecurityWhole = false): array
     {
         $years = [];
+        // Each year's rental properties: their taxed rent by treatment, the
+        // part of it that rises with inflation, and what is set against it.
+        $properties = [];
+        $rentals = $rows->where('is_rental', true)->pluck('property')->flip();
 
         foreach ($rows as $row) {
+            $property = $row['property'] ?? null;
+
+            if ($property !== null && $rentals->has($property)) {
+                foreach ($row['property_interest'] ?? [] as $year => $interest) {
+                    $properties[$year][$property]['deductions'] = ($properties[$year][$property]['deductions'] ?? 0.0) + $interest;
+                }
+
+                foreach ($row['series'] as $point) {
+                    if ($row['is_rental'] && $row['taxation'] !== null) {
+                        $taxed = $point['amount'] * $row['taxable_share'];
+                        $properties[$point['year']][$property]['taxed'][$row['taxation']] = ($properties[$point['year']][$property]['taxed'][$row['taxation']] ?? 0.0) + $taxed;
+
+                        if ($row['follows_inflation'] ?? false) {
+                            $properties[$point['year']][$property]['indexed'][$row['taxation']] = ($properties[$point['year']][$property]['indexed'][$row['taxation']] ?? 0.0) + $taxed;
+                        }
+                    } elseif ($row['direction'] === 'expense' && TaxCalculator::isRentalExpense($row['category'])) {
+                        $properties[$point['year']][$property]['deductions'] = ($properties[$point['year']][$property]['deductions'] ?? 0.0) + $point['amount'];
+                    }
+                }
+            }
+
             // Income that rises with inflation, counted again on its own so a
             // Monte Carlo market can move it with that market's inflation.
             $indexed = $row['direction'] === 'income' && ($row['follows_inflation'] ?? false);
@@ -572,14 +622,58 @@ class OutlookBoard
                     }
                 } elseif ($row['taxation'] !== null) {
                     $taxed = $point['amount'] * $row['taxable_share'];
-                    $years[$point['year']]['taxed'][$row['taxation']] = ($years[$point['year']]['taxed'][$row['taxation']] ?? 0.0) + $taxed;
 
-                    if ($indexed) {
-                        $years[$point['year']]['indexed_taxed'][$row['taxation']] = ($years[$point['year']]['indexed_taxed'][$row['taxation']] ?? 0.0) + $taxed;
+                    // A wage's before-tax deductions come out first.
+                    foreach (TaxCalculator::splitWages($row['taxation'], $taxed, $point['amount'], $row['pretax'] ?? null) as $taxation => $part) {
+                        $years[$point['year']]['taxed'][$taxation] = ($years[$point['year']]['taxed'][$taxation] ?? 0.0) + $part;
+
+                        if ($indexed) {
+                            $years[$point['year']]['indexed_taxed'][$taxation] = ($years[$point['year']]['indexed_taxed'][$taxation] ?? 0.0) + $part;
+                        }
                     }
 
                     foreach (TaxCalculator::kindsOf([$row], fn (): float => $taxed) as $kind => $amount) {
                         $years[$point['year']]['kinds'][$kind] += $amount;
+                    }
+                }
+            }
+        }
+
+        // Pay taxed in another year than it arrives: moved for tax alone,
+        // never below nothing, and never part of what rises with inflation.
+        foreach ($rows as $row) {
+            if ($row['taxation'] === null || ($socialSecurityWhole && $row['category'] === 'social_security')) {
+                continue;
+            }
+
+            foreach ($row['shifts'] ?? [] as $year => $pay) {
+                if (! isset($years[$year])) {
+                    continue;
+                }
+
+                foreach (TaxCalculator::shifted($row['taxation'], $pay, $row['taxable_share'], $row['pretax'] ?? null) as $taxation => $amount) {
+                    $years[$year]['taxed'][$taxation] = max(0.0, ($years[$year]['taxed'][$taxation] ?? 0.0) + $amount);
+
+                    if (isset($years[$year]['indexed_taxed'][$taxation])) {
+                        $years[$year]['indexed_taxed'][$taxation] = min($years[$year]['indexed_taxed'][$taxation], $years[$year]['taxed'][$taxation]);
+                    }
+                }
+            }
+        }
+
+        // The rent comes in less its property's expenses and interest; the
+        // part of it that rises with inflation loses its share of that.
+        foreach ($properties as $year => $byProperty) {
+            if (! isset($years[$year])) {
+                continue;
+            }
+
+            foreach ($byProperty as $property) {
+                foreach (TaxCalculator::rentalDeductions([$property]) as $taxation => $reduction) {
+                    $years[$year]['taxed'][$taxation] = max(0.0, $years[$year]['taxed'][$taxation] - $reduction);
+
+                    if (isset($property['indexed'][$taxation])) {
+                        $years[$year]['indexed_taxed'][$taxation] -= $reduction * $property['indexed'][$taxation] / $property['taxed'][$taxation];
                     }
                 }
             }

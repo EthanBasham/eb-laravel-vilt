@@ -169,6 +169,13 @@ class SaveHoldingRequest extends FinanceRequest
         $validated = $this->validated();
         $isRetirement = $validated['type'] === 'retirement';
         $flotilla = $this->flotilla();
+        $editing = $this->route('holding');
+
+        // An account paid into by payroll keeps the contribution its lines
+        // set, whatever the form sent.
+        if ($editing?->paycheckLines()->exists()) {
+            $validated['monthly_contribution'] = $editing->monthly_contribution;
+        }
 
         if ($flotilla) {
             $isAsset = config("finance.holding_types.{$validated['type']}.side") === 'asset';

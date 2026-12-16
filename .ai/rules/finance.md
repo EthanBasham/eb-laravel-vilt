@@ -4,6 +4,8 @@ paths:
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard}.php'
   - 'app/Services/Finance/{TaxCalculator,OutlookBoard,ConversionBoard,WithdrawalBoard}.php'
   - 'app/Services/Finance/{AccountProjectorBoard,ContributionLimits,AccountProjectionCsv}.php'
+  - app/Services/Finance/CashflowBoard.php
+  - app/Services/Finance/HouseholdBoard.php
 ---
 
 # Finance
@@ -31,3 +33,18 @@ An exact expense (fin_flows.is_exact, exact_from) has its months written into fi
 
 ## Account projectors are one board driven by config; limits are per limit group
 IRA, 401(k)/403(b), 457(b) and HSA projectors all run through AccountProjectorBoard, configured by finance.account_projectors (which accounts, which finance.contribution_limits kind). Add a new account kind there rather than copying the board. 401(k) and 403(b) share one elective limit (one tool); 457(b) has its own. A limit belongs to a limit group: one owner's accounts, or for family HSA coverage the household's with a catch-up per owner old enough — over-limit flags and rebalancing work per group, never across. Each kind's `known` IRS figures must be updated yearly. SEP/SIMPLE deliberately have no projector.
+
+## Income & expenses shows a flotilla as one line per side, loan payments in its expenses
+CashflowBoard replaces a flotilla's flows with one row per direction (flotillaLine(): is_flotilla, flotilla_id, items_count, loan_payments), which FlowTable links to the flotilla page instead of editing. The expense row adds the flotilla loans' monthly payments, and so do the page's expense total, net, savings rate and a "Loan payments" by-category entry, so lines and totals agree. Fleet::cashflow() is untouched: debts outside flotillas still aren't counted, and the Overview still omits flotilla loan payments until it is moved over too.
+
+## PAYROLL_ONLY in taxed amounts is not income
+TaxCalculator::splitWages() moves a W-2 wage's traditional-401(k) share into the key TaxCalculator::PAYROLL_ONLY (taxed for payroll alone); HSA/premium shares leave entirely. OutlookBoard::yearly() and runRateAmounts() carry it in `taxed`. Any loop that sums `taxed` by schedule (ConversionBoard, WithdrawalBoard: provisional income, ordinary totals) must skip PAYROLL_ONLY, or the deduction is counted back in as ordinary income. Unknown keys default to ordinary there.
+
+## Rental expenses offset rent for tax, per property, floored at zero
+Flow::property_key groups flows by flotilla, else by asset (a loan by its secured_by asset). A rental-category income's taxed rent is reduced by its property's expense flows (except category 'debt': principal isn't deductible) plus mortgage interest from Holding::interestByYear() on the property's loans; never below zero and never off other income (TaxCalculator::rentalDeductions). Applied in both TaxCalculator::runRateAmounts() and OutlookBoard::yearly(); keep the two in step. No depreciation yet.
+
+## Income shifts move tax, never cash
+IncomeShift moves part of an income's gross pay from one tax year to another. It changes only `taxed` (OutlookBoard::yearly via row['shifts'], TaxCalculator::runRateAmounts when given a $year), through TaxCalculator::shifted(), floored at zero and kept out of indexed_taxed. Income, expenses and the ledger stay on the projected cash. monthlyRunRateTax passes no year, so the Overview/cashflow run rate ignores shifts by design.
+
+## Household 50/30/20 is a share of what the household has to spend
+HouseholdBoard's split base = income − monthlyRunRateTax − rental property costs (expenses on a property_key that has a rental income, plus that rental flotilla's loan payments). A non-rental flotilla's loan payments are needs. Other standalone expenses stay in needs/wants by their mark (user's choice, for now). Paycheck deductions into an account (config account key) are savings, left in "left to save"; other deductions are needs. Shares are null when the base is ≤ 0. "Planned spending" charts needs + wants only. Figures are current_monthly_amount, matching Income & expenses.

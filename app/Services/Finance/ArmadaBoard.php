@@ -75,7 +75,8 @@ class ArmadaBoard
             // What is in no armada yet, to be brought into this one.
             'unassigned' => $this->members($holdings->whereNull('armada_key'), $flows->whereNull('armada_key')),
             'others' => Armada::query()->onlyOwnedBy($user)->whereKeyNot($armada->id)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
-            'holdings' => $holdings->map->only(['id', 'name'])->values(),
+            // What a flow can belong to, a flotilla as one choice.
+            'holdings' => $this->fleet->flowOwners($user),
         ];
     }
 

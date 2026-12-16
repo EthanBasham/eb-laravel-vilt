@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\User;
 
 /**
@@ -17,6 +18,7 @@ class HoldingBoard
     public function for(User $user, Holding $holding): array
     {
         $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'securedBy', 'securedDebts.positions', 'securedDebts.children.positions']);
+        $holding->loadExists('paycheckLines as set_by_payroll');
 
         // As Fleet::holdings() does: each account inside is handed its parent
         // and an empty set of children, which its accessors would otherwise
@@ -37,6 +39,9 @@ class HoldingBoard
             'children' => $holding->children->sortByDesc->value->map->props->values(),
             'positions' => $holding->positions->sortByDesc('value')->map->props->values(),
             'flows' => $holding->flows->map->props->values(),
+            // The paycheck lines paid into it, which set its contribution.
+            'payroll' => $holding->paycheckLines()->with('flow.paycheckLines')->get()
+                ->map(fn (PaycheckLine $line): array => [...$line->props, 'job' => $line->flow->name])->values(),
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
             'secured_debts' => $holding->securedDebts->map->props->values(),
             'summary' => [

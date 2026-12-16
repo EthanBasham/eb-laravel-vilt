@@ -9,11 +9,14 @@ use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
+use App\Http\Controllers\Finance\HouseholdController;
+use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\MonteCarloController;
 use App\Http\Controllers\Finance\OutlookController;
 use App\Http\Controllers\Finance\OutlookFlowController;
 use App\Http\Controllers\Finance\OutlookHoldingController;
 use App\Http\Controllers\Finance\OverviewController;
+use App\Http\Controllers\Finance\PaycheckController;
 use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
@@ -22,6 +25,8 @@ use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
+use App\Http\Controllers\Finance\TaxController;
+use App\Http\Controllers\Finance\TaxPaymentController;
 use App\Http\Controllers\Finance\TransferController;
 use App\Http\Controllers\Finance\WithdrawalStrategyController;
 
@@ -66,9 +71,16 @@ Route::delete('/armadas/{armada}', [ArmadaController::class, 'destroy'])->name('
 
 // Income and expenses.
 Route::get('/cashflow', [FlowController::class, 'index'])->name('cashflow');
+Route::get('/cashflow/household', [HouseholdController::class, 'index'])->name('household');
 Route::post('/flows', [FlowController::class, 'store'])->name('flows.store');
 Route::patch('/flows/{flow}', [FlowController::class, 'update'])->name('flows.update');
 Route::delete('/flows/{flow}', [FlowController::class, 'destroy'])->name('flows.destroy');
+
+// A job's paycheck: deductions, taxes withheld, and benefits on top.
+Route::get('/paychecks/{flow}', [PaycheckController::class, 'show'])->name('paychecks.show');
+Route::post('/paychecks/{flow}/lines', [PaycheckController::class, 'store'])->name('paychecks.lines.store');
+Route::patch('/paycheck-lines/{line}', [PaycheckController::class, 'update'])->name('paychecks.lines.update');
+Route::delete('/paycheck-lines/{line}', [PaycheckController::class, 'destroy'])->name('paychecks.lines.destroy');
 
 // Automated transfers, listed on the income & expenses page.
 Route::post('/transfers', [TransferController::class, 'store'])->name('transfers.store');
@@ -137,6 +149,13 @@ Route::delete('/retirement/strategies/{strategy}', [ConversionStrategyController
 Route::put('/retirement/monte-carlo', [MonteCarloController::class, 'update'])->name('retirement.monte-carlo.update');
 Route::post('/retirement/monte-carlo/run', [MonteCarloController::class, 'run'])->name('retirement.monte-carlo.run');
 Route::post('/retirement/monte-carlo/reshuffle', [MonteCarloController::class, 'reshuffle'])->name('retirement.monte-carlo.reshuffle');
+Route::get('/taxes', [TaxController::class, 'index'])->name('taxes');
+Route::post('/income-shifts', [IncomeShiftController::class, 'store'])->name('income-shifts.store');
+Route::patch('/income-shifts/{shift}', [IncomeShiftController::class, 'update'])->name('income-shifts.update');
+Route::delete('/income-shifts/{shift}', [IncomeShiftController::class, 'destroy'])->name('income-shifts.destroy');
+Route::post('/tax-payments', [TaxPaymentController::class, 'store'])->name('tax-payments.store');
+Route::patch('/tax-payments/{payment}', [TaxPaymentController::class, 'update'])->name('tax-payments.update');
+Route::delete('/tax-payments/{payment}', [TaxPaymentController::class, 'destroy'])->name('tax-payments.destroy');
 Route::get('/calculators/{tool?}', [CalculatorController::class, 'index'])->name('calculators');
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');

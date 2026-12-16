@@ -287,6 +287,49 @@ class Holding extends OwnedModel
         });
     }
 
+    /**
+     * The interest a loan charges each calendar year from this one to
+     * `$lastYear`, paid down month by month by its monthly payment from
+     * today's balance: what a rental's mortgage interest deduction comes to.
+     * This year counts all twelve months from today's balance, as the rest
+     * of a year's run rate does. Nothing once it is paid off.
+     *
+     * @return array<int, float>
+     */
+    public function interestByYear(int $lastYear): array
+    {
+        $balance = abs((float) $this->balance);
+        $monthlyRate = (float) $this->annual_rate / 100 / 12;
+        $payment = (float) $this->contribution;
+        $years = [];
+
+        for ($year = now()->year; $year <= $lastYear; $year++) {
+            $years[$year] = 0.0;
+
+            for ($month = 0; $month < 12 && $balance > 0; $month++) {
+                $interest = $balance * $monthlyRate;
+                $years[$year] += $interest;
+                $balance = max(0.0, $balance + $interest - $payment);
+            }
+
+            $years[$year] = round($years[$year], 2);
+        }
+
+        return $years;
+    }
+
+    /**
+     * Sets the monthly contribution to what the paycheck lines paid into it
+     * come to a month today — a 401(k) deduction and the employer's match,
+     * say. With none left, nothing is paid in by payroll any more.
+     */
+    public function syncPayrollContribution(): void
+    {
+        $lines = $this->paycheckLines()->with('flow.paycheckLines')->get();
+
+        $this->update(['monthly_contribution' => round((float) $lines->sum->current_monthly_amount, 2)]);
+    }
+
     /** "Work 401(k) › Fidelity account" for a child; the plain name otherwise. */
     protected function fullName(): Attribute
     {
@@ -381,6 +424,9 @@ class Holding extends OwnedModel
             'expected_rate' => round($this->expected_rate, 3),
             'monthly_contribution' => $this->monthly_contribution,
             'contribution' => $this->contribution,
+            // Its contribution is what paycheck lines pay into it, kept in
+            // step by them rather than typed (Fleet::holdings() asks).
+            'set_by_payroll' => (bool) ($this->set_by_payroll ?? false),
             'children_count' => $this->children->count(),
             'secured_by_id' => $this->secured_by_id,
             'notes' => $this->notes,
@@ -468,6 +514,16 @@ class Holding extends OwnedModel
     public function flows(): HasMany
     {
         return $this->hasMany(Flow::class);
+    }
+
+    /**
+     * The paycheck lines paid into it: a 401(k) deduction, a match.
+     *
+     * @return HasMany<PaycheckLine, $this>
+     */
+    public function paycheckLines(): HasMany
+    {
+        return $this->hasMany(PaycheckLine::class, 'account_id');
     }
 
     /** @return BelongsTo<Holding, $this> */

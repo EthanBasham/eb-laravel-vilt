@@ -1,5 +1,6 @@
 <script setup>
 import { useForm, usePage } from '@inertiajs/vue3';
+import { IconHeartFilled, IconShieldFilled } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
@@ -21,7 +22,7 @@ const props = defineProps({
     // Holdings to offer in "belongs to". Empty hides the field.
     holdings: { type: Array, default: () => [] },
     // The flow a new one is an item of, as { id, name } — set when itemising
-    // a household expense on the budget. An item is always an expense, takes
+    // a household expense on its page. An item is always an expense, takes
     // any category that cannot itself hold items, and follows the flow it
     // sits in for its armada and the account it is paid from.
     parent: { type: Object, default: null },
@@ -227,10 +228,10 @@ const save = () => {
 
             <p v-if="isItemized && flow?.items_count" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
                 This holds {{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}, so it comes to their sum and the amount, schedule and dates below are ignored.
-                Edit the items on the Monthly budget.
+                Edit the items on the Household expenses page.
             </p>
             <p v-else-if="isItemized" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
-                Enter one estimate for everything the household spends, or leave it rough and itemise it on the Monthly budget — once it has items, it comes to their sum.
+                Enter one estimate for everything the household spends, or leave it rough and itemise it on the Household expenses page — once it has items, it comes to their sum.
             </p>
 
             <Field v-if="!isIncome && incomes.length" label="Costs">
@@ -390,10 +391,19 @@ const save = () => {
                     <input v-model.number="form.taxed_portion" type="number" min="0" max="100" step="0.1" required>
                 </Field>
             </div>
-            <label v-else class="flex items-center gap-2 text-sm text-fin-charcoal">
-                <input v-model="form.is_essential" type="checkbox">
-                A need rather than a want
-            </label>
+            <fieldset v-else class="flex items-center gap-5 text-sm text-fin-charcoal">
+                <legend class="sr-only">Need or want</legend>
+                <label class="flex items-center gap-2">
+                    <input v-model="form.is_essential" type="radio" name="is_essential" :value="true">
+                    <IconShieldFilled :size="14" class="text-fin-navy-500" aria-hidden="true" />
+                    Need
+                </label>
+                <label class="flex items-center gap-2">
+                    <input v-model="form.is_essential" type="radio" name="is_essential" :value="false">
+                    <IconHeartFilled :size="14" class="text-fin-purple-500" aria-hidden="true" />
+                    Want
+                </label>
+            </fieldset>
 
             <div class="mt-2 flex justify-end gap-2">
                 <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 use Carbon\CarbonInterface;
 use Database\Factories\Finance\FlowFactory;
 
@@ -34,12 +35,22 @@ use Database\Factories\Finance\FlowFactory;
  * own amount, frequency, rate and dates are ignored. Load `percentOf` before
  * reading amounts across a list — Fleet::flows() does.
  *
+ * An income can carry the lines of its paycheck (PaycheckLine): deductions,
+ * taxes withheld, benefits. Its amount stays the gross; a W-2 wage's
+ * before-tax deductions come off what is taxed (`pretax_shares`).
+ *
  * @property-read bool $is_compound
  * @property-read bool $is_itemized
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read bool $is_income
  * @property-read bool $is_share
+ * @property-read bool $has_paycheck
+ * @property-read int $paychecks_a_year
+ * @property-read string|null $property_key
+ * @property-read bool $is_rental
+ * @property-read Collection<int, Holding> $property_loans
+ * @property-read array{income: float, both: float} $pretax_shares
  * @property-read float $annual_amount
  * @property-read float $monthly_amount
  * @property-read float $current_monthly_amount
@@ -258,6 +269,18 @@ class Flow extends OwnedModel
         }
 
         $this->recordExactActuals($inflationRate);
+
+        // A new gross or schedule moves what its paycheck pays into accounts.
+        $this->paycheckLines()->with('flow')->get()->each->syncAccounts();
+    }
+
+    /**
+     * Removes its paycheck's lines the long way, so the accounts they paid
+     * into stop counting them, before the flow itself goes.
+     */
+    public function forgetPaycheck(): void
+    {
+        $this->paycheckLines()->get()->each->remove();
     }
 
     /**
@@ -309,6 +332,133 @@ class Flow extends OwnedModel
     protected function isIncome(): Attribute
     {
         return Attribute::get(fn (): bool => $this->direction === 'income');
+    }
+
+    /**
+     * The property it belongs to, for setting a rental's expenses against its
+     * rent: the flotilla its holding is in, else the asset itself (or the
+     * one a loan is secured by). Null for a flow that belongs to none.
+     */
+    protected function propertyKey(): Attribute
+    {
+        return Attribute::get(function (): ?string {
+            if ($this->holding?->flotilla_id) {
+                return "flotilla-{$this->holding->flotilla_id}";
+            }
+
+            if ($this->holding) {
+                return 'holding-'.($this->holding->secured_by_id ?? $this->holding->id);
+            }
+
+            return null;
+        });
+    }
+
+    /** Rent: income from a property, which its expenses are set against for tax. */
+    protected function isRental(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->is_income && $this->category === 'rental' && $this->property_key !== null);
+    }
+
+    /**
+     * The loans against a rental's property, whose interest is deducted from
+     * its rent: its flotilla's, or those secured by its asset.
+     */
+    protected function propertyLoans(): Attribute
+    {
+        return Attribute::get(function (): Collection {
+            if (! $this->is_rental) {
+                return collect();
+            }
+
+            if ($this->holding->flotilla_id) {
+                return $this->holding->flotilla->holdings->where('side', 'liability')->values();
+            }
+
+            return Holding::query()->whereKey($this->holding->secured_by_id ?? $this->holding->id)->first()?->securedDebts ?? collect();
+        });
+    }
+
+    /**
+     * How much of its pay its shifts move into `$year` for tax, less what
+     * they move out: positive for a year that is taxed on pay from another,
+     * negative for one whose pay is taxed elsewhere. Nothing with no shifts
+     * loaded.
+     */
+    public function shiftIn(int $year): float
+    {
+        if (! $this->relationLoaded('incomeShifts')) {
+            return 0.0;
+        }
+
+        return (float) $this->incomeShifts->where('to_year', $year)->sum('amount')
+            - (float) $this->incomeShifts->where('from_year', $year)->sum('amount');
+    }
+
+    /**
+     * Each year its shifts move pay into (positive) or out of (negative)
+     * for tax.
+     *
+     * @return array<int, float>
+     */
+    public function shiftsByYear(): array
+    {
+        $years = [];
+
+        foreach ($this->relationLoaded('incomeShifts') ? $this->incomeShifts : [] as $shift) {
+            $years[$shift->from_year] = ($years[$shift->from_year] ?? 0.0) - $shift->amount;
+            $years[$shift->to_year] = ($years[$shift->to_year] ?? 0.0) + $shift->amount;
+        }
+
+        return $years;
+    }
+
+    /**
+     * Whether it is paid as a paycheck, with deductions, withholding and
+     * benefits of its own (PaycheckLine): a recurring W-2 wage.
+     */
+    protected function hasPaycheck(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->is_income && $this->taxation === 'w2' && $this->frequency !== 'once');
+    }
+
+    /**
+     * How many paychecks it pays a year: its frequency's count, an hourly
+     * wage's taken as weekly. None for a one-time amount.
+     */
+    protected function paychecksAYear(): Attribute
+    {
+        return Attribute::get(fn (): int => (int) config("finance.frequencies.{$this->frequency}.per_year", 0));
+    }
+
+    /**
+     * The shares of a W-2 wage its before-tax deductions take out ahead of
+     * tax: `income` skips income tax only (a traditional 401(k)), `both`
+     * skips payroll tax too (an HSA, a premium through a cafeteria plan).
+     * Shares of the gross, so they follow it through the years. Nothing for
+     * any other income, or with no paycheck lines loaded.
+     */
+    protected function pretaxShares(): Attribute
+    {
+        return Attribute::get(function (): array {
+            $shares = ['income' => 0.0, 'both' => 0.0];
+
+            if ($this->taxation !== 'w2' || ! $this->relationLoaded('paycheckLines') || $this->annual_amount <= 0) {
+                return $shares;
+            }
+
+            foreach ($this->paycheckLines as $line) {
+                $type = config("finance.paycheck_line_types.{$line->type}");
+
+                if (($type['section'] ?? null) !== 'deduction' || ! ($type['skips_income_tax'] ?? false)) {
+                    continue;
+                }
+
+                $shares[($type['skips_payroll_tax'] ?? false) ? 'both' : 'income'] += $line->setRelation('flow', $this)->annual_amount / $this->annual_amount;
+            }
+
+            return array_map(fn (float $share): float => min(1.0, $share), $shares);
+        });
     }
 
     /** Whether it is a percentage of an income rather than an amount of its own. */
@@ -543,6 +693,13 @@ class Flow extends OwnedModel
             // it is over. Decided here, in app time: a browser's idea of
             // today is UTC's by the evening.
             'starts_later' => (bool) ($this->is_share ? $this->percentOf : $this)->starts_on?->isAfter(today()),
+            // A wage's paycheck: whether it has one, and what its taxes and
+            // deductions take a month, beside `monthly_amount`, before the
+            // rest lands in the bank. Nothing for any other income.
+            'has_paycheck' => $this->has_paycheck,
+            'withheld_monthly' => $this->relationLoaded('paycheckLines')
+                ? round((float) $this->paycheckLines->whereIn('section', ['deduction', 'tax'])->each->setRelation('flow', $this)->sum->annual_amount / 12, 2)
+                : 0.0,
         ]);
     }
 
@@ -620,6 +777,18 @@ class Flow extends OwnedModel
     public function shares(): HasMany
     {
         return $this->hasMany(self::class, 'percent_of_id');
+    }
+
+    /** @return HasMany<IncomeShift, $this> */
+    public function incomeShifts(): HasMany
+    {
+        return $this->hasMany(IncomeShift::class);
+    }
+
+    /** @return HasMany<PaycheckLine, $this> */
+    public function paycheckLines(): HasMany
+    {
+        return $this->hasMany(PaycheckLine::class);
     }
 
     /** @return HasMany<Actual, $this> */

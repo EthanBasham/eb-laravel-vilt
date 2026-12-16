@@ -32,7 +32,8 @@ class Fleet
     public function holdings(User $user): Collection
     {
         $holdings = Holding::query()->onlyOwnedBy($user)->onlyTopLevel()
-            ->with(['positions', 'children.positions'])
+            ->with(['positions', 'children' => fn ($query) => $query->withExists('paycheckLines as set_by_payroll'), 'children.positions'])
+            ->withExists('paycheckLines as set_by_payroll')
             ->inDefaultOrder()->get();
 
         // One profile for the lot: a holding that follows the market reads
@@ -74,6 +75,25 @@ class Fleet
     }
 
     /**
+     * What a flow can belong to, as the flow form offers it, by name only so
+     * the fleet is not loaded for it. A flotilla is one choice under its own
+     * name, which hangs the flow off its asset; its asset and loans are not
+     * offered apart, since which of them carries a flow makes no difference.
+     *
+     * @return Collection<int, array{id: int, name: string}>
+     */
+    public function flowOwners(User $user): Collection
+    {
+        $holdings = Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->inDefaultOrder()->get([...Holding::NAMING_COLUMNS, 'side', 'flotilla_id']);
+        $flotillas = Flotilla::query()->onlyOwnedBy($user)->pluck('name', 'id');
+
+        return $holdings
+            ->filter(fn (Holding $holding): bool => $holding->flotilla_id === null || $holding->is_asset)
+            ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $flotillas[$holding->flotilla_id] ?? $holding->name])
+            ->values();
+    }
+
+    /**
      * The fleet as it is projected: every holding that carries a balance of
      * its own, so a compound holding is replaced by the accounts inside it.
      *
@@ -102,7 +122,7 @@ class Fleet
     public function flows(User $user): Collection
     {
         $flows = Flow::query()->onlyOwnedBy($user)->onlyTopLevel()
-            ->with(['holding.parent', 'account', 'children.account'])
+            ->with(['holding.parent', 'account', 'children.account', 'paycheckLines', 'incomeShifts'])
             ->inDefaultOrder()->get();
 
         $flows->each(function (Flow $flow): void {

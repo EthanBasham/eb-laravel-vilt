@@ -129,6 +129,12 @@ class SaveFlowRequest extends FinanceRequest
                     $validator->errors()->add('direction', 'Other expenses are a percentage of this income. Change them first.');
                 }
 
+                // A paycheck is a W-2 wage's: its lines would be left on an
+                // income that no longer has one.
+                if ($editing?->paycheckLines()->exists() && ($this->input('direction') !== 'income' || $this->input('taxation') !== 'w2' || $this->input('frequency') === 'once')) {
+                    $validator->errors()->add('taxation', 'This income has paycheck deductions. Remove them before it stops being a recurring W-2 wage.');
+                }
+
                 // Recategorising a flow out from under its items would leave
                 // them inside something that cannot hold them.
                 if ($editing && ! $isItemized($this->input('direction'), $this->input('category')) && $editing->children()->exists()) {

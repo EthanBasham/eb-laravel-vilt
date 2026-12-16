@@ -5926,3 +5926,114 @@ ordinary rows, so every projection, budget and tax tool reads them unchanged.
 **Data.** The owner's 753 Radiant Dr was grouped into a flotilla by hand, not by a migration. Its
 holdings were renamed "753 Radiant Dr" and "753 Radiant Dr Mortgage". The sample fleet's Maple St
 duplex is now a flotilla too.
+
+### 2026-12-15 — Flotillas on Income & expenses
+
+`CashflowBoard` collapses a flotilla's flows into one line per side, named after the flotilla.
+Each line has `is_flotilla` set, links to the flotilla page, and can't be edited from the cashflow
+page. The expense line includes the flotilla's loan payments (each loan's `contribution`), so a
+mortgage payment shows as an expense there.
+
+Those payments are also added to this page's expense total, savings rate and "Loan payments"
+category, so the totals agree with the lines. Payments on debts in no flotilla still aren't counted,
+and `Fleet::cashflow()` itself is unchanged. The Overview's run rate therefore still leaves flotilla
+loan payments out.
+
+### 2026-12-15 — "Belongs to" offers a flotilla, not its holdings
+
+The flow form's "Belongs to" list now comes from `Fleet::flowOwners()`, on both the Income &
+expenses and Armada pages. A flotilla appears once, under its own name, and choosing it attaches
+the flow to the flotilla's asset. Its loans aren't offered separately, since which holding a flow
+hangs off makes no difference to the flotilla.
+
+## 2026-12-15 — Paychecks, benefits and a Taxes page
+
+- New `fin_paycheck_lines` (migration `2026_12_15_150735`): deductions, taxes withheld /
+  estimated payments, and employer benefits on an income, typed by config
+  `finance.paycheck_line_types`. Amount is per paycheck, a % of gross, or a year. The
+  income's own amount stays the gross.
+- Page `/finance/paychecks/{flow}`: gross → before-tax → taxes → after-tax → take-home,
+  plus benefits and total compensation. Benefits are never income anywhere.
+- A line paid into a 401(k)/HSA **writes through** to that holding's
+  `monthly_contribution` (many services read the column directly, so read-through would
+  have meant touching all of them). When the last line goes, the contribution drops to
+  what remains (0), rather than freezing at the old figure.
+- Before-tax deductions now lower every tax estimate: `TaxCalculator::splitWages()` takes
+  a W-2 wage's HSA/premium share out entirely and moves its traditional-401(k) share to a
+  `PAYROLL_ONLY` key (still FICA-taxed). Conversion/Withdrawal boards skip that key.
+- Page `/finance/taxes`: this year's estimate at run rate, worked through step by step,
+  against withheld + estimated payments by group (federal, FICA, state/local), plus a
+  10-year projection. Rail link added.
+
+## 2026-12-15 — Rental expenses deducted from rent for tax
+
+- A rental (income in category `rental` tied to a holding) is now taxed on its rent less its
+  property's expenses and mortgage interest. "Property" is the flotilla, else the asset (a
+  loan counts toward the asset it secures).
+- Mortgage interest is computed from the property's loans (`Holding::interestByYear()`,
+  amortised monthly from today's balance by the loan's payment), not from expense flows;
+  `debt`-category expense flows are left out so principal isn't deducted.
+- Floored at zero per property, and never set against other income: passive-loss rules
+  mostly forbid it, and the $25k active-participation allowance isn't modelled.
+- Depreciation isn't modelled yet (it needs a building basis we don't store).
+
+## 2026-12-15 — Paychecks only for W-2 wages
+
+- `Flow::has_paycheck` (recurring W-2 wage) now gates the paycheck page, its line routes, the
+  Income & expenses link and the Taxes page's per-income links. An income with paycheck lines
+  can't be changed to another tax treatment, to an expense or to one-time until the lines go.
+- Dropped the `estimated_federal` / `estimated_state` line types, which only made sense on
+  contract income. Quarterly estimated payments have no home for now.
+
+## 2026-12-15 — Estimated tax payments
+
+- New `fin_tax_payments` (migration `2026_12_15_152329`): tax year, quarter (1–4 or none),
+  jurisdiction (federal/state/local, config `tax_payment_jurisdictions`), paid date, amount,
+  notes. Recorded on the Taxes page; no per-income link, since one payment covers all of a
+  year's untaxed income.
+- Taxes page counts this tax year's payments as paid (actuals, beside withholding's run rate)
+  and shows a quarterly schedule: a quarter of (estimate − withholding), federal and state &
+  local apart, against what's recorded per installment. Due dates come from config
+  `estimated_tax_due`; weekend/holiday shifts aren't modelled.
+- A January Q4 payment belongs to the prior tax year; last year's payments are listed but not
+  counted. Guest copy scales amounts and drops notes; SampleFleet::clear() removes them.
+
+## 2026-12-15 — Income shifts (tax-year deferral)
+
+- New `fin_income_shifts` (migration `2026_12_15_155721`): income, from year, to year, gross
+  amount, notes. Recorded on the Taxes page. Motivated by contract pay deferred from 2026 to
+  January 2027.
+- A shift moves *tax only*: `taxed` in `OutlookBoard::yearly()` and in
+  `TaxCalculator::runRateAmounts($flows, $year)`, taxed share and a wage's before-tax
+  deductions applied as the income's own pay is. Cash, budgets and ledgers are untouched, so
+  every projection, strategizer and the Taxes page/quarterly schedule follow it, while the
+  monthly run-rate tax (Overview, Income & expenses) deliberately doesn't.
+- Floored at zero per treatment; shifted pay never counts as inflation-indexed.
+
+## 2026-12-15 — Household expenses page
+
+The Monthly Budget is to be replaced, so household expenses moved off it to their own page,
+`/finance/cashflow/household` (`HouseholdController`, `HouseholdBoard`, `Household.vue`), linked
+from the household row on Income & expenses. It sits under `/cashflow` so the rail keeps
+Income & expenses highlighted. The page carries the household cards, "Needs, wants, savings" and
+"Planned spending", with no actuals or differences: those wait for the feature that replaces the
+budget. Its figures are today's monthly run rate (`current_monthly_amount`), not one month's plan,
+so they agree with Income & expenses — flotilla loan payments count as needs and as a "Loan
+payments" category. The budget keeps its income and expense tables and now lists household items
+among its expenses, so their actuals can still be recorded until then.
+
+## 2026-12-15 — Household page: needs/wants/savings measured on what the household has to spend
+
+The 50 / 30 / 20 card on the Household expenses page was a share of gross income, with a rental
+flotilla's mortgage counted as a "need". It is now a share of income less the estimated monthly
+income tax (`TaxCalculator::monthlyRunRateTax`, as Income & expenses shows it) and less the rental
+properties' costs. A rental property is any flotilla or asset that has a rental income on it
+(`Flow::is_rental` / `property_key`); its expenses and its flotilla's loan payments come off the top.
+A home (a flotilla with no rent) keeps its loan payments among the needs. Other standalone
+expenses stay in needs/wants by their mark — deliberately not taken off the top for now.
+Paycheck deductions paid into an account (401(k), HSA) are savings and stay in "left to save";
+other deductions (premiums, FSA, life insurance) are needs. With nothing left to spend, the card
+shows dollars without shares. "Planned spending" now charts needs + wants only.
+
+The flow form's "A need rather than a want" checkbox became Need / Want radio buttons with the
+shield and heart icons.

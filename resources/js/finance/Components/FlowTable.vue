@@ -1,17 +1,25 @@
 <script setup>
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
-import { IconPencil, IconTrash } from '@tabler/icons-vue';
+import { IconArrowRight, IconPencil, IconTrash } from '@tabler/icons-vue';
 import { asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
 
 /**
  * A list of income streams or expenses, with edit and remove at the end of
  * each row. Shared by the income & expenses page and a holding's own page.
+ *
+ * A row marked `is_flotilla` is a flotilla's flows as one line, its loans'
+ * payments included on the expense side: it links to the flotilla, where
+ * they are itemised and edited, rather than being edited here. A household
+ * expense links to its own page, where its items are set up.
  */
 const props = defineProps({
     flows: { type: Array, required: true },
     // Hide the "belongs to" column on a holding's page, where it is constant.
     showHolding: { type: Boolean, default: true },
+    // For incomes: what a paycheck's taxes and deductions take a month, and
+    // what is left to land in the bank.
+    showTakeHome: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['edit']);
@@ -23,6 +31,11 @@ const emit = defineEmits(['edit']);
  */
 const monthlyTotal = computed(() => props.flows.reduce((sum, flow) => sum + (flow.current_monthly_amount ?? 0), 0));
 const leftOut = computed(() => props.flows.filter((flow) => !flow.is_running || flow.frequency === 'once').length);
+
+// Withheld from what is running now, so the totals stay on one footing.
+const isCounted = (flow) => flow.is_running && flow.frequency !== 'once';
+const withheldTotal = computed(() => props.flows.reduce((sum, flow) => sum + (isCounted(flow) ? (flow.withheld_monthly ?? 0) : 0), 0));
+const landsMonthly = (flow) => flow.monthly_amount - (flow.withheld_monthly ?? 0);
 
 // The profile's inflation rate, which an inflation-adjusted flow rises by.
 const inflationRate = computed(() => usePage().props.inflation_rate);
@@ -48,27 +61,43 @@ const remove = (flow) => {
                     <th class="px-3 py-2.5 font-medium">Category</th>
                     <th class="px-3 py-2.5 font-medium">Amount</th>
                     <th class="px-3 py-2.5 text-right font-medium">Per month</th>
+                    <template v-if="showTakeHome">
+                        <th class="px-3 py-2.5 text-right font-medium">Taxes &amp; deductions</th>
+                        <th class="px-3 py-2.5 text-right font-medium">Lands</th>
+                    </template>
                     <th class="px-5 py-2.5"><span class="sr-only">Actions</span></th>
                 </tr>
             </thead>
             <tbody>
                 <tr v-for="flow in flows" :key="flow.id" class="border-b border-fin-grey-100 last:border-0">
                     <td class="px-5 py-3">
-                        <span class="font-medium text-fin-black">{{ flow.name }}</span>
+                        <Link v-if="flow.is_flotilla" :href="`/finance/flotillas/${flow.flotilla_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <Link v-else-if="flow.is_itemized" href="/finance/cashflow/household" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <span v-else class="font-medium text-fin-black">{{ flow.name }}</span>
                         <span v-if="!flow.is_running" class="ml-2 whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] text-fin-gold-600">
                             {{ flow.starts_later ? `Starts ${asMonth(flow.starts_on)}` : 'Ended' }}
                         </span>
                         <span v-if="showHolding && flow.holding_name" class="ml-2 whitespace-nowrap rounded-full bg-fin-navy-100 px-2 py-0.5 text-[11px] text-fin-navy-700">{{ flow.holding_name }}</span>
                         <span v-if="flow.account_name" class="block text-xs text-fin-grey-500">{{ flow.direction === 'income' ? 'Paid into' : 'Paid from' }} {{ flow.account_name }}</span>
+                        <Link v-if="flow.has_paycheck && !flow.is_flotilla" :href="`/finance/paychecks/${flow.id}`" class="block text-xs text-fin-green-600 hover:underline">
+                            Paycheck: deductions, taxes, benefits
+                        </Link>
                     </td>
                     <td class="px-3 py-3 text-fin-grey-600">
                         {{ flow.category_label }}
-                        <span v-if="flow.direction === 'income'" class="block text-xs text-fin-grey-500">{{ flow.taxation_label ?? 'Not taxed' }}<template v-if="flow.taxation && flow.taxed_portion < 100"> · {{ flow.taxed_portion }}% of it</template></span>
+                        <span v-if="flow.direction === 'income' && !flow.is_flotilla" class="block text-xs text-fin-grey-500">{{ flow.taxation_label ?? 'Not taxed' }}<template v-if="flow.taxation && flow.taxed_portion < 100"> · {{ flow.taxed_portion }}% of it</template></span>
                     </td>
                     <!-- A flow with items inside has no amount or schedule of its own: it is their sum. -->
-                    <td v-if="flow.items_count" class="px-3 py-3 text-fin-grey-600">
-                        <Link href="/finance/budget" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
-                        <span class="block text-xs text-fin-grey-500">Set up on the budget</span>
+                    <td v-if="flow.is_flotilla" class="px-3 py-3 text-fin-grey-600">
+                        <Link :href="`/finance/flotillas/${flow.flotilla_id}`" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
+                        <span class="block text-xs text-fin-grey-500">
+                            <template v-if="flow.loan_payments">Includes {{ moneyExact(flow.loan_payments) }} in loan payments</template>
+                            <template v-else>Itemised on its page</template>
+                        </span>
+                    </td>
+                    <td v-else-if="flow.items_count" class="px-3 py-3 text-fin-grey-600">
+                        <Link href="/finance/cashflow/household" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
+                        <span class="block text-xs text-fin-grey-500">Set up on its page</span>
                     </td>
                     <!-- A share of an income has no amount of its own: it follows the income. -->
                     <td v-else-if="flow.percent_of_id" class="px-3 py-3 text-fin-grey-600">
@@ -87,10 +116,20 @@ const remove = (flow) => {
                                 :title="flow.is_inflation_adjusted ? 'Follows inflation' : 'Fixed yearly change'"
                             >{{ yearlyChangeLabel(flow) }}<template v-if="flow.is_inflation_adjusted"> infl.</template></sup>
                         </span>
-                        <Link v-if="flow.is_itemized" href="/finance/budget" class="block text-xs text-fin-green-600 hover:underline">An estimate · itemise it</Link>
+                        <Link v-if="flow.is_itemized" href="/finance/cashflow/household" class="block text-xs text-fin-green-600 hover:underline">An estimate · itemise it</Link>
                     </td>
                     <td class="px-3 py-3 text-right font-medium text-fin-black">{{ flow.frequency === 'once' ? '—' : moneyExact(flow.monthly_amount) }}</td>
-                    <td class="whitespace-nowrap px-5 py-3 text-right">
+                    <template v-if="showTakeHome">
+                        <td class="px-3 py-3 text-right text-fin-grey-600">
+                            <Link v-if="flow.withheld_monthly && flow.frequency !== 'once'" :href="`/finance/paychecks/${flow.id}`" class="text-fin-red-600 hover:underline">−{{ moneyExact(flow.withheld_monthly) }}</Link>
+                            <span v-else class="text-fin-grey-400" :title="flow.has_paycheck ? 'Nothing recorded on its paycheck yet' : 'Nothing withheld from it'">—</span>
+                        </td>
+                        <td class="px-3 py-3 text-right font-medium text-fin-green-600">{{ flow.frequency === 'once' ? '—' : moneyExact(landsMonthly(flow)) }}</td>
+                    </template>
+                    <td v-if="flow.is_flotilla" class="whitespace-nowrap px-5 py-3 text-right">
+                        <Link :href="`/finance/flotillas/${flow.flotilla_id}`" class="fin-icon-btn" :aria-label="`Open ${flow.name}`"><IconArrowRight :size="16" /></Link>
+                    </td>
+                    <td v-else class="whitespace-nowrap px-5 py-3 text-right">
                         <button type="button" class="fin-icon-btn" :aria-label="`Edit ${flow.name}`" @click="emit('edit', flow)"><IconPencil :size="16" /></button>
                         <button type="button" class="fin-icon-btn" :aria-label="`Remove ${flow.name}`" @click="remove(flow)"><IconTrash :size="16" /></button>
                     </td>
@@ -105,6 +144,10 @@ const remove = (flow) => {
                         </span>
                     </td>
                     <td class="px-3 py-3 text-right font-semibold text-fin-black">{{ moneyExact(monthlyTotal) }}</td>
+                    <template v-if="showTakeHome">
+                        <td class="px-3 py-3 text-right font-semibold text-fin-red-600">{{ withheldTotal ? `−${moneyExact(withheldTotal)}` : '—' }}</td>
+                        <td class="px-3 py-3 text-right font-semibold text-fin-green-600">{{ moneyExact(monthlyTotal - withheldTotal) }}</td>
+                    </template>
                     <td class="px-5 py-3"></td>
                 </tr>
             </tfoot>

@@ -11,11 +11,8 @@ use App\Models\User;
 
 /**
  * The Monthly Budget: every flow's planned amount for one month, beside what
- * it actually came to.
- *
- * It is also where household expenses are set up: a "Household expenses"
- * flow is itemised here, and what its items come to is the one figure the
- * income & expenses page and the projections then carry.
+ * it actually came to. Household expenses are set up on their own page
+ * (HouseholdBoard); here their items are lines like any other.
  */
 class BudgetBoard
 {
@@ -50,9 +47,6 @@ class BudgetBoard
                 'category' => $flow->category,
                 'category_label' => $flow->category_label,
                 'is_essential' => $flow->is_essential,
-                // A household expense, itemised or not: listed in its own
-                // card rather than among the ordinary expenses.
-                'is_household' => $flow->is_itemized || $flow->parent_id !== null,
                 'planned' => $planned,
                 'actual' => $actual,
                 /*
@@ -75,15 +69,12 @@ class BudgetBoard
         $income = $rows->where('direction', 'income');
         $expenses = $rows->where('direction', 'expense');
         $plannedIncome = (float) $income->sum('planned');
-        $needs = (float) $expenses->where('is_essential', true)->sum('planned');
-        $wants = (float) $expenses->where('is_essential', false)->sum('planned');
+        $plannedExpenses = (float) $expenses->sum('planned');
 
         // Needs before wants, and the largest planned amount first within each.
         $inSpendingOrder = fn (Collection $rows): Collection => $rows
             ->sortBy([['is_essential', 'desc'], ['planned', 'desc'], ['name', 'asc']])
             ->values();
-
-        $share = fn (float $amount): float => $plannedIncome > 0 ? round($amount / $plannedIncome * 100, 1) : 0.0;
 
         return [
             'month' => $month->format('Y-m'),
@@ -91,40 +82,15 @@ class BudgetBoard
             'previous' => $month->copy()->subMonth()->format('Y-m'),
             'next' => $month->copy()->addMonth()->format('Y-m'),
             'income' => $income->values()->all(),
-            'expenses' => $inSpendingOrder($expenses->where('is_household', false))->all(),
-            /*
-             * Household expenses are set up here. Each is one line on the
-             * income & expenses page and, on this one, either its items —
-             * every one, running this month or not, since this is where they
-             * are edited — or the single estimate it stands at until it has
-             * some. `flow` is what the edit form is filled from.
-             */
-            'households' => $flows->filter->is_itemized->map(fn (Flow $flow): array => [
-                ...$row($flow),
-                'flow' => $flow->props,
-                'is_itemised' => $flow->is_compound,
-                'actual' => $flow->is_compound
-                    ? ($flow->children->contains(fn (Flow $item): bool => $actuals->has($item->id)) ? round((float) $flow->children->sum(fn (Flow $item): float => (float) ($actuals[$item->id] ?? 0)), 2) : null)
-                    : $row($flow)['actual'],
-                'items' => $inSpendingOrder($flow->children->map(fn (Flow $item): array => [...$row($item), 'flow' => $item->props]))->all(),
-            ])->values()->all(),
-            'categories' => $expenses->groupBy('category_label')
-                ->map(fn (Collection $group, string $label): array => ['label' => $label, 'value' => round((float) $group->sum('planned'), 2)])
-                ->sortByDesc('value')->values()->all(),
+            'expenses' => $inSpendingOrder($expenses)->all(),
             'totals' => [
                 'planned_income' => round($plannedIncome, 2),
-                'planned_expenses' => round($needs + $wants, 2),
-                'planned_net' => round($plannedIncome - $needs - $wants, 2),
+                'planned_expenses' => round($plannedExpenses, 2),
+                'planned_net' => round($plannedIncome - $plannedExpenses, 2),
                 'actual_income' => round((float) $income->sum('actual'), 2),
                 'actual_expenses' => round((float) $expenses->sum('actual'), 2),
                 'tracked' => $rows->whereNotNull('actual')->count(),
                 'rows' => $rows->count(),
-            ],
-            // The 50 / 30 / 20 guideline, as shares of planned income.
-            'split' => [
-                ['key' => 'needs', 'label' => 'Needs', 'amount' => round($needs, 2), 'share' => $share($needs), 'target' => 50],
-                ['key' => 'wants', 'label' => 'Wants', 'amount' => round($wants, 2), 'share' => $share($wants), 'target' => 30],
-                ['key' => 'savings', 'label' => 'Left to save', 'amount' => round($plannedIncome - $needs - $wants, 2), 'share' => $share($plannedIncome - $needs - $wants), 'target' => 20],
             ],
         ];
     }

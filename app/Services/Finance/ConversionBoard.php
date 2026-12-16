@@ -472,6 +472,11 @@ class ConversionBoard
             $ordinary = 0.0;
 
             foreach ($taxed as $taxation => $amount) {
+                // Taxed for payroll alone: no part of the year's income.
+                if ($taxation === TaxCalculator::PAYROLL_ONLY) {
+                    continue;
+                }
+
                 if (($taxations[$taxation]['schedule'] ?? null) === 'capital_gains') {
                     $gains += $amount;
                 } else {
