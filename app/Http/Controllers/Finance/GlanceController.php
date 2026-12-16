@@ -4,14 +4,16 @@ namespace App\Http\Controllers\Finance;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use App\Http\Controllers\Controller;
 use App\Models\Finance\Outlook;
+use App\Services\Finance\MonthGlanceBoard;
 use App\Services\Finance\YearGlanceBoard;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * The glance pages: a year, and (to come) a month, at a glance.
+ * The glance pages: a year, and a month, at a glance.
  */
 class GlanceController extends Controller
 {
@@ -33,5 +35,13 @@ class GlanceController extends Controller
             : null;
 
         return Inertia::render('YearGlance', $board->for($request->user(), $year, $compare));
+    }
+
+    /** One month: income and expenses against what was recorded, the calendar, cash on hand. */
+    public function month(Request $request, int $year, int $month, MonthGlanceBoard $board): Response
+    {
+        abort_unless($year >= 1970 && $year <= 2200 && $month >= 1 && $month <= 12, 404);
+
+        return Inertia::render('MonthGlance', $board->for($request->user(), Carbon::create($year, $month)));
     }
 }

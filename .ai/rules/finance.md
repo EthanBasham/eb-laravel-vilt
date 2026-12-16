@@ -7,6 +7,7 @@ paths:
   - app/Services/Finance/CashflowBoard.php
   - app/Services/Finance/HouseholdBoard.php
   - 'app/Services/Finance/{YearGlanceBoard,BalanceRecorder,FleetLedger,OutlookBoard}.php'
+  - app/Services/Finance/MonthGlanceBoard.php
 ---
 
 # Finance
@@ -52,3 +53,6 @@ HouseholdBoard's split base = income − monthlyRunRateTax − rental property c
 
 ## Glance pages: dated landings, balance updates as the net-worth record
 Glance views count a flow when it lands (Flow::occurrencesIn: dated by schedule, on=null = spread over the month), not plannedFor's monthly run rate. Net worth history is fin_balance_updates (BalanceRecorder::record is the only writer that also sets holding balances); the latest update in a month is that month's actual, and each keeps 24 months of projection ("Y-m") that later months are measured against. fin_snapshots/Reality are gone — don't reintroduce them. FleetLedger fromMonth defaults to 1 so yearly tools are unchanged; only OutlookBoard::monthlyNetWorth starts at the current month. Income & expenses hides Flow::is_past flows; they are reached from Year at a Glance.
+
+## Month at a Glance replaced the Monthly Budget; exact expenses record landings
+BudgetBoard/BudgetController/Budget.vue are gone (2026-12-16); actuals are recorded via ActualController (PUT /glance/actuals/{flow}) and read by MonthGlanceBoard/YearGlanceBoard, which call recordExactActuals() first. A month's "planned" is Flow::landedIn() (occurrences summed) and recordExactActuals()/revise() use it too, so an exact annual bill is recorded whole in its month. plannedFor() is only the run rate behind current_monthly_amount. The quick balance update lives on Month at a Glance (BalanceUpdateController), not the Fleet page. Cash on hand ignores growth/contributions and runs transfers on the month's last day.

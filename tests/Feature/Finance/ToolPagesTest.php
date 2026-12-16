@@ -18,7 +18,7 @@ dataset('pages', [
     'fleet' => ['finance.fleet', 'Fleet'],
     'cashflow' => ['finance.cashflow', 'Cashflow'],
     'outlooks' => ['finance.outlooks', 'Outlooks'],
-    'budget' => ['finance.budget', 'Budget'],
+    'month at a glance' => ['finance.glance.month', 'MonthGlance', ['year' => 2026, 'month' => 10]],
     'household expenses' => ['finance.household', 'Household'],
     'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],

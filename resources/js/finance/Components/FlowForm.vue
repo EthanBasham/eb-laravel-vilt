@@ -30,6 +30,10 @@ const props = defineProps({
     armadaId: { type: Number, default: null },
     // The category a new flow starts on, when the page knows which it wants.
     category: { type: String, default: null },
+    // A new flow's frequency and date, when the page knows them — a
+    // one-time amount added on Month at a Glance starts on a day in it.
+    frequency: { type: String, default: null },
+    startsOn: { type: String, default: null },
 });
 
 const emit = defineEmits(['close']);
@@ -70,7 +74,7 @@ const form = useForm(() => ({
     taxation: null,
     taxed_portion: 100,
     is_essential: false,
-    // Costs exactly the amount, so the budget records it each month.
+    // Costs exactly the amount, so each month's actual is recorded for it.
     is_exact: false,
     starts_on: null,
     ends_on: null,
@@ -154,6 +158,8 @@ watch(() => props.open, (open) => {
     if (isItemized.value) form.name = categories.value[form.category].label;
     form.is_essential = categories.value[form.category]?.essential ?? false;
     form.taxation = categories.value[form.category]?.taxation ?? null;
+    if (props.frequency) form.frequency = props.frequency;
+    if (props.startsOn) form.starts_on = props.startsOn;
 }, { immediate: true });
 
 // Changing direction empties the category list out from under the current
@@ -247,7 +253,7 @@ const save = () => {
                         <Field label="Percentage" suffix="%" :error="form.errors.percent || form.errors.is_exact">
                             <input v-model.number="form.percent" type="number" min="0.01" max="100" step="0.01" required>
                         </Field>
-                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
+                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="Month at a Glance records this amount as each month's actual, from this month on.">
                             <input v-model="form.is_exact" type="checkbox">
                             Exact
                         </label>
@@ -275,7 +281,7 @@ const save = () => {
                         <Field :label="amountLabel" prefix="$" :error="form.errors.amount || form.errors.is_exact">
                             <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
                         </Field>
-                        <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="The Monthly Budget records this amount as each month's actual, from this month on.">
+                        <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="Month at a Glance records this amount as each month's actual, from this month on.">
                             <input v-model="form.is_exact" type="checkbox">
                             Exact
                         </label>

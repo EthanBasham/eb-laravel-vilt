@@ -2,7 +2,6 @@
 import { Link, usePage } from '@inertiajs/vue3';
 import { IconPencil, IconPlus, IconRefresh } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
-import BalanceUpdateForm from '../Components/BalanceUpdateForm.vue';
 import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
 import EmptyState from '../Components/EmptyState.vue';
@@ -24,31 +23,16 @@ const props = defineProps({
     // Across every debt with a limit recorded, as { available, limit }; null
     // when none has one.
     credit: Object,
-    // The accounts inside each compound holding, by its id.
-    accounts_inside: [Object, Array],
 });
 
 // `adding` is the side a new holding starts on, or null when the form is shut.
 const adding = ref(null);
-
-// Whether the quick balance update stands in for the two lists.
-const updatingBalances = ref(false);
 
 // Whether the form to add a flotilla is open.
 const launching = ref(false);
 
 // What a flotilla clears a month once its loans are paid.
 const cashflowOf = (flotilla) => flotilla.monthly_net - flotilla.loan_payments;
-
-/*
- * The quick balance update covers every holding, a flotilla's included: its
- * property and its loans join each side under the flotillas' own heading.
- */
-const balanceSides = computed(() => sides.value.map((side) => {
-    const members = props.flotillas.flatMap((flotilla) => (side.key === 'asset' ? [flotilla.asset].filter(Boolean) : flotilla.loans));
-
-    return members.length ? { ...side, groups: { ...side.groups, 'Real Estate': members } } : side;
-}));
 
 // The holding being edited from its row, or null.
 const editing = ref(null);
@@ -174,14 +158,14 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                         </p>
                     </div>
 
-                    <button v-if="!updatingBalances" type="button" class="fin-btn fin-btn-primary shrink-0 self-start lg:ml-auto" @click="updatingBalances = true">
-                        <IconRefresh :size="16" /> Quick balance update
-                    </button>
+                    <Link :href="`/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`" class="fin-btn fin-btn-quiet shrink-0 self-start lg:ml-auto" title="The quick balance update is on Month at a Glance">
+                        <IconRefresh :size="16" /> Update balances
+                    </Link>
                 </div>
             </Card>
 
             <Card
-                v-if="!updatingBalances" title="Real Estate" flush
+                title="Real Estate" flush
                 :subtitle="flotillas.length ? `${money(flotillas.reduce((sum, flotilla) => sum + flotilla.equity, 0))} of equity` : ''"
             >
                 <template #actions>
@@ -223,9 +207,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                 </div>
             </Card>
 
-            <BalanceUpdateForm v-if="updatingBalances" :sides="balanceSides" :accounts-inside="accounts_inside" @close="updatingBalances = false" />
-
-            <div v-else class="grid items-start gap-5 xl:grid-cols-2">
+            <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.note ? `${money(side.total)} · ${side.note}` : money(side.total)" flush>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-primary" @click="adding = side.key"><IconPlus :size="16" /> {{ side.add }}</button>

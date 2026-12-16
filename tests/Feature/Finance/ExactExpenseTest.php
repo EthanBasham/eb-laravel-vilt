@@ -44,7 +44,7 @@ it('records an exact expense\'s planned amount as this month\'s actual, and no m
 
     expect(recordedMonths(Flow::query()->onlyOwnedBy($user)->sole()))->toBe(['2026-10' => 2000.0]);
 
-    $this->get(route('finance.budget', ['month' => '2026-11']))
+    $this->get(route('finance.glance.month', ['year' => 2026, 'month' => 11]))
         ->assertInertia(fn ($page) => $page->where('expenses.0.actual', null));
 });
 
@@ -54,7 +54,7 @@ it('fills each month that has passed since an exact expense was last looked at',
 
     $this->travelTo('2026-12-15 09:00:00');
 
-    $this->actingAs($user)->get(route('finance.budget'))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 12]))
         ->assertInertia(fn ($page) => $page->where('expenses.0.actual', 2000));
 
     expect(recordedMonths($flow))->toBe(['2026-10' => 2000.0, '2026-11' => 2000.0, '2026-12' => 2000.0]);
@@ -86,7 +86,7 @@ it('leaves empty a month an exact expense plans nothing in', function () {
     $flow = Flow::factory()->create(['user_id' => $user->id, 'amount' => 2000, 'is_exact' => true, 'exact_from' => '2026-10-01', 'ends_on' => '2026-10-31']);
 
     $this->travelTo('2026-11-15 09:00:00');
-    $this->actingAs($user)->get(route('finance.budget'))->assertOk();
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 11]))->assertOk();
 
     expect(recordedMonths($flow))->toBe(['2026-10' => 2000.0]);
 });
@@ -111,4 +111,14 @@ it('never makes an income exact', function () {
     $income = Flow::query()->onlyOwnedBy($user)->sole();
 
     expect($income->is_exact)->toBeFalse()->and(recordedMonths($income))->toBe([]);
+});
+
+it('records an exact yearly bill whole in the month it lands, and nothing in the others', function () {
+    $user = User::factory()->create();
+    $flow = Flow::factory()->create(['user_id' => $user->id, 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 11, 'day' => 1], 'is_exact' => true, 'exact_from' => '2026-10-01']);
+
+    $this->travelTo('2026-12-15 09:00:00');
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 12]))->assertOk();
+
+    expect(recordedMonths($flow))->toBe(['2026-11' => 1200.0]);
 });

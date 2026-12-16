@@ -38,6 +38,9 @@ const chooseOutlook = (event) => {
     router.get(`/finance/glance/${props.year}`, outlook ? { outlook } : {}, { preserveScroll: true, preserveState: true });
 };
 
+// A month's own page.
+const monthHref = (month) => `/finance/glance/${month.month.slice(0, 4)}/${Number(month.month.slice(5))}`;
+
 const yearHref = (year) => `/finance/glance/${year}${props.compare ? `?outlook=${props.compare.id}` : ''}`;
 
 // One line per figure, drawn only through the months that have it.
@@ -132,6 +135,14 @@ const edit = (flow) => { form.value = { open: true, flow }; };
                         :hint="netWorthChange !== null ? `${moneySigned(netWorthChange)} on ${money(summary.net_worth_start)} at the start` : (summary.net_worth_now !== null ? `${money(summary.net_worth_now)} today` : '')"
                     />
                 </div>
+
+                <nav class="mt-4 flex flex-wrap gap-1.5 border-t border-fin-grey-100 pt-4" aria-label="Months">
+                    <Link
+                        v-for="month in months" :key="month.month" :href="monthHref(month)"
+                        class="rounded-full border px-3 py-1 text-xs"
+                        :class="month.month === current_month ? 'border-fin-green-500 bg-fin-green-50 text-fin-green-700' : 'border-fin-grey-200 text-fin-grey-600 hover:border-fin-grey-300'"
+                    >{{ month.label }}</Link>
+                </nav>
             </Card>
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
@@ -149,7 +160,9 @@ const edit = (flow) => { form.value = { open: true, flow }; };
                 <p v-if="!datesByMonth.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">Nothing dated in {{ year }}.</p>
 
                 <div v-for="month in datesByMonth" :key="month.month" class="border-t border-fin-grey-100">
-                    <h3 class="bg-fin-cream-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-fin-grey-500" :class="{ 'text-fin-green-700': month.month === current_month }">{{ month.label }}</h3>
+                    <h3 class="bg-fin-cream-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-fin-grey-500" :class="{ 'text-fin-green-700': month.month === current_month }">
+                        <Link :href="monthHref(month)" class="hover:text-fin-green-600 hover:underline">{{ month.label }}</Link>
+                    </h3>
                     <ul>
                         <li v-for="(date, index) in month.dates" :key="`${date.on}-${index}`" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2 text-sm first:border-0" :class="{ 'opacity-60': isPast(date) }">
                             <span class="w-20 shrink-0 text-xs tabular-nums text-fin-grey-500">{{ date.is_month ? 'In the month' : asDate(date.on, { month: 'short', day: 'numeric' }) }}</span>

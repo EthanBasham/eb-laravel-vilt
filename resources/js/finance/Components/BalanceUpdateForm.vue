@@ -68,7 +68,7 @@ const totalOf = (side) => Object.values(side.groups).flat().reduce((sum, holding
 const save = () => {
     form
         .transform((data) => ({ balances: Object.entries(data.balances).map(([id, balance]) => ({ id: Number(id), balance })) }))
-        .put('/finance/fleet/balances', { preserveScroll: true, onSuccess: () => emit('close') });
+        .post('/finance/glance/balance-updates', { preserveScroll: true, onSuccess: () => emit('close') });
 };
 
 // Validation errors arrive keyed by list position; any of them is shown once

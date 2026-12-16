@@ -1,8 +1,9 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Finance\ActualController;
 use App\Http\Controllers\Finance\ArmadaController;
-use App\Http\Controllers\Finance\BudgetController;
+use App\Http\Controllers\Finance\BalanceUpdateController;
 use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
 use App\Http\Controllers\Finance\GlanceController;
+use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
 use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\MonteCarloController;
@@ -45,7 +47,6 @@ Route::get('/', [OverviewController::class, 'index'])->name('overview');
 // The fleet: assets and liabilities, and what sits inside an account.
 Route::get('/fleet', [FleetController::class, 'index'])->name('fleet');
 Route::post('/fleet', [FleetController::class, 'store'])->name('fleet.store');
-Route::put('/fleet/balances', [FleetController::class, 'updateBalances'])->name('fleet.balances.update');
 Route::get('/fleet/{holding}', [FleetController::class, 'show'])->name('fleet.show');
 Route::patch('/fleet/{holding}', [FleetController::class, 'update'])->name('fleet.update');
 Route::delete('/fleet/{holding}', [FleetController::class, 'destroy'])->name('fleet.destroy');
@@ -102,11 +103,14 @@ Route::put('/outlooks/{outlook}/rates', [OutlookFlowController::class, 'updateRa
 // At a glance: a year (and a month) as planned, beside what happened.
 Route::get('/glance', [GlanceController::class, 'index'])->name('glance');
 Route::get('/glance/{year}', [GlanceController::class, 'year'])->whereNumber('year')->name('glance.year');
-
-Route::get('/budget', [BudgetController::class, 'index'])->name('budget');
+Route::get('/glance/{year}/{month}', [GlanceController::class, 'month'])->whereNumber(['year', 'month'])->name('glance.month');
 // PUT, keyed by the flow: one figure per flow per month, written whole. The
 // month travels in the body because it is part of what is being recorded.
-Route::put('/budget/actuals/{flow}', [BudgetController::class, 'updateActual'])->name('budget.actual');
+Route::put('/glance/actuals/{flow}', [ActualController::class, 'update'])->name('glance.actual');
+// Every quick balance update is kept, so saving one creates one.
+Route::post('/glance/balance-updates', [BalanceUpdateController::class, 'store'])->name('balance-updates.store');
+Route::delete('/glance/balance-updates/{balanceUpdate}', [BalanceUpdateController::class, 'destroy'])->name('balance-updates.destroy');
+Route::put('/glance/settings', [GlanceSettingsController::class, 'update'])->name('glance.settings.update');
 
 // The tools. Read-only, and driven entirely by the query string.
 // The Projectors are tabs, one tool to a tab; each account projector (IRAs,

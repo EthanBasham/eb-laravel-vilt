@@ -215,6 +215,20 @@ it('copies balance updates with each account\'s balance under the guest\'s own n
         ]);
 });
 
+it('points the profile\'s glance accounts at the guest\'s copies', function () {
+    $owner = guestSource();
+    $fleet = ownerFleet($owner);
+    Profile::query()->onlyOwnedBy($owner)->update(['glance_account_ids' => json_encode([$fleet['inside']->id]), 'tax_payment_account_id' => $fleet['inside']->id]);
+
+    $this->artisan('guest:refresh');
+
+    $brokerage = Holding::query()->onlyOwnedBy(guestUser())->where('type', 'brokerage')->sole();
+
+    expect(Profile::query()->onlyOwnedBy(guestUser())->sole())
+        ->glance_account_ids->toBe([$brokerage->id])
+        ->tax_payment_account_id->toBe($brokerage->id);
+});
+
 it('copies the Monte Carlo settings without the owner\'s stored results', function () {
     $owner = guestSource();
     MonteCarloRun::factory()->for($owner)->create(['runs' => 500, 'status' => 'done', 'inputs_hash' => 'abc', 'results' => ['median' => 1], 'ran_at' => now()]);

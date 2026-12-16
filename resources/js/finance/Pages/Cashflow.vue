@@ -55,7 +55,7 @@ const moves = (transfer) => {
             <button type="button" class="fin-btn fin-btn-primary" @click="add('income')"><IconPlus :size="16" /> Income</button>
         </template>
 
-        <EmptyState v-if="!income.length && !expenses.length" title="No income or expenses yet" body="Add a paycheque and a few bills, and the budget, the overview and the retirement tools all start to have something to say.">
+        <EmptyState v-if="!income.length && !expenses.length" title="No income or expenses yet" body="Add a paycheque and a few bills, and the glance pages, the overview and the retirement tools all start to have something to say.">
             <button type="button" class="fin-btn fin-btn-primary" @click="add('income')"><IconPlus :size="16" /> Add income</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="add('expense')"><IconPlus :size="16" /> Add an expense</button>
         </EmptyState>

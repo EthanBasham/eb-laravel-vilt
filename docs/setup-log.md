@@ -6069,3 +6069,27 @@ this is phase 1 + Year).
   no longer listed there; Year at a Glance is where they are found.
 - Nav: "At a glance" added; "Projected vs reality" removed. "Monthly budget" stays until Month at a
   Glance replaces it.
+
+## 2026-12-16 — At a Glance, phase 3: Month at a Glance replaces the Monthly Budget
+
+- **Month at a Glance** (`/finance/glance/{year}/{month}`, `MonthGlanceBoard`, `MonthGlance.vue`):
+  planned (what lands in the month, `Flow::occurrencesIn`) against recorded actuals per flow, a
+  flotilla's loan payments as read-only expense rows, a calendar with each dated landing and the
+  undated money spread per day, a "one-off" button per side (FlowForm opened as one-time, dated in
+  the month — FlowForm gained `frequency`/`startsOn` props), cash on hand, and the month's balance
+  updates (latest marked in use, each expandable, removable without touching balances).
+- **Cash on hand** walks each chosen account a day at a time from an anchor: today's balance for
+  this month and later, the nearest balance-update line for a past month. Flows routed to the
+  account land on their days (an income with paycheck lines by what is left after deductions and
+  taxes), estimated tax payments come out of the profile's `tax_payment_account_id` (recorded
+  payments on their day, what is still due on its due date), transfers on the month's last day
+  (fixed either way; sweeps/top-ups only walking forward). Growth and contributions are ignored.
+  Accounts chosen are kept on the profile (`glance_account_ids`); defaults to cash-type accounts.
+- **Quick balance update moved** from the Fleet page to Month at a Glance
+  (`POST /glance/balance-updates`, `BalanceUpdateController`); Fleet links there instead.
+- **Monthly Budget removed** (`BudgetController`, `BudgetBoard`, `Budget.vue`, `/budget` routes).
+  Actuals are recorded at `PUT /glance/actuals/{flow}` (`ActualController`).
+- **Exact expenses** now record what lands in a month (`Flow::landedIn`, the occurrences summed),
+  not the monthly run rate — an exact yearly bill is recorded whole in its month. `plannedFor()`
+  remains the run rate behind `current_monthly_amount`.
+- GuestFleet maps the profile's glance accounts and tax-payment account after copying holdings.

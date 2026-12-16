@@ -350,11 +350,11 @@ it('updates many balances at once and leaves the rest alone', function () {
     $untouched = Holding::factory()->for($user)->ofType('brokerage')->create(['balance' => 12000]);
 
     $this->actingAs($user)
-        ->put(route('finance.fleet.balances.update'), ['balances' => [
+        ->post(route('finance.balance-updates.store'), ['balances' => [
             ['id' => $savings->id, 'balance' => 5400.5],
             ['id' => $card->id, 'balance' => 0],
         ]])
-        ->assertRedirect(route('finance.fleet'))
+        ->assertRedirect(route('finance.glance'))
         ->assertSessionHas('success', '2 balances updated.');
 
     expect($savings->fresh()->balance)->toBe(5400.5)
@@ -367,11 +367,11 @@ it('updates the accounts inside a retirement account, and lists them for the for
     $plan = Holding::factory()->for($user)->retirement()->create(['balance' => 0]);
     $account = Holding::factory()->inside($plan)->create(['balance' => 1000]);
 
-    $this->actingAs($user)->get(route('finance.fleet'))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page->where("accounts_inside.{$plan->id}.0.id", $account->id));
 
     $this->actingAs($user)
-        ->put(route('finance.fleet.balances.update'), ['balances' => [['id' => $account->id, 'balance' => 1800]]])
+        ->post(route('finance.balance-updates.store'), ['balances' => [['id' => $account->id, 'balance' => 1800]]])
         ->assertSessionHasNoErrors();
 
     expect($account->fresh()->balance)->toBe(1800.0);
@@ -383,7 +383,7 @@ it('refuses a balance it cannot apply, and writes none of the others', function 
     [$id, $balance] = $target($user);
 
     $this->actingAs($user)
-        ->put(route('finance.fleet.balances.update'), ['balances' => [
+        ->post(route('finance.balance-updates.store'), ['balances' => [
             ['id' => $savings->id, 'balance' => 6000],
             ['id' => $id, 'balance' => $balance],
         ]])

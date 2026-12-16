@@ -155,36 +155,35 @@ it('will not change or remove another user\'s flow', function (string $method, s
     ['delete', 'finance.flows.destroy'],
 ]);
 
-// Budget
+// Month at a glance
 
-it('budgets each flow at its monthly amount', function () {
+it('plans each flow in the month at what lands in it', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 5000]);
     Flow::factory()->create(['user_id' => $user->id, 'category' => 'housing', 'amount' => 2000, 'is_essential' => true]);
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 500]);
-    // Not started yet, so not in this month's budget.
+    // Not started yet, so not in this month.
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 900, 'starts_on' => '2040-01-01']);
 
-    $this->actingAs($user)->get(route('finance.budget'))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertOk()
         ->assertInertia(fn ($page) => $page
-            ->component('Budget')
+            ->component('MonthGlance')
             ->where('month', '2026-10')
             ->has('income', 1)
             ->where('totals.planned_income', 5000)
             ->where('totals.planned_expenses', 2500)
-            ->where('totals.planned_net', 2500)
-            ->missing('split'));
+            ->where('totals.planned_net', 2500));
 });
 
-it('lists the budget\'s expenses needs first, then wants, the largest of each first', function () {
+it('lists the month\'s expenses needs first, then wants, the largest of each first', function () {
     $user = User::factory()->create();
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Cinema', 'amount' => 40, 'is_essential' => false]);
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 150, 'is_essential' => true]);
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Travel', 'amount' => 400, 'is_essential' => false]);
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Rent', 'amount' => 2000, 'is_essential' => true]);
 
-    $this->actingAs($user)->get(route('finance.budget'))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
             ->where('expenses.0.name', 'Rent')
             ->where('expenses.1.name', 'Insurance')
@@ -192,24 +191,23 @@ it('lists the budget\'s expenses needs first, then wants, the largest of each fi
             ->where('expenses.3.name', 'Cinema'));
 });
 
-it('shows this month when the month asked for is unreadable', function () {
+it('refuses a month that is not one', function () {
     $this->actingAs(User::factory()->create())
-        ->get(route('finance.budget', ['month' => 'not-a-month']))
-        ->assertOk()
-        ->assertInertia(fn ($page) => $page->where('month', '2026-10'));
+        ->get(route('finance.glance.month', ['year' => 2026, 'month' => 13]))
+        ->assertNotFound();
 });
 
 it('records an actual, overwrites it, and reports the difference', function () {
     $user = User::factory()->create();
     $flow = Flow::factory()->create(['user_id' => $user->id, 'amount' => 400]);
 
-    $this->actingAs($user)->put(route('finance.budget.actual', $flow), ['month' => '2026-10', 'amount' => 999]);
-    $this->actingAs($user)->put(route('finance.budget.actual', $flow), ['month' => '2026-10', 'amount' => 450])->assertSessionHasNoErrors();
+    $this->actingAs($user)->put(route('finance.glance.actual', $flow), ['month' => '2026-10', 'amount' => 999]);
+    $this->actingAs($user)->put(route('finance.glance.actual', $flow), ['month' => '2026-10', 'amount' => 450])->assertSessionHasNoErrors();
 
     expect(Actual::query()->count())->toBe(1);
 
     // Overspent by 50, and for an expense that is bad news: negative.
-    $this->actingAs($user)->get(route('finance.budget', ['month' => '2026-10']))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
             ->where('expenses.0.actual', 450)
             ->where('expenses.0.variance', -50)
@@ -224,10 +222,10 @@ it('clears an actual when sent null, and keeps one sent as zero', function () {
     $user = User::factory()->create();
     $flow = Flow::factory()->create(['user_id' => $user->id]);
 
-    $this->actingAs($user)->put(route('finance.budget.actual', $flow), ['month' => '2026-10', 'amount' => 0]);
+    $this->actingAs($user)->put(route('finance.glance.actual', $flow), ['month' => '2026-10', 'amount' => 0]);
     expect(Actual::query()->sole()->amount)->toBe(0.0);
 
-    $this->actingAs($user)->put(route('finance.budget.actual', $flow), ['month' => '2026-10', 'amount' => null]);
+    $this->actingAs($user)->put(route('finance.glance.actual', $flow), ['month' => '2026-10', 'amount' => null]);
     expect(Actual::query()->count())->toBe(0);
 });
 
@@ -235,7 +233,7 @@ it('will not record an actual against another user\'s flow', function () {
     $flow = Flow::factory()->create();
 
     $this->actingAs(User::factory()->create())
-        ->put(route('finance.budget.actual', $flow), ['month' => '2026-10', 'amount' => 5])
+        ->put(route('finance.glance.actual', $flow), ['month' => '2026-10', 'amount' => 5])
         ->assertNotFound();
 
     expect(Actual::query()->count())->toBe(0);
@@ -302,12 +300,12 @@ it('saves a flow as inflation-adjusted, keeps it so through an edit that leaves 
     $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['is_inflation_adjusted' => 'sometimes']))->assertSessionHasErrors('is_inflation_adjusted');
 });
 
-it('budgets a later year\'s month of an inflation-adjusted flow at the profile\'s inflation', function () {
+it('plans a later year\'s month of an inflation-adjusted flow at the profile\'s inflation', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'inflation_rate' => 5]);
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 1000, 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
 
-    $this->actingAs($user)->get(route('finance.budget', ['month' => '2028-10']))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2028, 'month' => 10]))
         ->assertInertia(fn ($page) => $page->where('totals.planned_expenses', 1102.5));
 });
 

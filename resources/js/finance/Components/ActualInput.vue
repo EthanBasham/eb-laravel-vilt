@@ -3,7 +3,7 @@ import { router } from '@inertiajs/vue3';
 import { IconArrowNarrowRight } from '@tabler/icons-vue';
 
 /**
- * A budget line's actual figure, with a button that fills it in with what
+ * A month's line's actual figure, with a button that fills it in with what
  * was planned.
  *
  * Recording is one small PUT, sent when the field is left (the `change`
@@ -12,13 +12,13 @@ import { IconArrowNarrowRight } from '@tabler/icons-vue';
  * month where the bill really was nothing.
  */
 const props = defineProps({
-    // A budget row: { id, name, planned, actual }.
+    // A month's row: { id, name, planned, actual }.
     row: { type: Object, required: true },
     month: { type: String, required: true },
 });
 
 const record = (amount) => {
-    router.put(`/finance/budget/actuals/${props.row.id}`, { month: props.month, amount }, {
+    router.put(`/finance/glance/actuals/${props.row.id}`, { month: props.month, amount }, {
         preserveScroll: true,
         preserveState: true,
     });

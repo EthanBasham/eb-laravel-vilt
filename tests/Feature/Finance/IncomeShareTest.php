@@ -43,7 +43,7 @@ function sharePayload(Flow $income, array $overrides = []): array
     ];
 }
 
-it('saves an expense as a percentage of an income and budgets it at that share', function () {
+it('saves an expense as a percentage of an income and plans it at that share', function () {
     [$user, $income] = rentedOut(['is_inflation_adjusted' => true]);
 
     $this->actingAs($user)->post(route('finance.flows.store'), sharePayload($income))->assertSessionHasNoErrors();
@@ -59,7 +59,7 @@ it('saves an expense as a percentage of an income and budgets it at that share',
             ->where('cashflow.expenses', 160));
 
     // Two years on, the rent has risen with the profile's 5% inflation, and the fee with it.
-    $this->actingAs($user)->get(route('finance.budget', ['month' => '2028-10']))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2028, 'month' => 10]))
         ->assertInertia(fn ($page) => $page->where('totals.planned_expenses', 176.4));
 });
 

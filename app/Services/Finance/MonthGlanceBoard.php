@@ -1,0 +1,438 @@
+<?php
+
+namespace App\Services\Finance;
+
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use App\Models\Finance\Actual;
+use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\BalanceUpdateLine;
+use App\Models\Finance\Flotilla;
+use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
+use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
+use App\Models\Finance\Transfer;
+use App\Models\User;
+
+/**
+ * Month at a Glance: one month's income and expenses, planned against what
+ * was recorded; a calendar of when each lands; the chosen accounts' cash on
+ * hand day by day; and the month's balance updates.
+ *
+ * Planned is what lands in the month (Flow::occurrencesIn), as on Year at a
+ * Glance — an annual bill in its month, not a twelfth of it every month. A
+ * flotilla's loan payments are expenses here too, as on Income & expenses,
+ * but nothing can be recorded against them.
+ *
+ * Cash on hand walks an account a day at a time from a known balance — today's
+ * for this month and later, the nearest balance update for a month gone by —
+ * through what lands in it:
+ *
+ *  - flows paid into or out of it, an income with a paycheck by what is
+ *    left after its taxes and deductions; money with no day is spread over
+ *    its month;
+ *  - estimated tax payments, when the profile says this account pays them:
+ *    what was recorded on the day it was paid, and what is still due on its
+ *    due date;
+ *  - transfers, which have no day, on the month's last day: a fixed amount
+ *    either way, a sweep out of it down to what it keeps, a top-up into it.
+ *    Walking back from a balance, only fixed amounts can be undone.
+ *
+ * Growth and monthly contributions are left out: for a checking account
+ * they are nothing, and a cash chart is what this is for.
+ */
+class MonthGlanceBoard
+{
+    /** Assets no money is paid into or out of day to day. */
+    private const NOT_CASH_TYPES = ['real_estate', 'vehicle', 'business'];
+
+    public function __construct(
+        private Fleet $fleet,
+        private TaxBoard $taxes,
+    ) {}
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function for(User $user, Carbon $month): array
+    {
+        $month = $month->copy()->startOfMonth();
+        $end = $month->copy()->endOfMonth();
+        $profile = Profile::for($user);
+        $flows = $this->fleet->flows($user);
+        $leaves = $this->fleet->flowLeaves($flows);
+        $holdings = $this->fleet->holdings($user);
+        $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
+        $inflationRate = $profile->inflation_rate;
+        $retirementYear = $profile->retirement_year;
+
+        $leaves->each->recordExactActuals($inflationRate);
+
+        $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
+        $landings = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->occurrencesIn($month, $inflationRate, $retirementYear)]);
+
+        $rows = $leaves->map(function (Flow $flow) use ($landings, $actuals): array {
+            $planned = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
+            $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
+
+            return [
+                'id' => $flow->id,
+                'name' => $flow->name,
+                'direction' => $flow->direction,
+                'category_label' => $flow->category_label,
+                'holding_name' => $flow->holding?->name,
+                'is_essential' => $flow->is_essential,
+                'planned' => $planned,
+                'actual' => $actual,
+                // Positive is good news either way: more in, or less out.
+                'variance' => $actual === null ? null : round($flow->is_income ? $actual - $planned : $planned - $actual, 2),
+                'landings' => array_values(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] !== null)),
+                // What lands on no day of its own, spread over the month.
+                'spread' => round(array_sum(array_column(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] === null), 'amount')), 2),
+                'flow' => $flow->props,
+            ];
+        })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
+
+        $loanRows = $flotillas->filter(fn (Flotilla $flotilla): bool => $flotilla->loan_payments > 0)->map(fn (Flotilla $flotilla): array => [
+            'id' => "loans-{$flotilla->id}",
+            'name' => "{$flotilla->name} loan payments",
+            'direction' => 'expense',
+            'category_label' => 'Loan payments',
+            'holding_name' => null,
+            'is_essential' => true,
+            'planned' => round($flotilla->loan_payments, 2),
+            'actual' => null,
+            'variance' => null,
+            'landings' => [],
+            'spread' => round($flotilla->loan_payments, 2),
+            'flow' => null,
+            // Paid on the loans, not recorded here.
+            'is_loan' => true,
+        ])->values();
+
+        $income = $rows->where('direction', 'income');
+        $expenses = $rows->where('direction', 'expense')->concat($loanRows);
+        $plannedIncome = (float) $income->sum('planned');
+        $plannedExpenses = (float) $expenses->sum('planned');
+        $recordedIncome = $income->whereNotNull('actual');
+        $recordedExpenses = $expenses->whereNotNull('actual');
+
+        // Accounts money can land in: not a house, a car or a business.
+        $leafAccounts = $this->fleet->leaves($holdings)->where('side', 'asset')
+            ->reject(fn (Holding $holding): bool => in_array($holding->type, self::NOT_CASH_TYPES, true))->values();
+        $selected = collect($profile->glance_account_ids ?? [])->intersect($leafAccounts->pluck('id'))->values();
+        // With nothing chosen yet, the cash accounts.
+        $selected = $selected->isEmpty() ? $leafAccounts->where('type', 'cash')->pluck('id')->values() : $selected;
+
+        $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $profile))->values();
+
+        $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereBetween('taken_at', [$month, $end])->inDefaultOrder()->with('lines')->get();
+
+        return [
+            'month' => $month->format('Y-m'),
+            'year' => $month->year,
+            'label' => $month->format('F Y'),
+            'previous' => ['year' => $month->copy()->subMonth()->year, 'month' => $month->copy()->subMonth()->month],
+            'next' => ['year' => $month->copy()->addMonth()->year, 'month' => $month->copy()->addMonth()->month],
+            'is_current' => $month->isSameMonth(now()),
+            'today' => today()->toDateString(),
+            'income' => $income->values()->all(),
+            'expenses' => $expenses->sortBy([['is_essential', 'desc'], ['planned', 'desc'], ['name', 'asc']])->values()->all(),
+            'totals' => [
+                'planned_income' => round($plannedIncome, 2),
+                'planned_expenses' => round($plannedExpenses, 2),
+                'planned_net' => round($plannedIncome - $plannedExpenses, 2),
+                'actual_income' => $recordedIncome->isEmpty() ? null : round((float) $recordedIncome->sum('actual'), 2),
+                'actual_expenses' => $recordedExpenses->isEmpty() ? null : round((float) $recordedExpenses->sum('actual'), 2),
+                'tracked' => $rows->whereNotNull('actual')->count(),
+                'rows' => $rows->count(),
+            ],
+            'calendar' => $this->calendar($month, $rows->concat($loanRows)),
+            'cash' => [
+                'accounts' => $cash->all(),
+                'choices' => $leafAccounts->map(fn (Holding $account): array => ['id' => $account->id, 'name' => $account->full_name, 'type_label' => $account->type_label])->values()->all(),
+                'selected' => $selected->all(),
+                'tax_payment_account_id' => $profile->tax_payment_account_id,
+            ],
+            // The month's updates, latest last: the latest is the month's net worth.
+            'balance_updates' => $updates->map(fn (BalanceUpdate $update): array => [
+                ...$update->props,
+                'is_used' => $update->is($updates->last()),
+                'lines' => $update->lines->map(fn (BalanceUpdateLine $line): array => $line->only(['name', 'side', 'balance', 'is_changed']))->values()->all(),
+            ])->reverse()->values()->all(),
+            'balance_sides' => $this->balanceSides($holdings),
+            'accounts_inside' => $holdings->filter->is_compound
+                ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map->props->values()]),
+            // What the flow form offers as "belongs to".
+            'holdings' => $this->fleet->flowOwners($user),
+        ];
+    }
+
+    /**
+     * Each day of the month with what lands on it, and the money with no day
+     * spread evenly across them all.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return array{days: list<array<string, mixed>>, spread: list<array<string, mixed>>}
+     */
+    private function calendar(Carbon $month, Collection $rows): array
+    {
+        $days = $month->daysInMonth;
+        $spread = $rows->filter(fn (array $row): bool => $row['spread'] > 0)
+            ->map(fn (array $row): array => ['name' => $row['name'], 'direction' => $row['direction'], 'amount' => $row['spread'], 'per_day' => round($row['spread'] / $days, 2)])
+            ->values();
+        $perDay = fn (string $direction): float => (float) $spread->where('direction', $direction)->sum('amount') / $days;
+
+        return [
+            'days' => collect(range(1, $days))->map(function (int $day) use ($month, $rows, $perDay): array {
+                $date = $month->copy()->day($day)->toDateString();
+                $landings = $rows->flatMap(fn (array $row): array => collect($row['landings'])
+                    ->where('on', $date)
+                    ->map(fn (array $landing): array => ['name' => $row['name'], 'direction' => $row['direction'], 'amount' => round($landing['amount'], 2)])
+                    ->all())->values();
+                $in = (float) $landings->where('direction', 'income')->sum('amount') + $perDay('income');
+                $out = (float) $landings->where('direction', 'expense')->sum('amount') + $perDay('expense');
+
+                return ['date' => $date, 'landings' => $landings->all(), 'income' => round($in, 2), 'expenses' => round($out, 2), 'net' => round($in - $out, 2)];
+            })->all(),
+            'spread' => $spread->all(),
+        ];
+    }
+
+    /**
+     * One account's balance at the end of each day of the month, walked from
+     * the nearest balance known.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @return array<string, mixed>
+     */
+    private function cashOnHand(User $user, Holding $account, Carbon $month, Collection $leaves, Profile $profile): array
+    {
+        $end = $month->copy()->endOfMonth()->startOfDay();
+        [$anchorOn, $anchorBalance, $anchorLabel] = $this->anchor($user, $account, $month);
+
+        $from = $anchorOn->lt($month) ? $anchorOn->copy() : $month->copy();
+        $to = $anchorOn->gt($end) ? $anchorOn->copy() : $end->copy();
+        $changes = $this->dailyChanges($user, $account, $from, $to, $leaves, $profile);
+        $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()
+            ->where(fn ($query) => $query->where('from_holding_id', $account->id)->orWhere('to_holding_id', $account->id))->get();
+
+        // The balance at the start of each day, from the anchor both ways.
+        $opening = [$anchorOn->toDateString() => $anchorBalance];
+
+        for ($day = $anchorOn->copy(); $day->lt($to); $day->addDay()) {
+            $close = $opening[$day->toDateString()] + ($changes[$day->toDateString()] ?? 0.0);
+
+            if ($day->isLastOfMonth()) {
+                $close += $this->transfersAt($transfers, $account, $close, walkingBack: false);
+            }
+
+            $opening[$day->copy()->addDay()->toDateString()] = $close;
+        }
+
+        for ($day = $anchorOn->copy()->subDay(); $day->gte($from); $day->subDay()) {
+            $next = $opening[$day->copy()->addDay()->toDateString()];
+            $undo = $day->isLastOfMonth() ? $this->transfersAt($transfers, $account, $next, walkingBack: true) : 0.0;
+
+            $opening[$day->toDateString()] = $next - $undo - ($changes[$day->toDateString()] ?? 0.0);
+        }
+
+        $series = collect(range(1, $month->daysInMonth))->map(function (int $dayOfMonth) use ($month, $opening, $changes, $transfers, $account): array {
+            $day = $month->copy()->day($dayOfMonth);
+            $close = $opening[$day->toDateString()] + ($changes[$day->toDateString()] ?? 0.0);
+
+            if ($day->isLastOfMonth()) {
+                $close += $this->transfersAt($transfers, $account, $close, walkingBack: false);
+            }
+
+            return ['date' => $day->toDateString(), 'balance' => round($close, 2)];
+        });
+
+        $low = $series->sortBy('balance')->first();
+        $high = $series->sortByDesc('balance')->first();
+
+        return [
+            'id' => $account->id,
+            'name' => $account->full_name,
+            'from' => $anchorLabel,
+            'opening' => round($opening[$month->toDateString()], 2),
+            'closing' => $series->last()['balance'],
+            'low' => $low,
+            'high' => $high,
+            'swing' => round($high['balance'] - $low['balance'], 2),
+            'series' => $series->all(),
+        ];
+    }
+
+    /**
+     * The balance a walk starts from, as [day, balance at its start, words]:
+     * today's for this month or a later one, otherwise the balance update
+     * nearest the month (the last before its end, or failing that the first
+     * after), and today's when there is none.
+     *
+     * @return array{0: Carbon, 1: float, 2: string}
+     */
+    private function anchor(User $user, Holding $account, Carbon $month): array
+    {
+        $today = today();
+
+        if ($month->copy()->endOfMonth()->gte($today)) {
+            return [$today, $account->value, 'today\'s balance'];
+        }
+
+        $lines = BalanceUpdateLine::query()->where('holding_id', $account->id)
+            ->whereHas('balanceUpdate', fn ($query) => $query->onlyOwnedBy($user))
+            ->with('balanceUpdate')->get()
+            ->sortBy(fn (BalanceUpdateLine $line): string => $line->balanceUpdate->taken_at->toDateTimeString());
+
+        $line = $lines->filter(fn (BalanceUpdateLine $line): bool => $line->balanceUpdate->taken_at->lte($month->copy()->endOfMonth()))->last()
+            ?? $lines->first();
+
+        if ($line === null) {
+            return [$today, $account->value, 'today\'s balance'];
+        }
+
+        $on = $line->balanceUpdate->taken_at->copy()->startOfDay();
+
+        return [$on, $line->balance, 'the balance update of '.$on->format('M j, Y')];
+    }
+
+    /**
+     * What lands in or leaves the account each day from one date to another,
+     * keyed "Y-m-d". Money with no day is spread over its month.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @return array<string, float>
+     */
+    private function dailyChanges(User $user, Holding $account, Carbon $from, Carbon $to, Collection $leaves, Profile $profile): array
+    {
+        $changes = [];
+        $add = function (string $date, float $amount) use (&$changes): void {
+            $changes[$date] = ($changes[$date] ?? 0.0) + $amount;
+        };
+
+        $routed = $leaves->where('account_id', $account->id);
+
+        for ($month = $from->copy()->startOfMonth(); $month->lte($to); $month->addMonth()) {
+            foreach ($routed as $flow) {
+                $sign = $flow->is_income ? $this->landsShare($flow) : -1.0;
+
+                foreach ($flow->occurrencesIn($month, $profile->inflation_rate, $profile->retirement_year) as $landing) {
+                    if ($landing['on'] !== null) {
+                        $add($landing['on'], $sign * $landing['amount']);
+
+                        continue;
+                    }
+
+                    foreach (range(1, $month->daysInMonth) as $day) {
+                        $add($month->copy()->day($day)->toDateString(), $sign * $landing['amount'] / $month->daysInMonth);
+                    }
+                }
+            }
+        }
+
+        if ($profile->tax_payment_account_id === $account->id) {
+            foreach ($this->taxPayments($user, $from, $to) as $date => $amount) {
+                $add($date, -$amount);
+            }
+        }
+
+        return $changes;
+    }
+
+    /**
+     * The share of an income that reaches the bank: what its paycheck leaves
+     * after taxes and deductions, or all of it without one.
+     */
+    private function landsShare(Flow $flow): float
+    {
+        if (! $flow->has_paycheck || $flow->paycheckLines->isEmpty() || $flow->annual_amount <= 0) {
+            return 1.0;
+        }
+
+        $withheld = (float) $flow->paycheckLines->whereIn('section', ['deduction', 'tax'])
+            ->each(fn (PaycheckLine $line) => $line->setRelation('flow', $flow))
+            ->sum(fn (PaycheckLine $line): float => $line->annual_amount);
+
+        return max(0.0, 1 - $withheld / $flow->annual_amount);
+    }
+
+    /**
+     * Estimated tax paid out between two dates, by day: what was recorded,
+     * on the day it was paid, and from today on what the schedule still has
+     * due on its due date.
+     *
+     * @return array<string, float>
+     */
+    private function taxPayments(User $user, Carbon $from, Carbon $to): array
+    {
+        $paid = TaxPayment::query()->onlyOwnedBy($user)->whereBetween('paid_on', [$from, $to])->get()
+            ->groupBy(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())
+            ->map(fn (Collection $onDay): float => (float) $onDay->sum('amount'));
+
+        $due = collect($this->taxes->for($user)['schedule'])
+            ->filter(fn (array $payment): bool => Carbon::parse($payment['due_on'])->between($from->copy()->max(today()), $to))
+            ->mapWithKeys(fn (array $payment): array => [$payment['due_on'] => max(0.0, $payment['federal']['due'] - $payment['federal']['paid'])
+                + max(0.0, $payment['state_local']['due'] - $payment['state_local']['paid'])]);
+
+        $days = $paid->all();
+
+        foreach ($due as $date => $amount) {
+            $days[$date] = ($days[$date] ?? 0.0) + $amount;
+        }
+
+        return $days;
+    }
+
+    /**
+     * What the account's transfers move at a month's end: positive in,
+     * negative out. Walking back from a known balance only a fixed amount
+     * can be undone; a sweep or top-up depends on the balance it ran on.
+     *
+     * @param  Collection<int, Transfer>  $transfers
+     */
+    private function transfersAt(Collection $transfers, Holding $account, float $balance, bool $walkingBack): float
+    {
+        $moved = 0.0;
+
+        foreach ($transfers as $transfer) {
+            $isOut = $transfer->from_holding_id === $account->id;
+
+            $amount = match (true) {
+                $transfer->kind === 'fixed' => $transfer->amount ?? 0.0,
+                $walkingBack => 0.0,
+                $transfer->kind === 'sweep' && $isOut => max(0.0, $balance + $moved - $transfer->keep_balance),
+                $transfer->kind === 'top_up' && ! $isOut => max(0.0, $transfer->keep_balance - ($balance + $moved)),
+                default => 0.0,
+            };
+
+            if ($transfer->kind !== 'fixed' && $transfer->amount !== null) {
+                $amount = min($amount, $transfer->amount);
+            }
+
+            $moved += $isOut ? -$amount : $amount;
+        }
+
+        return $moved;
+    }
+
+    /**
+     * The quick balance update's sides: every top-level holding, a
+     * flotilla's included, grouped as the Fleet page groups them.
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @return list<array<string, mixed>>
+     */
+    private function balanceSides(Collection $holdings): array
+    {
+        return collect(['asset' => 'Assets', 'liability' => 'Liabilities'])->map(fn (string $title, string $side): array => [
+            'key' => $side,
+            'title' => $title,
+            'empty' => $side === 'asset' ? 'No assets yet.' : 'No debts recorded.',
+            'groups' => $holdings->where('side', $side)->groupBy(fn (Holding $holding): string => $holding->group)
+                ->map(fn (Collection $group): array => $group->map->props->values()->all())->all(),
+        ])->values()->all();
+    }
+}

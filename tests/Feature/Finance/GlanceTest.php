@@ -3,11 +3,15 @@
 use Illuminate\Support\Carbon;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookHolding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
+use App\Models\Finance\Transfer;
 use App\Models\User;
 use App\Services\Finance\FleetLedger;
 
@@ -37,7 +41,9 @@ it('lands each flow on the days its schedule gives, and spreads what has no day'
     'annual in its month, on its day' => [['frequency' => 'annual', 'schedule' => ['month' => 10, 'day' => 20]], [['on' => '2026-10-20', 'amount' => 100.0]]],
     'annual in another month' => [['frequency' => 'annual', 'schedule' => ['month' => 4]], []],
     'annual with no month, a twelfth' => [['frequency' => 'annual', 'schedule' => null], [['on' => null, 'amount' => 100 / 12]]],
-    'quarterly in one of its months' => [['frequency' => 'quarterly', 'schedule' => ['months' => [1, 4, 7, 10]]], [['on' => null, 'amount' => 100.0]]],
+    'quarterly expense in one of its months, spread' => [['frequency' => 'quarterly', 'schedule' => ['months' => [1, 4, 7, 10]]], [['on' => null, 'amount' => 100.0]]],
+    'quarterly income on its month\'s last day' => [['direction' => 'income', 'category' => 'contract', 'frequency' => 'quarterly', 'schedule' => ['months' => [1, 4, 7, 10]]], [['on' => '2026-10-31', 'amount' => 100.0]]],
+    'annual income with no day, on its month\'s last day' => [['direction' => 'income', 'category' => 'contract', 'frequency' => 'annual', 'schedule' => ['month' => 10]], [['on' => '2026-10-31', 'amount' => 100.0]]],
     'quarterly out of its months' => [['frequency' => 'quarterly', 'schedule' => ['months' => [3, 6, 9, 12]]], []],
     'one-time on its date' => [['frequency' => 'once', 'starts_on' => '2026-10-07'], [['on' => '2026-10-07', 'amount' => 100.0]]],
     'weekly, only from its start' => [['frequency' => 'weekly', 'schedule' => ['weekday' => 5], 'starts_on' => '2026-10-20'], [['on' => '2026-10-23', 'amount' => 100.0], ['on' => '2026-10-30', 'amount' => 100.0]]],
@@ -72,7 +78,7 @@ it('keeps each quick balance update with every account\'s balance and the net wo
     $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
     $card = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Card', 'balance' => 300, 'annual_rate' => 0]);
 
-    $this->actingAs($user)->put(route('finance.fleet.balances.update'), ['balances' => [['id' => $checking->id, 'balance' => 2500]]])
+    $this->actingAs($user)->post(route('finance.balance-updates.store'), ['balances' => [['id' => $checking->id, 'balance' => 2500]]])
         ->assertSessionHas('success', '1 balance updated.');
 
     $update = BalanceUpdate::query()->onlyOwnedBy($user)->sole();
@@ -216,4 +222,120 @@ it('leaves past one-time amounts and ended flows off income & expenses', functio
         ->assertInertia(fn ($page) => $page
             ->where('income', fn ($income) => collect($income)->pluck('name')->all() === ['Next bonus'])
             ->where('expenses', fn ($expenses) => collect($expenses)->pluck('name')->all() === ['Netflix']));
+});
+
+// Month at a glance
+
+/**
+ * @return array<string, mixed>
+ */
+function monthPage(User $user, int $year = 2026, int $month = 10): array
+{
+    return test()->actingAs($user)->get(route('finance.glance.month', ['year' => $year, 'month' => $month]))->assertOk()->inertiaProps();
+}
+
+it('puts each amount on its day in the calendar and spreads the rest', function () {
+    $user = User::factory()->create();
+    Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Pay', 'amount' => 2000, 'frequency' => 'semimonthly', 'schedule' => ['days' => [1, 15]], 'taxation' => null]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Groceries', 'amount' => 620, 'frequency' => 'monthly', 'schedule' => null]);
+
+    $page = monthPage($user);
+    $days = collect($page['calendar']['days'])->keyBy('date');
+
+    expect($page['calendar']['spread'])->toEqual([['name' => 'Groceries', 'direction' => 'expense', 'amount' => 620.0, 'per_day' => 20.0]])
+        ->and($days['2026-10-15']['landings'])->toEqual([['name' => 'Pay', 'direction' => 'income', 'amount' => 2000.0]])
+        ->and($days['2026-10-15']['net'])->toEqual(1980)
+        ->and($days['2026-10-16']['net'])->toEqual(-20)
+        ->and($page['income'][0]['landings'])->toHaveCount(2);
+});
+
+it('lists a flotilla\'s loan payments with the month\'s expenses, with nothing to record against them', function () {
+    $user = User::factory()->create();
+    $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => 'Duplex']);
+    Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'balance' => 100000, 'monthly_contribution' => 900]);
+
+    expect(collect(monthPage($user)['expenses'])->firstWhere('id', "loans-{$flotilla->id}"))
+        ->toMatchArray(['name' => 'Duplex loan payments', 'planned' => 900.0, 'is_loan' => true, 'flow' => null]);
+});
+
+it('follows a cash account through the month from today\'s balance', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
+    $pay = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly', 'schedule' => ['day' => 20], 'account_id' => $checking->id]);
+    PaycheckLine::factory()->on($pay, 'federal_withholding')->create(['basis' => 'per_paycheck', 'amount' => 600]);
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 1500, 'frequency' => 'monthly', 'schedule' => ['day' => 5], 'account_id' => $checking->id]);
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id, 'name' => 'Savings', 'balance' => 0]);
+    Transfer::factory()->create(['user_id' => $user->id, 'from_holding_id' => $checking->id, 'to_holding_id' => Holding::query()->where('name', 'Savings')->value('id'), 'kind' => 'fixed', 'amount' => 200]);
+
+    [$account] = monthPage($user)['cash']['accounts'];
+    $balances = collect($account['series'])->pluck('balance', 'date');
+
+    // Today (the 15th) is 1,000; the rent on the 5th was already paid.
+    expect($account['from'])->toBe('today\'s balance')
+        ->and($balances['2026-10-04'])->toEqual(2500)
+        ->and($balances['2026-10-05'])->toEqual(1000)
+        ->and($balances['2026-10-20'])->toEqual(3400)
+        ->and($balances['2026-10-31'])->toEqual(3200)
+        ->and($account['low'])->toEqual(['date' => '2026-10-05', 'balance' => 1000])
+        ->and($account['swing'])->toEqual(2400);
+});
+
+it('walks a month gone by from its balance update', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 9999, 'annual_rate' => 0]);
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 100, 'frequency' => 'monthly', 'schedule' => ['day' => 10], 'account_id' => $checking->id]);
+    $update = BalanceUpdate::factory()->for($user)->at('2026-08-20 10:00:00', 500)->create();
+    $update->lines()->create(['holding_id' => $checking->id, 'name' => 'Checking', 'side' => 'asset', 'balance' => 500]);
+
+    [$account] = monthPage($user, 2026, 8)['cash']['accounts'];
+
+    expect($account['from'])->toBe('the balance update of Aug 20, 2026')
+        ->and($account['opening'])->toEqual(600)
+        ->and($account['closing'])->toEqual(500);
+});
+
+it('takes the estimated tax payments out of the account chosen to pay them', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0]);
+    Flow::factory()->income('contract')->create(['user_id' => $user->id, 'amount' => 100000, 'frequency' => 'annual']);
+    TaxPayment::factory()->for($user)->create(['quarter' => 3, 'paid_on' => '2026-09-10', 'amount' => 700]);
+
+    $this->actingAs($user)->put(route('finance.glance.settings.update'), ['account_ids' => [$checking->id], 'tax_payment_account_id' => $checking->id])->assertSessionHasNoErrors();
+
+    [$september] = monthPage($user, 2026, 9)['cash']['accounts'];
+    $balances = collect($september['series'])->pluck('balance', 'date');
+
+    expect($balances['2026-09-09'] - $balances['2026-09-10'])->toEqual(700);
+});
+
+it('saves which accounts the cash chart follows, only the user\'s own assets', function () {
+    $user = User::factory()->create();
+    $savings = Holding::factory()->ofType('savings')->create(['user_id' => $user->id]);
+    $card = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->put(route('finance.glance.settings.update'), ['account_ids' => [$savings->id], 'tax_payment_account_id' => null])->assertSessionHasNoErrors();
+    expect(Profile::query()->onlyOwnedBy($user)->sole()->glance_account_ids)->toBe([$savings->id])
+        ->and(monthPage($user)['cash']['selected'])->toBe([$savings->id]);
+
+    $this->actingAs($user)->put(route('finance.glance.settings.update'), ['account_ids' => [$card->id, Holding::factory()->create()->id], 'tax_payment_account_id' => $card->id])
+        ->assertSessionHasErrors(['account_ids.0', 'account_ids.1', 'tax_payment_account_id']);
+});
+
+it('lists the month\'s balance updates, the latest in use, and removes one without touching the balances', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 800]);
+    $first = BalanceUpdate::factory()->for($user)->at('2026-10-02 09:00:00', 700)->create();
+    $latest = BalanceUpdate::factory()->for($user)->at('2026-10-12 09:00:00', 800)->create();
+    BalanceUpdate::factory()->for($user)->at('2026-09-30 09:00:00', 600)->create();
+
+    $updates = monthPage($user)['balance_updates'];
+
+    expect(array_column($updates, 'id'))->toBe([$latest->id, $first->id])
+        ->and(array_column($updates, 'is_used'))->toBe([true, false]);
+
+    $this->actingAs(User::factory()->create())->delete(route('finance.balance-updates.destroy', $first))->assertNotFound();
+    $this->actingAs($user)->delete(route('finance.balance-updates.destroy', $first))->assertRedirect();
+
+    expect($first->fresh())->toBeNull()
+        ->and($checking->fresh()->balance)->toEqual(800);
 });

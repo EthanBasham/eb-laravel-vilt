@@ -50,6 +50,7 @@ class GuestFleet
             $armadas = $this->copyArmadas($source, $guest);
             $flotillas = $this->copyFlotillas($source, $guest, $armadas);
             $holdings = $this->copyHoldings($source, $guest, $armadas, $flotillas);
+            $this->copyProfileAccounts($source, $guest, $holdings);
             $this->copyPositions($holdings);
             $flows = $this->copyFlows($source, $guest, $holdings, $armadas);
             $this->copyActuals($source, $guest, $flows);
@@ -78,6 +79,27 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'ss_monthly_benefit' => $this->money($row['ss_monthly_benefit']),
                 'spouse_ss_monthly_benefit' => $this->money($row['spouse_ss_monthly_benefit']),
+                // Holdings come later; copyProfileAccounts() points these at the guest's.
+                'glance_account_ids' => null,
+                'tax_payment_account_id' => null,
+            ]);
+        }
+    }
+
+    /**
+     * The profile's choices of account, once the guest has its own copies.
+     *
+     * @param  array<int, int>  $holdings
+     */
+    private function copyProfileAccounts(User $source, User $guest, array $holdings): void
+    {
+        foreach ($this->rowsOf('fin_profiles', 'user_id', [$source->id]) as $row) {
+            $accounts = collect((array) json_decode($row['glance_account_ids'] ?? '[]', true))
+                ->map(fn (mixed $id): ?int => $holdings[$id] ?? null)->filter()->values()->all();
+
+            DB::table('fin_profiles')->where('user_id', $guest->id)->update([
+                'glance_account_ids' => $accounts ? json_encode($accounts) : null,
+                'tax_payment_account_id' => $this->mapped($holdings, $row['tax_payment_account_id']),
             ]);
         }
     }

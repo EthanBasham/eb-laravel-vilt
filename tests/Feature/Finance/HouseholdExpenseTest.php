@@ -161,15 +161,14 @@ it('gives no shares when nothing is left to spend', function () {
             ->where('split.2.amount', -500));
 });
 
-it('lists a household expense\'s items among the budget\'s expenses, with their actuals', function () {
+it('lists a household expense\'s items among the month\'s expenses, with their actuals', function () {
     $user = User::factory()->create();
     $household = household($user, ['Groceries' => 800, 'Utilities' => 300]);
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix', 'amount' => 20]);
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $household->children->first()->id, 'month' => '2026-10-01', 'amount' => 900]);
 
-    $this->actingAs($user)->get(route('finance.budget'))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->missing('households')
             ->has('expenses', 3)
             ->where('expenses.0.name', 'Groceries')
             ->where('expenses.0.variance', -100)

@@ -198,7 +198,7 @@ class Flow extends OwnedModel
     }
 
     /**
-     * What the budget plans for this flow in one month: its monthly run rate
+     * This flow's run rate in one month, as Income & expenses counts it: its monthly amount
      * while the flow is active — grown at its own rate (or `$inflationRate`,
      * if it follows inflation) for a month in a later year, as amountInYear()
      * grows the year — the whole amount in the month a one-time flow lands,
@@ -240,9 +240,11 @@ class Flow extends OwnedModel
      * - Weekly flows land on their weekday, biweekly ones every fourteen days
      *   from their payday; without one, the month's share is spread.
      * - Semimonthly and monthly flows land on their days, spread without.
-     * - A quarterly flow lands in its four months, spread over each (it has
-     *   no day); an annual one in its month, on its day if it has one, and
-     *   with no month set a twelfth is spread over every month.
+     * - A quarterly flow lands in its four months (it has no day): an income
+     *   on the month's last day, an expense spread over it. An annual one
+     *   lands in its month, on its day if it has one and otherwise as a
+     *   quarterly one does; with no month set a twelfth is spread over every
+     *   month.
      * - Hourly pay is spread. A one-time flow lands whole on its date.
      *
      * Amounts grow as plannedFor() grows them; a flow lands only between its
@@ -307,16 +309,29 @@ class Flow extends OwnedModel
                 ->values()->all();
         }
 
+        // Quarterly or yearly income with no day of its own is paid when the
+        // period closes: on the last day of its month.
+        $inMonth = fn (float $amount): array => $this->is_income ? [['on' => $end->toDateString(), 'amount' => $amount]] : $spread($amount);
+
         return match ($this->frequency) {
-            'quarterly' => in_array($start->month, $schedule['months'] ?? self::DEFAULT_QUARTER_MONTHS, true) ? $spread($each) : [],
+            'quarterly' => in_array($start->month, $schedule['months'] ?? self::DEFAULT_QUARTER_MONTHS, true) ? $inMonth($each) : [],
             'annual' => match (true) {
                 ! isset($schedule['month']) => $spread($each / 12),
                 $schedule['month'] !== $start->month => [],
                 isset($schedule['day']) => [['on' => $onDay($schedule['day'])->toDateString(), 'amount' => $each]],
-                default => $spread($each),
+                default => $inMonth($each),
             },
             default => $spread($this->monthly_amount * $growth),
         };
+    }
+
+    /**
+     * All that lands in one month — occurrencesIn() added up: what Month at
+     * a Glance plans for it, and what an exact expense records.
+     */
+    public function landedIn(CarbonInterface $month, ?float $inflationRate = null): float
+    {
+        return array_sum(array_column($this->occurrencesIn($month, $inflationRate), 'amount'));
     }
 
     /**
@@ -349,14 +364,14 @@ class Flow extends OwnedModel
         $this->recordExactActuals($inflationRate);
 
         $month = now()->startOfMonth();
-        $wasPlanned = round($this->plannedFor($month, $inflationRate), 2);
+        $wasPlanned = round($this->landedIn($month, $inflationRate), 2);
 
         $this->update($attributes);
 
         $current = $this->actuals()->whereDate('month', $month)->first();
 
         if ($this->is_exact && $current && abs($current->amount - $wasPlanned) < 0.005) {
-            Actual::record($this, $month, round($this->plannedFor($month, $inflationRate), 2));
+            Actual::record($this, $month, round($this->landedIn($month, $inflationRate), 2));
         }
 
         $this->recordExactActuals($inflationRate);
@@ -391,7 +406,7 @@ class Flow extends OwnedModel
         $recorded = $this->actuals()->pluck('month')->map(fn (CarbonInterface $month): string => $month->format('Y-m'));
 
         for ($month = $this->exact_from->copy()->startOfMonth(); $month <= now(); $month->addMonth()) {
-            $planned = round($this->plannedFor($month, $inflationRate), 2);
+            $planned = round($this->landedIn($month, $inflationRate), 2);
 
             if ($planned != 0.0 && ! $recorded->contains($month->format('Y-m'))) {
                 Actual::record($this, $month->copy(), $planned);

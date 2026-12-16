@@ -20,7 +20,7 @@ use App\Models\User;
  * @property-read ?string $state_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate'])]
+#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate', 'glance_account_ids', 'tax_payment_account_id'])]
 class Profile extends OwnedModel
 {
     protected $table = 'fin_profiles';
@@ -70,6 +70,8 @@ class Profile extends OwnedModel
             'conversion_growth_rate' => 'float',
             'withdrawal_inflation_rate' => 'float',
             'withdrawal_growth_rate' => 'float',
+            'glance_account_ids' => 'array',
+            'tax_payment_account_id' => 'integer',
         ];
     }
 
