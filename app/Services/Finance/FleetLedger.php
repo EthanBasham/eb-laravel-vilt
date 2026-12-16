@@ -45,9 +45,10 @@ class FleetLedger
      * @param  array<int, array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}>  $settings  An outlook's say, keyed by holding id.
      * @param  array<int, float>  $taxRates  The share of a taxed income lost to tax in each year, 0–1.
      * @param  int|null  $retirementYear  Contributions to assets stop from this year.
-     * @return array{opening: array{assets: float, liabilities: float, net_worth: float}, holdings: array<int, list<array<string, float|int|bool>>>, totals: list<array{year: int, assets: float, liabilities: float, net_worth: float, unfunded: float}>}
+     * @param  int  $fromMonth  The month of the first year the walk starts in. 1, the default, counts the whole of it, as the yearly tools do; the glance pages start at the current month, so the months line up with the calendar. A year's flows still land a twelfth a month.
+     * @return array{opening: array{assets: float, liabilities: float, net_worth: float}, holdings: array<int, list<array<string, float|int|bool>>>, totals: list<array{year: int, assets: float, liabilities: float, net_worth: float, unfunded: float}>, months: array<string, array{assets: float, liabilities: float, net_worth: float}>}
      */
-    public function run(Collection $holdings, array $years, array $routed = [], ?Collection $transfers = null, array $settings = [], array $taxRates = [], ?int $retirementYear = null): array
+    public function run(Collection $holdings, array $years, array $routed = [], ?Collection $transfers = null, array $settings = [], array $taxRates = [], ?int $retirementYear = null, int $fromMonth = 1): array
     {
         $values = [];
         $isAsset = [];
@@ -77,8 +78,10 @@ class FleetLedger
             && $transfer->from_holding_id !== $transfer->to_holding_id)->values();
 
         $totals = [];
+        // Each month's end, keyed "Y-m". A year-end pin lands on December's.
+        $months = [];
 
-        foreach ($years as $year) {
+        foreach ($years as $index => $year) {
             $isRetired = $retirementYear !== null && $year >= $retirementYear;
             $taxRate = min(1.0, max(0.0, $taxRates[$year] ?? 0.0));
 
@@ -88,7 +91,7 @@ class FleetLedger
                 $current[$id] = ['year' => $year, 'start' => $value, 'growth' => 0.0, 'contributions' => 0.0, 'deposits' => 0.0, 'withdrawals' => 0.0, 'transfers_in' => 0.0, 'transfers_out' => 0.0, 'unfunded' => 0.0, 'adjustment' => 0.0, 'is_pinned' => false];
             }
 
-            for ($month = 1; $month <= 12; $month++) {
+            for ($month = $index === 0 ? $fromMonth : 1; $month <= 12; $month++) {
                 foreach ($values as $id => $value) {
                     $earned = $value * $growth[$id];
 
@@ -153,6 +156,8 @@ class FleetLedger
                     $current[$from]['transfers_out'] += $moved;
                     $current[$to]['transfers_in'] += $moved;
                 }
+
+                $months[sprintf('%d-%02d', $year, $month)] = $this->sides($values, $isAsset);
             }
 
             foreach ($values as $id => $value) {
@@ -171,9 +176,10 @@ class FleetLedger
             }
 
             $totals[] = ['year' => $year, ...$this->sides($values, $isAsset), 'unfunded' => array_sum(array_column($current, 'unfunded'))];
+            $months[sprintf('%d-12', $year)] = $this->sides($values, $isAsset);
         }
 
-        return ['opening' => $opening, 'holdings' => $rows, 'totals' => $totals];
+        return ['opening' => $opening, 'holdings' => $rows, 'totals' => $totals, 'months' => $months];
     }
 
     /**

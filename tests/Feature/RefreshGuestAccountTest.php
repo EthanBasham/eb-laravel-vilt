@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Hash;
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
@@ -193,6 +194,25 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->name->toBe('Real Bank brokerage')
         ->balance->toEqual(1000)
         ->and(Holding::query()->onlyOwnedBy($owner)->count())->toBe(4);
+});
+
+it('copies balance updates with each account\'s balance under the guest\'s own names', function () {
+    $owner = guestSource();
+    $fleet = ownerFleet($owner);
+    $update = BalanceUpdate::factory()->for($owner)->create(['net_worth' => 1000, 'assets' => 1000, 'liabilities' => 0, 'projection' => ['2026-11' => 1000], 'note' => 'After payday']);
+    $update->lines()->create(['holding_id' => $fleet['inside']->id, 'name' => 'Real Bank brokerage', 'side' => 'asset', 'balance' => 1000]);
+    $update->lines()->create(['holding_id' => null, 'name' => 'Closed Real Bank card', 'side' => 'liability', 'balance' => 10]);
+
+    $this->artisan('guest:refresh');
+
+    $copy = BalanceUpdate::query()->onlyOwnedBy(guestUser())->sole();
+    $brokerage = Holding::query()->onlyOwnedBy(guestUser())->where('type', 'brokerage')->sole();
+
+    expect($copy)->net_worth->toEqual(1500)->note->toBeNull()->projection->toEqual(['2026-11' => 1500])
+        ->and($copy->lines()->orderBy('id')->get()->map->only(['holding_id', 'name', 'balance'])->all())->toEqual([
+            ['holding_id' => $brokerage->id, 'name' => $brokerage->name, 'balance' => 1500.0],
+            ['holding_id' => null, 'name' => 'Account', 'balance' => 15.0],
+        ]);
 });
 
 it('copies the Monte Carlo settings without the owner\'s stored results', function () {

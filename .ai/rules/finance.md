@@ -6,6 +6,7 @@ paths:
   - 'app/Services/Finance/{AccountProjectorBoard,ContributionLimits,AccountProjectionCsv}.php'
   - app/Services/Finance/CashflowBoard.php
   - app/Services/Finance/HouseholdBoard.php
+  - 'app/Services/Finance/{YearGlanceBoard,BalanceRecorder,FleetLedger,OutlookBoard}.php'
 ---
 
 # Finance
@@ -48,3 +49,6 @@ IncomeShift moves part of an income's gross pay from one tax year to another. It
 
 ## Household 50/30/20 is a share of what the household has to spend
 HouseholdBoard's split base = income − monthlyRunRateTax − rental property costs (expenses on a property_key that has a rental income, plus that rental flotilla's loan payments). A non-rental flotilla's loan payments are needs. Other standalone expenses stay in needs/wants by their mark (user's choice, for now). Paycheck deductions into an account (config account key) are savings, left in "left to save"; other deductions are needs. Shares are null when the base is ≤ 0. "Planned spending" charts needs + wants only. Figures are current_monthly_amount, matching Income & expenses.
+
+## Glance pages: dated landings, balance updates as the net-worth record
+Glance views count a flow when it lands (Flow::occurrencesIn: dated by schedule, on=null = spread over the month), not plannedFor's monthly run rate. Net worth history is fin_balance_updates (BalanceRecorder::record is the only writer that also sets holding balances); the latest update in a month is that month's actual, and each keeps 24 months of projection ("Y-m") that later months are measured against. fin_snapshots/Reality are gone — don't reintroduce them. FleetLedger fromMonth defaults to 1 so yearly tools are unchanged; only OutlookBoard::monthlyNetWorth starts at the current month. Income & expenses hides Flow::is_past flows; they are reached from Year at a Glance.

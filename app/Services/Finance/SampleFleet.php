@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Armada;
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
@@ -12,7 +13,6 @@ use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Snapshot;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
@@ -34,7 +34,7 @@ use App\Models\User;
  */
 class SampleFleet
 {
-    public function __construct(private RealityBoard $reality) {}
+    public function __construct(private BalanceRecorder $balances) {}
 
     /**
      * Whether the user has anything in the sub-project at all.
@@ -213,36 +213,42 @@ class SampleFleet
             ConversionStrategy::query()->onlyOwnedBy($user)->delete();
             MonteCarloRun::query()->onlyOwnedBy($user)->delete();
             Outlook::query()->onlyOwnedBy($user)->delete();
-            Snapshot::query()->onlyOwnedBy($user)->delete();
+            BalanceUpdate::query()->onlyOwnedBy($user)->delete();
             TaxPayment::query()->onlyOwnedBy($user)->delete();
             Profile::query()->onlyOwnedBy($user)->delete();
         });
     }
 
     /**
-     * Three earlier snapshots and a month of budget actuals, so Projected vs
-     * Reality opens with a line on it rather than a single dot.
+     * Three earlier balance updates and a month of budget actuals, so the
+     * net worth charts open with a line on them rather than a single dot.
      *
-     * The oldest snapshot is the baseline: its projection is today's, scaled
-     * down to where the fleet "was". The later ones wander either side of it
-     * by fixed amounts — fixed rather than random so the page (and anything
-     * asserting on it) is the same on every load.
+     * Today's update is a real one, with its projection. The earlier ones
+     * are today's totals scaled down to where the fleet "was", each with a
+     * projection rising gently from there — fixed rather than random so
+     * the pages (and anything asserting on them) are the same on every load.
      */
     private function backfillHistory(User $user): void
     {
-        $today = $this->reality->capture($user, 'Sample fleet loaded');
+        $today = $this->balances->record($user, [], 'Sample fleet loaded')['update'];
         $drift = [9 => 0.925, 6 => 0.958, 3 => 0.971];
-        $baselineScale = $drift[9];
 
         foreach ($drift as $monthsAgo => $scale) {
-            Snapshot::query()->create([
+            $takenAt = now()->subMonthsNoOverflow($monthsAgo);
+            $assets = round($today->assets * $scale);
+            $liabilities = round($today->liabilities * (2 - $scale));
+            $netWorth = $assets - $liabilities;
+
+            BalanceUpdate::query()->create([
                 'user_id' => $user->id,
-                'taken_on' => now()->subMonthsNoOverflow($monthsAgo)->toDateString(),
-                'assets' => round($today->assets * $scale),
-                'liabilities' => round($today->liabilities * (2 - $scale)),
-                'net_worth' => round($today->assets * $scale - $today->liabilities * (2 - $scale)),
-                'projection' => array_map(fn (float|int $value): float => round($value * $baselineScale), $today->projection),
-                'note' => $monthsAgo === 9 ? 'Baseline' : null,
+                'taken_at' => $takenAt,
+                'assets' => $assets,
+                'liabilities' => $liabilities,
+                'net_worth' => $netWorth,
+                'projection' => collect(range(0, BalanceRecorder::PROJECTION_MONTHS - 1))
+                    ->mapWithKeys(fn (int $month): array => [$takenAt->copy()->addMonthsNoOverflow($month)->format('Y-m') => round($netWorth * (1 + 0.006 * ($month + 1)))])
+                    ->all(),
+                'note' => null,
             ]);
         }
 

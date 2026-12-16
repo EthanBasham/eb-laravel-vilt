@@ -1,0 +1,219 @@
+<?php
+
+use Illuminate\Support\Carbon;
+use App\Models\Finance\Actual;
+use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookHolding;
+use App\Models\Finance\Profile;
+use App\Models\User;
+use App\Services\Finance\FleetLedger;
+
+beforeEach(fn () => test()->travelTo('2026-10-15 09:00:00'));
+
+/**
+ * @return list<array{on: string|null, amount: float}>
+ */
+function landings(array $attributes, string $month = '2026-10'): array
+{
+    return Flow::factory()->make(['amount' => 100, 'annual_growth_rate' => 0, ...$attributes])->occurrencesIn(Carbon::parse("{$month}-01"));
+}
+
+// When a flow lands
+
+it('lands each flow on the days its schedule gives, and spreads what has no day', function (array $attributes, array $expected) {
+    expect(landings($attributes))->toEqual($expected);
+})->with([
+    'monthly on its day' => [['frequency' => 'monthly', 'schedule' => ['day' => 31]], [['on' => '2026-10-31', 'amount' => 100.0]]],
+    'monthly with no day' => [['frequency' => 'monthly', 'schedule' => null], [['on' => null, 'amount' => 100.0]]],
+    'semimonthly on both days' => [['frequency' => 'semimonthly', 'schedule' => ['days' => [1, 15]]], [['on' => '2026-10-01', 'amount' => 100.0], ['on' => '2026-10-15', 'amount' => 100.0]]],
+    'weekly on each Friday' => [['frequency' => 'weekly', 'schedule' => ['weekday' => 5]], [
+        ['on' => '2026-10-02', 'amount' => 100.0], ['on' => '2026-10-09', 'amount' => 100.0], ['on' => '2026-10-16', 'amount' => 100.0], ['on' => '2026-10-23', 'amount' => 100.0], ['on' => '2026-10-30', 'amount' => 100.0],
+    ]],
+    'biweekly from its payday' => [['frequency' => 'biweekly', 'schedule' => ['weekday' => 5, 'payday' => '2026-12-11']], [['on' => '2026-10-02', 'amount' => 100.0], ['on' => '2026-10-16', 'amount' => 100.0], ['on' => '2026-10-30', 'amount' => 100.0]]],
+    'biweekly with no payday' => [['frequency' => 'biweekly', 'schedule' => ['weekday' => 5]], [['on' => null, 'amount' => 100 * 26 / 12]]],
+    'annual in its month, on its day' => [['frequency' => 'annual', 'schedule' => ['month' => 10, 'day' => 20]], [['on' => '2026-10-20', 'amount' => 100.0]]],
+    'annual in another month' => [['frequency' => 'annual', 'schedule' => ['month' => 4]], []],
+    'annual with no month, a twelfth' => [['frequency' => 'annual', 'schedule' => null], [['on' => null, 'amount' => 100 / 12]]],
+    'quarterly in one of its months' => [['frequency' => 'quarterly', 'schedule' => ['months' => [1, 4, 7, 10]]], [['on' => null, 'amount' => 100.0]]],
+    'quarterly out of its months' => [['frequency' => 'quarterly', 'schedule' => ['months' => [3, 6, 9, 12]]], []],
+    'one-time on its date' => [['frequency' => 'once', 'starts_on' => '2026-10-07'], [['on' => '2026-10-07', 'amount' => 100.0]]],
+    'weekly, only from its start' => [['frequency' => 'weekly', 'schedule' => ['weekday' => 5], 'starts_on' => '2026-10-20'], [['on' => '2026-10-23', 'amount' => 100.0], ['on' => '2026-10-30', 'amount' => 100.0]]],
+]);
+
+it('grows a later year\'s landings and stops earned income at retirement', function () {
+    $salary = Flow::factory()->income()->make(['amount' => 1000, 'frequency' => 'monthly', 'schedule' => ['day' => 1], 'annual_growth_rate' => 10]);
+
+    [$landing] = $salary->occurrencesIn(Carbon::parse('2028-03-01'));
+
+    expect($landing['on'])->toBe('2028-03-01')
+        ->and($landing['amount'])->toEqualWithDelta(1210, 0.001)
+        ->and($salary->occurrencesIn(Carbon::parse('2030-03-01'), retirementYear: 2030))->toBe([]);
+});
+
+it('saves a biweekly payday and takes its weekday from it', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), [
+        'direction' => 'income', 'category' => 'salary', 'name' => 'Pay', 'amount' => 2000, 'frequency' => 'biweekly',
+        'annual_growth_rate' => 0, 'taxation' => 'w2', 'taxed_portion' => 100, 'is_essential' => false,
+        'schedule' => ['weekday' => 1, 'payday' => '2026-12-11'],
+    ])->assertSessionHasNoErrors();
+
+    expect(Flow::query()->sole()->schedule)->toBe(['weekday' => 5, 'payday' => '2026-12-11']);
+});
+
+// Balance updates
+
+it('keeps each quick balance update with every account\'s balance and the net worth projected from it', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
+    $card = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Card', 'balance' => 300, 'annual_rate' => 0]);
+
+    $this->actingAs($user)->put(route('finance.fleet.balances.update'), ['balances' => [['id' => $checking->id, 'balance' => 2500]]])
+        ->assertSessionHas('success', '1 balance updated.');
+
+    $update = BalanceUpdate::query()->onlyOwnedBy($user)->sole();
+
+    expect($update)->assets->toEqual(2500)->liabilities->toEqual(300)->net_worth->toEqual(2200)
+        ->and($update->projection)->toHaveCount(24)
+        ->and(array_key_first($update->projection))->toBe('2026-10')
+        ->and($update->projection['2026-10'])->toEqual(2200)
+        ->and($update->lines()->orderBy('id')->get()->map->only(['holding_id', 'name', 'balance', 'is_changed'])->all())->toEqual([
+            ['holding_id' => $checking->id, 'name' => 'Checking', 'balance' => 2500.0, 'is_changed' => true],
+            ['holding_id' => $card->id, 'name' => 'Card', 'balance' => 300.0, 'is_changed' => false],
+        ]);
+});
+
+it('walks the ledger from a month partway through the first year, month by month', function () {
+    $holding = Holding::factory()->ofType('cash')->make(['id' => 1, 'balance' => 1000, 'annual_rate' => 0, 'monthly_contribution' => 100]);
+
+    $run = app(FleetLedger::class)->run(collect([$holding]), [2026, 2027], fromMonth: 11);
+
+    expect(array_keys($run['months']))->toBe(['2026-11', '2026-12', ...array_map(fn (int $month): string => sprintf('2027-%02d', $month), range(1, 12))])
+        ->and($run['months']['2026-11']['net_worth'])->toEqual(1100)
+        ->and($run['totals'][0]['net_worth'])->toEqual(1200);
+});
+
+it('measures the overview\'s net worth from the last balance update before this month', function () {
+    $user = User::factory()->create();
+    Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 5000, 'annual_rate' => 0]);
+    BalanceUpdate::factory()->for($user)->at('2026-09-20 10:00:00', 4000)->create();
+    BalanceUpdate::factory()->for($user)->at('2026-10-02 10:00:00', 4800)->create();
+
+    $this->actingAs($user)->get(route('finance.overview'))
+        ->assertInertia(fn ($page) => $page->where('last_update', ['taken_on' => '2026-09-20', 'net_worth' => 4000, 'change' => 1000]));
+});
+
+// Year at a glance
+
+it('opens on this year', function () {
+    $this->actingAs(User::factory()->create())->get(route('finance.glance'))->assertRedirect(route('finance.glance.year', 2026));
+});
+
+it('counts each month\'s income and expenses when they land, beside what was recorded', function () {
+    $user = User::factory()->create();
+    $salary = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly', 'taxation' => null]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 1]]);
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $salary->id, 'month' => '2026-09-01', 'amount' => 3100]);
+
+    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('YearGlance')
+            ->has('months', 12)
+            ->where('months.1.expenses', 0)
+            ->where('months.2.expenses', 1200)
+            ->where('months.8.income', 3000)
+            ->where('months.8.actual_income', 3100)
+            // Nothing recorded against an expense that month.
+            ->where('months.8.actual_expenses', null)
+            ->where('summary.actual_expenses', null)
+            ->where('months.9.actual_income', null)
+            ->where('summary.income', 36000)
+            ->where('summary.expenses', 1200)
+            ->where('summary.actual_income', 3100)
+            ->where('summary.taxes', 0)
+            ->where('summary.net', 34800));
+});
+
+it('draws net worth from each month\'s last balance update, against the projection kept before the year', function () {
+    $user = User::factory()->create();
+    Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 500]);
+    BalanceUpdate::factory()->for($user)->at('2025-12-20 10:00:00', 5000)->create(['projection' => ['2025-12' => 5000, '2026-01' => 5500, '2026-09' => 9500]]);
+    BalanceUpdate::factory()->for($user)->at('2026-09-02 10:00:00', 9000)->create();
+    BalanceUpdate::factory()->for($user)->at('2026-09-28 10:00:00', 9600)->create();
+
+    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+        ->assertInertia(fn ($page) => $page
+            ->where('baseline.taken_on', '2025-12-20')
+            ->where('months.0.net_worth_planned', 5500)
+            ->where('months.8.net_worth', 9600)
+            ->where('months.8.net_worth_planned', 9500)
+            ->where('months.8.net_worth_projected', null)
+            // This month on, the ledger from today's 10,000 and 500 a month.
+            ->where('months.9.net_worth_projected', 10500)
+            ->where('months.11.net_worth_projected', 11500)
+            ->where('summary.net_worth_start', 5000)
+            ->where('summary.net_worth_end', 11500)
+            ->where('summary.net_worth_now', 10000));
+});
+
+it('lays an outlook beside the plan, and ignores another user\'s', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 0]);
+    Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 1000, 'taxation' => null]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Saving more']);
+    OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $checking->id, 'monthly_contribution' => 1000]);
+
+    $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026, 'outlook' => $outlook->id]))
+        ->assertInertia(fn ($page) => $page
+            ->where('compare', ['id' => $outlook->id, 'name' => 'Saving more'])
+            ->where('months.0.compare_income', 1000)
+            ->where('months.11.net_worth_compare', 13000)
+            ->where('months.11.net_worth_projected', 10000));
+
+    $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026, 'outlook' => Outlook::factory()->create()->id]))
+        ->assertInertia(fn ($page) => $page->where('compare', null)->where('months.0.compare_income', null));
+});
+
+it('lists the year\'s dates: tax deadlines, one-time amounts, yearly bills and what ends', function () {
+    $user = User::factory()->create();
+    $bonus = Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Bonus', 'amount' => 5000, 'frequency' => 'once', 'starts_on' => '2026-03-10']);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 6]]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Gym', 'amount' => 40, 'ends_on' => '2026-08-31']);
+
+    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+        ->assertInertia(fn ($page) => $page->where('dates', fn ($dates) => collect($dates)->map(fn ($date) => [$date['on'], $date['kind'], $date['title']])->all() === [
+            ['2026-01-15', 'tax', 'Estimated tax, Q4 2025'],
+            ['2026-03-10', 'once', 'Bonus'],
+            ['2026-04-15', 'tax', 'Estimated tax, Q1 2026'],
+            ['2026-04-15', 'filing', 'Tax return due for 2025'],
+            ['2026-06-01', 'annual', 'Insurance'],
+            ['2026-06-15', 'tax', 'Estimated tax, Q2 2026'],
+            ['2026-08-31', 'ends', 'Gym'],
+            ['2026-09-15', 'tax', 'Estimated tax, Q3 2026'],
+        ] && collect($dates)->firstWhere('title', 'Bonus')['flow']['id'] === $bonus->id));
+});
+
+it('refuses a year out of range', function () {
+    $this->actingAs(User::factory()->create())->get(route('finance.glance.year', 1200))->assertNotFound();
+});
+
+// Income & expenses looks forward
+
+it('leaves past one-time amounts and ended flows off income & expenses', function () {
+    $user = User::factory()->create();
+    Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Old bonus', 'frequency' => 'once', 'starts_on' => '2026-03-10']);
+    Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Next bonus', 'frequency' => 'once', 'starts_on' => '2026-12-10']);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Gym', 'ends_on' => '2026-08-31']);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Netflix']);
+
+    $this->actingAs($user)->get(route('finance.cashflow'))
+        ->assertInertia(fn ($page) => $page
+            ->where('income', fn ($income) => collect($income)->pluck('name')->all() === ['Next bonus'])
+            ->where('expenses', fn ($expenses) => collect($expenses)->pluck('name')->all() === ['Netflix']));
+});

@@ -9,6 +9,7 @@ use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
+use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\HouseholdController;
 use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\MonteCarloController;
@@ -20,7 +21,6 @@ use App\Http\Controllers\Finance\PaycheckController;
 use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
-use App\Http\Controllers\Finance\RealityController;
 use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
@@ -36,7 +36,7 @@ use App\Http\Controllers\Finance\WithdrawalStrategyController;
  * group — every route here is personal to the signed-in user.
  *
  * Two kinds of route: the fleet itself (holdings, positions, flows, outlooks,
- * snapshots), which is ordinary CRUD, and the tools, which are all GETs that
+ * balance updates), which is ordinary CRUD, and the tools, which are all GETs that
  * render from the query string so a set of inputs is a URL you can keep.
  */
 
@@ -99,14 +99,14 @@ Route::put('/outlooks/{outlook}/flows/{flow}', [OutlookFlowController::class, 'u
 Route::put('/outlooks/{outlook}/holdings/{holding}', [OutlookHoldingController::class, 'update'])->name('outlooks.holdings.update');
 Route::put('/outlooks/{outlook}/rates', [OutlookFlowController::class, 'updateRates'])->name('outlooks.rates.update');
 
+// At a glance: a year (and a month) as planned, beside what happened.
+Route::get('/glance', [GlanceController::class, 'index'])->name('glance');
+Route::get('/glance/{year}', [GlanceController::class, 'year'])->whereNumber('year')->name('glance.year');
+
 Route::get('/budget', [BudgetController::class, 'index'])->name('budget');
 // PUT, keyed by the flow: one figure per flow per month, written whole. The
 // month travels in the body because it is part of what is being recorded.
 Route::put('/budget/actuals/{flow}', [BudgetController::class, 'updateActual'])->name('budget.actual');
-
-Route::get('/reality', [RealityController::class, 'index'])->name('reality');
-Route::post('/reality/snapshots', [RealityController::class, 'store'])->name('snapshots.store');
-Route::delete('/reality/snapshots/{snapshot}', [RealityController::class, 'destroy'])->name('snapshots.destroy');
 
 // The tools. Read-only, and driven entirely by the query string.
 // The Projectors are tabs, one tool to a tab; each account projector (IRAs,

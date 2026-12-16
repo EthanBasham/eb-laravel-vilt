@@ -47,7 +47,7 @@ const dialog = ref(null);
 
 // Every schedule field at once, so switching frequency back and forth keeps
 // what was picked; the server keeps only the frequency's own.
-const blankSchedule = () => ({ weekday: null, day: null, days: [null, null], months: [...DEFAULT_QUARTER_MONTHS], month: null });
+const blankSchedule = () => ({ weekday: null, payday: null, day: null, days: [null, null], months: [...DEFAULT_QUARTER_MONTHS], month: null });
 
 // Given as a function so form.reset() always starts from these blanks. With a
 // plain object, Inertia makes each successful submit the new defaults, and the
@@ -309,7 +309,11 @@ const save = () => {
                 </div>
 
                 <div v-if="['weekly', 'biweekly', 'semimonthly', 'monthly', 'quarterly', 'annual'].includes(form.frequency)" class="grid gap-4 sm:grid-cols-2">
-                    <Field v-if="['weekly', 'biweekly'].includes(form.frequency)" label="Day of the week" :error="scheduleError">
+                    <!-- Every other week needs one real payday to know which weeks. -->
+                    <Field v-if="form.frequency === 'biweekly'" label="A payday" hint="Any one; the rest fall every two weeks from it." :error="scheduleError">
+                        <input v-model="form.schedule.payday" type="date">
+                    </Field>
+                    <Field v-else-if="form.frequency === 'weekly'" label="Day of the week" :error="scheduleError">
                         <select v-model="form.schedule.weekday">
                             <option :value="null">Not set</option>
                             <option v-for="(weekday, index) in WEEKDAYS" :key="weekday" :value="index">{{ weekday }}</option>

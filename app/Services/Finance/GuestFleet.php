@@ -65,7 +65,7 @@ class GuestFleet
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
             $this->copyMonteCarloRun($source, $guest);
-            $this->copySnapshots($source, $guest);
+            $this->copyBalanceUpdates($source, $guest, $holdings);
             $this->copyTaxPayments($source, $guest);
         });
     }
@@ -422,10 +422,18 @@ class GuestFleet
         }
     }
 
-    private function copySnapshots(User $source, User $guest): void
+    /**
+     * Each balance update with its accounts' balances. A line is named as
+     * the guest's copy of its account is, or "Account" for one since deleted.
+     *
+     * @param  array<int, int>  $holdings
+     */
+    private function copyBalanceUpdates(User $source, User $guest, array $holdings): void
     {
-        foreach ($this->rowsOf('fin_snapshots', 'user_id', [$source->id]) as $row) {
-            $this->insert('fin_snapshots', [
+        $names = DB::table('fin_holdings')->whereIn('id', $holdings)->pluck('name', 'id');
+
+        foreach ($this->rowsOf('fin_balance_updates', 'user_id', [$source->id]) as $row) {
+            $id = $this->insert('fin_balance_updates', [
                 ...$row,
                 'user_id' => $guest->id,
                 'assets' => $this->money($row['assets']),
@@ -434,6 +442,18 @@ class GuestFleet
                 'projection' => $this->moneyList($row['projection']),
                 'note' => null,
             ]);
+
+            foreach ($this->rowsOf('fin_balance_update_lines', 'balance_update_id', [$row['id']]) as $line) {
+                $holdingId = $line['holding_id'] === null ? null : ($holdings[$line['holding_id']] ?? null);
+
+                $this->insert('fin_balance_update_lines', [
+                    ...$line,
+                    'balance_update_id' => $id,
+                    'holding_id' => $holdingId,
+                    'name' => $holdingId === null ? 'Account' : ($names[$holdingId] ?? 'Account'),
+                    'balance' => $this->money($line['balance']),
+                ]);
+            }
         }
     }
 
@@ -480,8 +500,8 @@ class GuestFleet
     }
 
     /**
-     * A JSON list or map of amounts — an outlook's pinned years, a snapshot's
-     * projection — with each one scaled.
+     * A JSON list or map of amounts — an outlook's pinned years, a balance
+     * update's projection — with each one scaled.
      */
     private function moneyList(?string $json): ?string
     {

@@ -3,10 +3,10 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Snapshot;
 use App\Models\User;
 
 /**
@@ -38,7 +38,9 @@ class OverviewBoard
         $assets = $this->projector->yearly($projection['assets']);
         $liabilities = $this->projector->yearly($projection['liabilities']);
 
-        $lastSnapshot = Snapshot::query()->onlyOwnedBy($user)->latest('taken_on')->first();
+        // Measured from before this month, so an update made today does not
+        // leave the change at nothing.
+        $lastUpdate = BalanceUpdate::query()->onlyOwnedBy($user)->where('taken_at', '<', now()->startOfMonth())->latest('taken_at')->first();
 
         return [
             'is_empty' => $holdings->isEmpty() && $flows->isEmpty(),
@@ -53,10 +55,10 @@ class OverviewBoard
                 'net_worth' => round($asset - $liabilities[$year], 2),
             ])->all(),
             'top_holdings' => $holdings->sortByDesc->value->take(6)->map->props->values()->all(),
-            'last_snapshot' => $lastSnapshot ? [
-                'taken_on' => $lastSnapshot->taken_on->toDateString(),
-                'net_worth' => $lastSnapshot->net_worth,
-                'change' => round($totals['net_worth'] - $lastSnapshot->net_worth, 2),
+            'last_update' => $lastUpdate ? [
+                'taken_on' => $lastUpdate->taken_at->toDateString(),
+                'net_worth' => $lastUpdate->net_worth,
+                'change' => round($totals['net_worth'] - $lastUpdate->net_worth, 2),
             ] : null,
             'insights' => $this->insights($holdings, $flows, $profile, $totals, $cashflow),
         ];

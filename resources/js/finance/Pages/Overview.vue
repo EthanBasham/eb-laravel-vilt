@@ -19,7 +19,7 @@ const props = defineProps({
     debts: Array,
     projection: Array,
     top_holdings: Array,
-    last_snapshot: Object,
+    last_update: Object,
     insights: Array,
 });
 
@@ -60,7 +60,7 @@ const tones = {
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile
                     feature label="Net worth" :value="money(totals.net_worth)"
-                    :hint="last_snapshot ? `${moneySigned(last_snapshot.change)} since ${asDate(last_snapshot.taken_on)}` : 'Take a snapshot to track it over time'"
+                    :hint="last_update ? `${moneySigned(last_update.change)} since ${asDate(last_update.taken_on)}` : 'Update your balances each month to track it'"
                 />
                 <StatTile label="Assets" :value="money(totals.assets)" />
                 <StatTile label="Liabilities" :value="money(totals.liabilities)" />

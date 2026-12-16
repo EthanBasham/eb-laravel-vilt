@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Carbon\CarbonInterface;
 use Database\Factories\Finance\FlowFactory;
@@ -41,6 +42,7 @@ use Database\Factories\Finance\FlowFactory;
  *
  * @property-read bool $is_compound
  * @property-read bool $is_itemized
+ * @property-read bool $is_past
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read bool $is_income
@@ -71,16 +73,18 @@ class Flow extends OwnedModel
 
     /**
      * When in its period each frequency lands, as the keys of `schedule`:
-     * the day of the week (0 Sunday to 6 Saturday), the days or day of the
-     * month (1 to 31, a short month's last day standing in for one it lacks),
-     * the four months of a quarterly flow, or an annual one's month and, if
-     * given, day. One-time and hourly flows have no schedule.
+     * the day of the week (0 Sunday to 6 Saturday) — and for a biweekly flow
+     * one payday ("Y-m-d"), which the rest fall every fourteen days from —
+     * the days or day of the month (1 to 31, a short month's last day
+     * standing in for one it lacks), the four months of a quarterly flow, or
+     * an annual one's month and, if given, day. One-time and hourly flows
+     * have no schedule.
      *
      * @var array<string, list<string>>
      */
     public const SCHEDULE_FIELDS = [
         'weekly' => ['weekday'],
-        'biweekly' => ['weekday'],
+        'biweekly' => ['weekday', 'payday'],
         'semimonthly' => ['days'],
         'monthly' => ['day'],
         'quarterly' => ['months'],
@@ -226,6 +230,93 @@ class Flow extends OwnedModel
         }
 
         return $this->monthly_amount * (1 + $this->growthRateFor($inflationRate) / 100) ** max(0, $month->year - now()->year);
+    }
+
+    /**
+     * When in one month it lands, and how much each time: a dated payment
+     * for each day its schedule puts in the month, and `on` null for money
+     * with no day to land on, which a calendar spreads over the month.
+     *
+     * - Weekly flows land on their weekday, biweekly ones every fourteen days
+     *   from their payday; without one, the month's share is spread.
+     * - Semimonthly and monthly flows land on their days, spread without.
+     * - A quarterly flow lands in its four months, spread over each (it has
+     *   no day); an annual one in its month, on its day if it has one, and
+     *   with no month set a twelfth is spread over every month.
+     * - Hourly pay is spread. A one-time flow lands whole on its date.
+     *
+     * Amounts grow as plannedFor() grows them; a flow lands only between its
+     * start and end dates, and earned income with no end date stops at
+     * `$retirementYear`, as amountInYear() stops it.
+     *
+     * @return list<array{on: string|null, amount: float}>
+     */
+    public function occurrencesIn(CarbonInterface $month, ?float $inflationRate = null, ?int $retirementYear = null): array
+    {
+        if ($this->is_share) {
+            return array_map(
+                fn (array $occurrence): array => [...$occurrence, 'amount' => $occurrence['amount'] * $this->percent / 100],
+                $this->percentOf->occurrencesIn($month, $inflationRate, $retirementYear),
+            );
+        }
+
+        if ($this->is_compound) {
+            return $this->children->flatMap(fn (self $item): array => $item->occurrencesIn($month, $inflationRate, $retirementYear))->values()->all();
+        }
+
+        $start = Carbon::instance($month)->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+
+        if ($this->frequency === 'once') {
+            $on = $this->starts_on ?? now();
+
+            return $on->isSameMonth($start) ? [['on' => $on->toDateString(), 'amount' => $this->amount]] : [];
+        }
+
+        if ($this->starts_on?->greaterThan($end) || $this->ends_on?->lessThan($start)) {
+            return [];
+        }
+
+        if ($retirementYear !== null && $this->is_earned && $this->ends_on === null && $start->year >= $retirementYear) {
+            return [];
+        }
+
+        $growth = (1 + $this->growthRateFor($inflationRate) / 100) ** max(0, $start->year - now()->year);
+        $each = $this->amount * $growth;
+        $schedule = $this->schedule ?? [];
+        $spread = fn (float $amount): array => [['on' => null, 'amount' => $amount]];
+        $onDay = fn (int $day): CarbonInterface => $start->copy()->day(min($day, $start->daysInMonth));
+        $everyDay = collect(range(1, $start->daysInMonth))->map(fn (int $day): CarbonInterface => $start->copy()->day($day));
+
+        $landings = match ($this->frequency) {
+            'weekly' => isset($schedule['weekday'])
+                ? $everyDay->filter(fn (CarbonInterface $day): bool => $day->dayOfWeek === $schedule['weekday'])->values()->all()
+                : null,
+            'biweekly' => isset($schedule['payday'])
+                ? $everyDay->filter(fn (CarbonInterface $day): bool => (int) abs($day->diffInDays(Carbon::parse($schedule['payday']))) % 14 === 0)->values()->all()
+                : null,
+            'semimonthly' => count($schedule['days'] ?? []) === 2 ? array_map($onDay, $schedule['days']) : null,
+            'monthly' => isset($schedule['day']) ? [$onDay($schedule['day'])] : null,
+            default => null,
+        };
+
+        if ($landings !== null) {
+            return collect($landings)
+                ->filter(fn (CarbonInterface $day): bool => ! $this->starts_on?->greaterThan($day) && ! $this->ends_on?->lessThan($day))
+                ->map(fn (CarbonInterface $day): array => ['on' => $day->toDateString(), 'amount' => $each])
+                ->values()->all();
+        }
+
+        return match ($this->frequency) {
+            'quarterly' => in_array($start->month, $schedule['months'] ?? self::DEFAULT_QUARTER_MONTHS, true) ? $spread($each) : [],
+            'annual' => match (true) {
+                ! isset($schedule['month']) => $spread($each / 12),
+                $schedule['month'] !== $start->month => [],
+                isset($schedule['day']) => [['on' => $onDay($schedule['day'])->toDateString(), 'amount' => $each]],
+                default => $spread($each),
+            },
+            default => $spread($this->monthly_amount * $growth),
+        };
     }
 
     /**
@@ -471,6 +562,26 @@ class Flow extends OwnedModel
     protected function isCompound(): Attribute
     {
         return Attribute::get(fn (): bool => $this->children->isNotEmpty());
+    }
+
+    /**
+     * Whether it is over: a one-time amount dated before today, or a flow
+     * whose end date has passed. A share of an income is over when the
+     * income is.
+     */
+    protected function isPast(): Attribute
+    {
+        return Attribute::get(function (): bool {
+            if ($this->is_share) {
+                return $this->percentOf->is_past;
+            }
+
+            if ($this->frequency === 'once') {
+                return $this->starts_on !== null && $this->starts_on->lt(today());
+            }
+
+            return $this->ends_on !== null && $this->ends_on->lt(today());
+        });
     }
 
     /** Whether its category lets it hold items — "Household expenses" does. */

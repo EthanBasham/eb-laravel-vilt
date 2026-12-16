@@ -48,6 +48,7 @@ class SaveFlowRequest extends FinanceRequest
             // frequency; only the frequency's own are kept (Flow::SCHEDULE_FIELDS).
             'schedule' => ['nullable', 'array'],
             'schedule.weekday' => ['nullable', 'integer', 'between:0,6'],
+            'schedule.payday' => ['nullable', 'date'],
             'schedule.day' => ['nullable', 'integer', 'between:1,31'],
             'schedule.days' => ['nullable', 'array', 'max:2'],
             'schedule.days.*' => ['nullable', 'integer', 'between:1,31'],
@@ -211,7 +212,8 @@ class SaveFlowRequest extends FinanceRequest
 
     /**
      * The schedule as stored: only the keys the frequency takes, as whole
-     * numbers, days and months in order. A quarterly flow given no months
+     * numbers, days and months in order — but a biweekly payday as a date,
+     * which sets the weekday. A quarterly flow given no months
      * lands at the end of each quarter. Null when nothing is set.
      *
      * @param  array<string, mixed>  $input
@@ -223,6 +225,16 @@ class SaveFlowRequest extends FinanceRequest
 
         foreach (Flow::SCHEDULE_FIELDS[$frequency] ?? [] as $key) {
             $value = $input[$key] ?? null;
+
+            // A payday is a date, and its weekday is the flow's.
+            if ($key === 'payday') {
+                if ($value !== null) {
+                    $schedule['payday'] = Carbon::parse($value)->toDateString();
+                    $schedule['weekday'] = Carbon::parse($value)->dayOfWeek;
+                }
+
+                continue;
+            }
 
             if (is_array($value)) {
                 $value = array_map(intval(...), array_values(array_filter($value, is_numeric(...))));

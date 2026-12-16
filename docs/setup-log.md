@@ -6037,3 +6037,35 @@ shows dollars without shares. "Planned spending" now charts needs + wants only.
 
 The flow form's "A need rather than a want" checkbox became Need / Want radio buttons with the
 shield and heart icons.
+
+## 2026-12-16 — At a Glance, phase 1: balance updates kept, Year at a Glance, Reality removed
+
+The Monthly Budget is being replaced by Year and Month at a Glance (plan approved 2026-12-16;
+this is phase 1 + Year).
+
+- **Dated landings.** `Flow::occurrencesIn($month, $inflation, $retirementYear)` lists when in a
+  month a flow lands: on its days when its schedule has them, `on: null` (spread over the month)
+  when it doesn't. Biweekly flows gained a payday (`schedule.payday`, "Y-m-d"); the form asks for
+  one payday instead of a weekday, and the request derives the weekday from it. Without a payday a
+  biweekly flow is spread.
+- **Balance updates are snapshots now.** `fin_balance_updates` + `fin_balance_update_lines`
+  (`BalanceRecorder`): every quick balance update keeps totals, each leaf account's balance (by
+  name too) and 24 months of projected net worth ("Y-m" keyed). The latest update in a month is
+  that month's actual net worth. The Fleet page's quick update still works and now records one;
+  it moves to Month at a Glance in phase 3.
+- **Projected vs Reality removed**, with `fin_snapshots` dropped (not converted — the owner hadn't
+  used them), `RealityBoard`, `Snapshot` and their routes. The Overview's net-worth hint measures
+  from the last balance update before this month.
+- **FleetLedger** takes `fromMonth` (default 1, unchanged for every yearly tool) and returns
+  `months`, month-end totals keyed "Y-m". `OutlookBoard::monthlyNetWorth($user, ?$outlook)` runs it
+  from the current month, so each month is a calendar month.
+- **Year at a Glance** (`/finance/glance/{year}`, `YearGlanceBoard`, `YearGlance.vue`): a summary
+  card, net worth month by month (actual, projected now, "as projected" from the last update
+  before the year, and an optional outlook), income vs expenses per month as they land (actuals
+  marked, outlook as a twelfth of its year), and important dates — estimated tax due dates with
+  this tax year's amounts from TaxBoard, the filing deadline, one-time amounts, yearly/quarterly
+  bills, starts and ends — with one-time and ended flows editable there.
+- **Income & expenses looks forward**: past one-time amounts and ended flows (`Flow::is_past`) are
+  no longer listed there; Year at a Glance is where they are found.
+- Nav: "At a glance" added; "Projected vs reality" removed. "Monthly budget" stays until Month at a
+  Glance replaces it.

@@ -19,6 +19,9 @@ use App\Models\User;
  * — and itemised on its own page. Those payments count in the page's
  * expenses too, so the lines add up to the totals; the payments of a debt
  * in no flotilla do not, as before.
+ *
+ * Only what is still to come is listed: a past one-time amount, or a flow
+ * that has ended, is found on Year at a Glance.
  */
 class CashflowBoard
 {
@@ -35,7 +38,10 @@ class CashflowBoard
         $flows = $this->fleet->flows($user);
         $flotillas = $this->fleet->flotillas($user, $this->fleet->holdings($user), $flows);
         $inFlotillas = $flotillas->flatMap->flows->pluck('id');
-        $standalone = $flows->whereNotIn('id', $inFlotillas);
+        // Forward-looking: a one-time amount already paid and a flow that has
+        // ended are listed on the glance pages instead. Neither counts in a
+        // month's run rate anyway.
+        $standalone = $flows->whereNotIn('id', $inFlotillas)->reject(fn (Flow $flow): bool => $flow->is_past);
         $loanPayments = (float) $flotillas->sum->loan_payments;
 
         $cashflow = $this->fleet->cashflow($flows, $this->tax->monthlyRunRateTax($flows, Profile::for($user)));

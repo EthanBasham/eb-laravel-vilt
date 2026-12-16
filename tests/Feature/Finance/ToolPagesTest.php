@@ -1,9 +1,9 @@
 <?php
 
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Snapshot;
 use App\Models\User;
 use App\Services\Finance\SampleFleet;
 
@@ -23,30 +23,30 @@ dataset('pages', [
     'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
     'retirement' => ['finance.retirement', 'Retirement'],
-    'reality' => ['finance.reality', 'Reality'],
+    'year at a glance' => ['finance.glance.year', 'YearGlance', ['year' => 2026]],
     'calculators' => ['finance.calculators', 'Calculators'],
     'settings' => ['finance.settings', 'Settings'],
 ]);
 
-it('renders for someone with an empty fleet', function (string $route, string $component) {
+it('renders for someone with an empty fleet', function (string $route, string $component, array $parameters = []) {
     $this->actingAs(User::factory()->create())
-        ->get(route($route))
+        ->get(route($route, $parameters))
         ->assertOk()
         ->assertInertia(fn ($page) => $page->component($component));
 })->with('pages');
 
-it('renders for the sample fleet', function (string $route, string $component) {
+it('renders for the sample fleet', function (string $route, string $component, array $parameters = []) {
     $user = User::factory()->create();
     app(SampleFleet::class)->load($user);
 
     $this->actingAs($user)
-        ->get(route($route))
+        ->get(route($route, $parameters))
         ->assertOk()
         ->assertInertia(fn ($page) => $page->component($component));
 })->with('pages');
 
-it('sends a guest to sign in', function (string $route) {
-    $this->get(route($route))->assertRedirect(route('login'));
+it('sends a guest to sign in', function (string $route, string $component, array $parameters = []) {
+    $this->get(route($route, $parameters))->assertRedirect(route('login'));
 })->with('pages');
 
 it('keeps the finance island off the World of Tanks root view', function () {
@@ -132,48 +132,6 @@ it('feeds the query string into a calculator', function () {
         ->assertInertia(fn ($page) => $page->where('result.payment', 1798.65));
 });
 
-// Snapshots
-
-it('takes one snapshot a day, replacing it on a retake', function () {
-    $user = User::factory()->create();
-    $holding = Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0]);
-
-    $this->actingAs($user)->post(route('finance.snapshots.store'), ['note' => 'First'])->assertRedirect();
-
-    $holding->update(['balance' => 15000]);
-
-    $this->actingAs($user)->post(route('finance.snapshots.store'), ['note' => 'Again']);
-
-    expect(Snapshot::query()->onlyOwnedBy($user)->sole())
-        ->net_worth->toBe(15000.0)
-        ->note->toBe('Again')
-        ->projection->toHaveCount(121);
-});
-
-it('measures later snapshots against what the first one projected', function () {
-    $user = User::factory()->create();
-    $projection = array_map(fn (int $month): int => 100000 + $month * 1000, range(0, 120));
-
-    Snapshot::query()->create(['user_id' => $user->id, 'taken_on' => '2026-04-01', 'assets' => 100000, 'liabilities' => 0, 'net_worth' => 100000, 'projection' => $projection]);
-    Snapshot::query()->create(['user_id' => $user->id, 'taken_on' => '2026-10-01', 'assets' => 110000, 'liabilities' => 0, 'net_worth' => 110000, 'projection' => []]);
-
-    // Six months on the baseline expected 106,000; reality is 4,000 ahead.
-    $this->actingAs($user)->get(route('finance.reality'))
-        ->assertInertia(fn ($page) => $page
-            ->has('snapshots', 2)
-            ->where('snapshots.0.expected', 106000)
-            ->where('snapshots.0.variance', 4000)
-            ->where('has_snapshot_today', true));
-});
-
-it('will not remove another user\'s snapshot', function () {
-    $snapshot = Snapshot::query()->create(['user_id' => User::factory()->create()->id, 'taken_on' => '2026-04-01', 'assets' => 1, 'liabilities' => 0, 'net_worth' => 1, 'projection' => []]);
-
-    $this->actingAs(User::factory()->create())->delete(route('finance.snapshots.destroy', $snapshot))->assertNotFound();
-
-    expect($snapshot->fresh())->not->toBeNull();
-});
-
 it('takes tax off the monthly cash flow on the overview', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 2000, 'frequency' => 'biweekly']);
@@ -232,7 +190,7 @@ it('loads the sample fleet into an empty one', function () {
 
     expect(Holding::query()->onlyOwnedBy($user)->count())->toBeGreaterThan(10)
         ->and(Flow::query()->onlyOwnedBy($user)->count())->toBeGreaterThan(20)
-        ->and(Snapshot::query()->onlyOwnedBy($user)->count())->toBe(4);
+        ->and(BalanceUpdate::query()->onlyOwnedBy($user)->count())->toBe(4);
 });
 
 /**
@@ -258,7 +216,7 @@ it('clears only the signed-in user\'s fleet', function () {
 
     expect(Holding::query()->onlyOwnedBy($user)->count())->toBe(0)
         ->and(Flow::query()->onlyOwnedBy($user)->count())->toBe(0)
-        ->and(Snapshot::query()->onlyOwnedBy($user)->count())->toBe(0)
+        ->and(BalanceUpdate::query()->onlyOwnedBy($user)->count())->toBe(0)
         ->and(Profile::query()->onlyOwnedBy($user)->count())->toBe(0)
         ->and(Holding::query()->onlyOwnedBy($other)->count())->toBeGreaterThan(10);
 });

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveHoldingRequest;
 use App\Http\Requests\Finance\UpdateBalancesRequest;
 use App\Models\Finance\Holding;
+use App\Services\Finance\BalanceRecorder;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\HoldingBoard;
 use Inertia\Inertia;
@@ -42,9 +43,9 @@ class FleetController extends Controller
      * The quick balance update: many balances at once, as a month's
      * statements come in.
      */
-    public function updateBalances(UpdateBalancesRequest $request): RedirectResponse
+    public function updateBalances(UpdateBalancesRequest $request, BalanceRecorder $recorder): RedirectResponse
     {
-        $count = Holding::recordBalances($request->user(), $request->balances());
+        $count = $recorder->record($request->user(), $request->balances())['changed'];
 
         return to_route('finance.fleet')->with('success', $count === 1 ? '1 balance updated.' : "{$count} balances updated.");
     }

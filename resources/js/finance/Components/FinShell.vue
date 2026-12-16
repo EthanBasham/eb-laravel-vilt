@@ -1,8 +1,8 @@
 <script setup>
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
-    IconArrowsExchange, IconBeach, IconBuildingEstate, IconCalculator, IconLayoutDashboard, IconLeaf,
-    IconLogout, IconReceiptTax, IconSailboat, IconScale, IconSettings, IconShip, IconTelescope, IconTrendingUp, IconWallet,
+    IconArrowsExchange, IconBeach, IconCalendarStats, IconBuildingEstate, IconCalculator, IconLayoutDashboard, IconLeaf,
+    IconLogout, IconReceiptTax, IconSailboat, IconSettings, IconShip, IconTelescope, IconTrendingUp, IconWallet,
 } from '@tabler/icons-vue';
 import { computed } from 'vue';
 
@@ -36,6 +36,7 @@ const groups = [
         { href: '/finance/armadas', label: 'Armadas', icon: IconShip },
         { href: '/finance/cashflow', label: 'Income & expenses', icon: IconArrowsExchange },
         { href: '/finance/outlooks', label: 'Outlooks', icon: IconTelescope },
+        { href: '/finance/glance', label: 'At a glance', icon: IconCalendarStats },
         { href: '/finance/budget', label: 'Monthly budget', icon: IconWallet },
     ],
     [
@@ -43,7 +44,6 @@ const groups = [
         { href: '/finance/real-estate', label: 'Real estate comparator', icon: IconBuildingEstate },
         { href: '/finance/retirement', label: 'Retirement strategizer', icon: IconBeach },
         { href: '/finance/taxes', label: 'Taxes', icon: IconReceiptTax },
-        { href: '/finance/reality', label: 'Projected vs reality', icon: IconScale },
         { href: '/finance/calculators', label: 'Calculators', icon: IconCalculator },
     ],
 ];

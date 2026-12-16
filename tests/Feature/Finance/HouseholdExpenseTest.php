@@ -276,14 +276,16 @@ it('grows every item at the rate the outlook gives the group, except one with a 
  * A figure recorded on the household expense before it was broken into items
  * would otherwise be counted beside the items' own.
  */
-it('leaves a figure recorded on the group out of the budget history once it has items', function () {
+it('leaves a figure recorded on the group out of the year\'s actuals once it has items', function () {
     $user = User::factory()->create();
     $household = household($user, ['Groceries' => 800]);
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $household->id, 'month' => '2026-10-01', 'amount' => 2400]);
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $household->children->first()->id, 'month' => '2026-10-01', 'amount' => 700]);
 
-    $this->actingAs($user)->get(route('finance.reality'))
-        ->assertInertia(fn ($page) => $page->where('budget', fn ($months) => collect($months)->last() == ['month' => '2026-10', 'label' => 'Oct', 'planned' => -800, 'actual' => -700, 'tracked' => 1]));
+    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+        ->assertInertia(fn ($page) => $page
+            ->where('months.9.expenses', 800)
+            ->where('months.9.actual_expenses', 700));
 });
 
 it('counts a change made to an item as a change to the outlook', function () {

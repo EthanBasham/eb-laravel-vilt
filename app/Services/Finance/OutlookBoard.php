@@ -12,6 +12,7 @@ use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Transfer;
 use App\Models\User;
+use Closure;
 
 /**
  * Outlooks & outlooks: every income and expense, year by year from now to
@@ -142,24 +143,8 @@ class OutlookBoard
     public function holdings(User $user, Collection $rows, array $totals, Collection $settings, Profile $profile): array
     {
         $leaves = $this->fleet->leaves($this->fleet->holdings($user));
-        $years = $this->years($profile);
-        $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()->get();
-
-        $settings = $settings->keyBy('holding_id')
-            ->map(fn (OutlookHolding $setting): array => $setting->only(['annual_rate', 'monthly_contribution', 'overrides']))
-            ->all();
-
-        $routed = $rows->whereNotNull('account_id')->map(fn (array $row): array => [
-            'account_id' => $row['account_id'],
-            'direction' => $row['direction'],
-            'taxable_share' => $row['taxable_share'],
-            'amounts' => array_column($row['series'], 'amount', 'year'),
-        ])->values()->all();
-
-        $taxRates = $this->taxRates($rows, $totals);
-        $retirementYear = $profile->retirement_year;
-
-        $run = fn (array $settings): array => $this->ledger->run($leaves, $years, $routed, $transfers, $settings, $taxRates, $retirementYear);
+        $settings = $this->holdingSettings($settings);
+        $run = $this->ledgerRun($user, $leaves, $rows, $totals, $profile);
 
         $ledger = $run($settings);
 
@@ -228,6 +213,64 @@ class OutlookBoard
             ], $ledger['totals']),
             'unfunded' => round(array_sum(array_column($ledger['totals'], 'unfunded')), 2),
         ];
+    }
+
+    /**
+     * Net worth at the end of each month from this one on, keyed "Y-m",
+     * under an outlook or, with none, as entered: FleetLedger started at
+     * the current month, so each month is the calendar's.
+     *
+     * @return array<string, float>
+     */
+    public function monthlyNetWorth(User $user, ?Outlook $outlook = null): array
+    {
+        $profile = Profile::for($user);
+        $rows = $this->rows($this->fleet->flows($user), $outlook?->outlookFlows ?? collect(), $profile);
+        $leaves = $this->fleet->leaves($this->fleet->holdings($user));
+        $run = $this->ledgerRun($user, $leaves, $rows, $this->totals($rows, $profile), $profile, now()->month);
+
+        return array_map(fn (array $month): float => round($month['net_worth'], 2), $run($this->holdingSettings($outlook?->outlookHoldings ?? collect()))['months']);
+    }
+
+    /**
+     * An outlook's settings for each holding, keyed by its id.
+     *
+     * @param  Collection<int, OutlookHolding>  $settings
+     * @return array<int, array<string, mixed>>
+     */
+    private function holdingSettings(Collection $settings): array
+    {
+        return $settings->keyBy('holding_id')
+            ->map(fn (OutlookHolding $setting): array => $setting->only(['annual_rate', 'monthly_contribution', 'overrides']))
+            ->all();
+    }
+
+    /**
+     * FleetLedger::run() with everything but the holdings' settings filled
+     * in: the routed flows, the transfers, each year's tax rate and the
+     * retirement year.
+     *
+     * @param  Collection<int, Holding>  $leaves
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  list<array<string, int|float>>  $totals
+     * @return Closure(array<int, array<string, mixed>>): array<string, mixed>
+     */
+    private function ledgerRun(User $user, Collection $leaves, Collection $rows, array $totals, Profile $profile, int $fromMonth = 1): Closure
+    {
+        $years = $this->years($profile);
+        $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()->get();
+
+        $routed = $rows->whereNotNull('account_id')->map(fn (array $row): array => [
+            'account_id' => $row['account_id'],
+            'direction' => $row['direction'],
+            'taxable_share' => $row['taxable_share'],
+            'amounts' => array_column($row['series'], 'amount', 'year'),
+        ])->values()->all();
+
+        $taxRates = $this->taxRates($rows, $totals);
+        $retirementYear = $profile->retirement_year;
+
+        return fn (array $settings): array => $this->ledger->run($leaves, $years, $routed, $transfers, $settings, $taxRates, $retirementYear, $fromMonth);
     }
 
     /**
