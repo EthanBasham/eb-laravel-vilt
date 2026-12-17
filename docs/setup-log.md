@@ -6186,3 +6186,15 @@ Overview.
 - The sample fleet's loan payments were recorded twice, as expenses and on the loans. The expenses
   are gone.
 - **Data.** By hand: the owner's mortgage is paid from the account its rent goes into.
+
+## 2026-12-17 — Loans in the outlooks and the retirement tabs
+
+- `OutlookBoard::plan()` is the flows' rows plus one per loan for its principal and interest, and is
+  what the outlooks, armada projections, Year at a Glance's comparison and both retirement tabs add
+  up. `rows()` alone stays for callers that only need tax.
+- The payments come from `Holding::paymentsByYear()`: this year's past months as paid, then until
+  nothing is owed, at the outlook's rate, payment and pinned balances for that loan. Extra payments
+  made by a transfer are not counted.
+- Month and Year at a Glance read the same schedule, so a loan's payments stop once it is paid off.
+  They used to go on for ever in later years.
+- Principal and interest don't rise with a Monte Carlo market's inflation (`fixed_expenses`).

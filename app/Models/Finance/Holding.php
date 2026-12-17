@@ -344,14 +344,110 @@ class Holding extends OwnedModel
     }
 
     /**
-     * What the loan was paid down by in a month, by its history: before a
-     * refinance, the payment it replaced, through the month it closed; a
-     * month after closing and before the new loan's first payment, nothing;
-     * after the latest, its own payment today.
+     * What the loan is paid down by in a month: by its history for one gone
+     * by (refinancedPaymentIn(), else today's payment), and from this month
+     * on by paying off what is owed, so nothing once it is cleared.
      */
     public function paymentIn(Carbon $month): float
     {
         $month = $month->copy()->startOfMonth();
+
+        if ($month->lt(now()->startOfMonth())) {
+            return $this->refinancedPaymentIn($month) ?? $this->contribution;
+        }
+
+        return $this->paymentsAhead($month->year)[$month->format('Y-m')] ?? 0.0;
+    }
+
+    /**
+     * Its principal and interest each year from this one to `$lastYear`: the
+     * months of this year gone by as they were paid, and the rest until
+     * nothing is owed. Escrow is not in it, being an expense of its own.
+     *
+     * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting  An outlook's say on the loan.
+     * @return array<int, float>
+     */
+    public function paymentsByYear(int $lastYear, array $setting = []): array
+    {
+        $years = [];
+
+        for ($month = now()->startOfYear(); $month->lt(now()->startOfMonth()); $month->addMonth()) {
+            $years[$month->year] = ($years[$month->year] ?? 0.0) + $this->paymentIn($month);
+        }
+
+        foreach ($this->paymentsAhead($lastYear, $setting) as $month => $amount) {
+            $year = (int) substr($month, 0, 4);
+            $years[$year] = ($years[$year] ?? 0.0) + $amount;
+        }
+
+        return $years;
+    }
+
+    /**
+     * Each payment from this month to the end of `$lastYear`, keyed "Y-m".
+     * This month's counts as made, its balance being today's, unless its day
+     * has yet to come. The last is only what is left, and a month between a
+     * refinance and its first payment has none.
+     *
+     * An outlook may give the loan another rate or payment, or pin a
+     * year-end balance, which the next year carries on from.
+     *
+     * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting
+     * @return array<string, float>
+     */
+    private function paymentsAhead(int $lastYear, array $setting = []): array
+    {
+        $balance = $this->is_asset ? 0.0 : $this->value;
+        $monthlyRate = ($setting['annual_rate'] ?? (float) $this->annual_rate) / 100 / 12;
+        $payment = $setting['monthly_contribution'] ?? $this->contribution;
+        $pins = $setting['overrides'] ?? [];
+        $today = now();
+        $isMade = ! $this->isPaymentToCome();
+        $settledFrom = $this->refinances->last()?->first_payment_month->format('Y-m') ?? '';
+        $months = [];
+
+        for ($year = $today->year; $year <= $lastYear; $year++) {
+            $isThisYear = $year === $today->year;
+
+            for ($month = $isThisYear ? $today->month : 1; $month <= 12; $month++) {
+                $key = sprintf('%d-%02d', $year, $month);
+                $refinanced = $key < $settledFrom ? $this->refinancedPaymentIn(Carbon::create($year, $month, 1)) : null;
+
+                if ($refinanced !== null) {
+                    $months[$key] = $refinanced;
+                } elseif ($balance < 0.005) {
+                    $months[$key] = 0.0;
+                } elseif ($isThisYear && $month === $today->month && $isMade) {
+                    $months[$key] = $this->contribution;
+                } else {
+                    $owed = $balance * (1 + $monthlyRate);
+                    $months[$key] = min($payment, $owed);
+                    $balance = $owed - $months[$key];
+                }
+            }
+
+            if (array_key_exists($year, $pins)) {
+                $balance = max(0.0, (float) $pins[$year]);
+            }
+        }
+
+        return $months;
+    }
+
+    /** Whether this month's payment has a day, and it has yet to come. */
+    private function isPaymentToCome(): bool
+    {
+        return $this->payment_day !== null && now()->day < min($this->payment_day, now()->daysInMonth);
+    }
+
+    /**
+     * What was paid in a month its refinances settle: before one, the
+     * payment it replaced, through the month it closed; after closing and
+     * before the new loan's first payment, nothing. Null from the latest
+     * one's first payment on, when today's terms apply.
+     */
+    private function refinancedPaymentIn(Carbon $month): ?float
+    {
         $previous = null;
 
         foreach ($this->refinances as $refinance) {
@@ -362,12 +458,7 @@ class Holding extends OwnedModel
             $previous = $refinance;
         }
 
-        if ($previous !== null && $month->lt($previous->first_payment_month)) {
-            return 0.0;
-        }
-
-        // From now on a loan with nothing owed has nothing to pay.
-        return $month->lt(now()->startOfMonth()) ? $this->contribution : $this->principal_and_interest;
+        return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : null;
     }
 
     /**
@@ -658,7 +749,7 @@ class Holding extends OwnedModel
     {
         $balance = abs((float) $this->balance);
         $monthlyRate = (float) $this->annual_rate / 100 / 12;
-        $payments = 12 - now()->month + ($this->payment_day !== null && now()->day < min($this->payment_day, now()->daysInMonth) ? 1 : 0);
+        $payments = 12 - now()->month + ($this->isPaymentToCome() ? 1 : 0);
 
         for ($payment = 0; $payment < $payments; $payment++) {
             $balance = max(0.0, $balance * (1 + $monthlyRate) - (float) $this->contribution);

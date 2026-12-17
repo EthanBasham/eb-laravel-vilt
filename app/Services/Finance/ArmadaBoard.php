@@ -72,7 +72,7 @@ class ArmadaBoard
             'income' => $ownFlows->where('direction', 'income')->map->props->values(),
             'expenses' => $ownFlows->where('direction', 'expense')->reject->is_escrow->map->props->values()
                 ->concat($own->where('side', 'liability')->map(fn (Holding $loan): ?array => $this->fleet->loanLine($loan))->filter()->values()),
-            'projection' => $this->projection($user, $armada, $flows, $profile),
+            'projection' => $this->projection($user, $armada, $flows, $holdings, $profile),
             // What is in no armada yet, to be brought into this one.
             'unassigned' => $this->members($holdings->whereNull('armada_key'), $flows->whereNull('armada_key')),
             'others' => Armada::query()->onlyOwnedBy($user)->whereKeyNot($armada->id)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
@@ -147,11 +147,12 @@ class ArmadaBoard
      * transfer in from another armada's account still arrives.
      *
      * @param  Collection<int, Flow>  $flows
+     * @param  Collection<int, Holding>  $fleet
      * @return list<array<string, int|float>>
      */
-    private function projection(User $user, Armada $armada, Collection $flows, Profile $profile): array
+    private function projection(User $user, Armada $armada, Collection $flows, Collection $fleet, Profile $profile): array
     {
-        $rows = $this->outlooks->rows($flows, collect(), $profile);
+        $rows = $this->outlooks->plan($flows, $fleet, null, $profile);
         $holdings = $this->outlooks->holdings($user, $rows, $this->outlooks->totals($rows, $profile), collect(), $profile)['rows']->where('armada_id', $armada->id);
         $own = $rows->where('armada_id', $armada->id);
 

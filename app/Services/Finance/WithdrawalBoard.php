@@ -19,7 +19,8 @@ use App\Models\User;
  *
  *  - Three buckets — taxable savings, traditional, Roth — each growing at
  *    what its own holdings expect unless the strategy sets one rate for all.
- *  - Each year's income and expenses come from the projection, before tax.
+ *  - Each year's income and expenses, loan payments among them, come from
+ *    the projection, before tax.
  *    The RMD and anything drawn from traditional are ordinary income, and the
  *    year is taxed whole on tables raised by the strategy's inflation rate.
  *  - While working, the year runs on the projection whatever the rule: its
@@ -72,8 +73,9 @@ class WithdrawalBoard
         $world = $this->conversions->world($user);
         $profile = $world['profile'];
         $flows = $this->fleet->flows($user);
+        $holdings = $this->fleet->holdings($user);
 
-        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with('outlook.outlookFlows')->get();
+        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['outlook.outlookFlows', 'outlook.outlookHoldings'])->get();
         // The tab's inflation, which flows that follow inflation follow.
         $inflationRate = $profile->withdrawal_inflation_rate ?? $profile->inflation_rate;
 
@@ -83,7 +85,7 @@ class WithdrawalBoard
 
         foreach ($strategies as $strategy) {
             $outlooks[$strategy->outlook_id ?? 0] ??= $this->outlooks->yearly(
-                $this->outlooks->rows($flows, $strategy->outlook?->outlookFlows ?? collect(), $profile, $inflationRate),
+                $this->outlooks->plan($flows, $holdings, $strategy->outlook, $profile, $inflationRate),
                 socialSecurityWhole: true,
             );
         }

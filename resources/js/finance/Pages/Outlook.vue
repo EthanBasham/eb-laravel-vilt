@@ -9,6 +9,7 @@ import LineChart from '../Components/LineChart.vue';
 import OutlookFlowGroup from '../Components/OutlookFlowGroup.vue';
 import OutlookFlowRow from '../Components/OutlookFlowRow.vue';
 import OutlookHoldingRow from '../Components/OutlookHoldingRow.vue';
+import OutlookLoanRow from '../Components/OutlookLoanRow.vue';
 import StatTile from '../Components/StatTile.vue';
 import { chartColors, money, moneyBrief, moneyBriefSigned, moneySigned, signTone } from '../lib/format';
 
@@ -172,7 +173,8 @@ const applyRate = (direction) => {
                 <p v-if="!group.flows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">No {{ group.noun }} {{ armadaFilter === undefined ? 'yet' : 'in this armada' }}.</p>
 
                 <template v-for="flow in group.flows" :key="flow.id">
-                    <OutlookFlowGroup v-if="flow.is_group" :flow="flow" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="group.color" />
+                    <OutlookLoanRow v-if="flow.is_loan" :loan="flow" />
+                    <OutlookFlowGroup v-else-if="flow.is_group" :flow="flow" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="group.color" />
                     <OutlookFlowRow v-else :flow="flow" :outlook-id="outlook.id" :retirement-year="horizon.retirement_year" :color="group.color" />
                 </template>
             </Card>

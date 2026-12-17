@@ -33,7 +33,8 @@ use Closure;
  *    what its own holdings expect unless the strategy sets one rate for all.
  *    A Monte Carlo market moves all three by the same points each year.
  *  - Each year's income and expenses come from the projection
- *    (OutlookBoard), before tax. The RMD, any conversion and any traditional
+ *    (OutlookBoard), before tax, with what is paid on each loan until it is
+ *    paid off. The RMD, any conversion and any traditional
  *    withdrawal are added as ordinary income, and the year is taxed whole by
  *    TaxCalculator::flowTaxFor() on tables raised by the column's inflation
  *    rate.
@@ -230,7 +231,7 @@ class ConversionBoard
     {
         $world = $this->world($user);
         $years = $this->outlooks->yearly(
-            $this->outlooks->rows($this->fleet->flows($user), $outlook?->outlookFlows ?? collect(), $world['profile'], $this->inflationRate($world)),
+            $this->outlooks->plan($this->fleet->flows($user), $this->fleet->holdings($user), $outlook, $world['profile'], $this->inflationRate($world)),
             socialSecurityWhole: true,
         );
 
@@ -348,10 +349,11 @@ class ConversionBoard
         $world = $this->world($user);
         $profile = $world['profile'];
         $flows = $this->fleet->flows($user);
+        $holdings = $this->fleet->holdings($user);
 
         // Only what is in the report: a strategy in none is never
         // simulated, which is what lets there be many of them.
-        $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'outlook.outlookFlows'])->get();
+        $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'outlook.outlookFlows', 'outlook.outlookHoldings'])->get();
 
         // Each outlook is worked out once, however many columns are run
         // on it. 0 is the flows as entered. Flows that follow inflation
@@ -361,7 +363,7 @@ class ConversionBoard
 
         foreach ($entries as $entry) {
             $outlooks[$entry->outlook_id ?? 0] ??= $this->outlooks->yearly(
-                $this->outlooks->rows($flows, $entry->outlook?->outlookFlows ?? collect(), $profile, $inflationRate),
+                $this->outlooks->plan($flows, $holdings, $entry->outlook, $profile, $inflationRate),
                 socialSecurityWhole: true,
             );
         }
@@ -440,9 +442,10 @@ class ConversionBoard
             // them with it. So does income that follows inflation — a COLA'd
             // pension, Social Security — but only that: the rest is left as
             // projected, so a run of high inflation costs something, as it
-            // would.
+            // would. A loan's payment is the same whatever prices do.
             $drift = $index / $steadyIndex;
-            $expenses *= $drift;
+            $fixedExpenses = $years[$year]['fixed_expenses'] ?? 0.0;
+            $expenses = ($expenses - $fixedExpenses) * $drift + $fixedExpenses;
             $cashIncome += ($years[$year]['indexed_income'] ?? 0.0) * ($drift - 1);
 
             foreach ($years[$year]['indexed_taxed'] ?? [] as $taxation => $amount) {

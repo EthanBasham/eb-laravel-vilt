@@ -64,16 +64,8 @@ class YearGlanceBoard
         });
 
         $actuals = $this->actuals($user, $leaves, $year);
-        $asEntered = $this->yearTotals($flows, collect(), $profile, $year);
-        $compared = $compare ? $this->yearTotals($flows, $compare->outlookFlows, $profile, $year) : null;
-
-        // The outlooks' totals have the escrow but not the rest of the loans'
-        // payments, so it is added for the two to be comparable.
-        if ($compared !== null) {
-            $principalAndInterest = (float) $months->sum(fn (Carbon $month): float => (float) $loans->sum(fn (Holding $loan): float => $loan->paymentIn($month)));
-            $compared['expenses'] += $principalAndInterest;
-            $compared['net'] -= $principalAndInterest;
-        }
+        $asEntered = $this->yearTotals($flows, $holdings, null, $profile, $year);
+        $compared = $compare ? $this->yearTotals($flows, $holdings, $compare, $profile, $year) : null;
 
         $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereYear('taken_at', $year)->inDefaultOrder()->get();
         $actualNetWorth = $updates->groupBy(fn (BalanceUpdate $update): string => $update->taken_at->format('Y-m'))
@@ -176,14 +168,15 @@ class YearGlanceBoard
      * or null for a year before this one, which they do not cover.
      *
      * @param  Collection<int, Flow>  $flows
+     * @param  Collection<int, Holding>  $holdings
      * @return array<string, float>|null
      */
-    private function yearTotals(Collection $flows, Collection $settings, Profile $profile, int $year): ?array
+    private function yearTotals(Collection $flows, Collection $holdings, ?Outlook $outlook, Profile $profile, int $year): ?array
     {
         if ($year < now()->year) {
             return null;
         }
 
-        return collect($this->outlooks->totals($this->outlooks->rows($flows, $settings, $profile), $profile))->firstWhere('year', $year);
+        return collect($this->outlooks->totals($this->outlooks->plan($flows, $holdings, $outlook, $profile), $profile))->firstWhere('year', $year);
     }
 }

@@ -1,12 +1,19 @@
 <?php
 
 use App\Models\Finance\Armada;
+use App\Models\Finance\ConversionStrategy;
+use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
+use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\FleetLedger;
 use App\Services\Finance\GuestFleet;
+use App\Services\Finance\WithdrawalBoard;
 
 beforeEach(fn () => test()->travelTo('2026-10-15 09:00:00'));
 
@@ -148,3 +155,96 @@ it('opens next year on the balance left after this year\'s remaining payments', 
     'this month\'s paid' => [1, 15.0],
     'this month\'s still to come' => [20, 5.0],
 ]);
+
+// Projecting it
+
+/**
+ * Nine payments of $500 by September, then $3,000 owed from October's on:
+ * three this year and three the next, unless the outlook says otherwise.
+ */
+it('counts a loan in an outlook until it is paid off, on the outlook\'s own terms', function (array $setting, array $paid) {
+    ['user' => $user, 'loan' => $loan] = carLoan();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $loan->id, ...$setting]);
+
+    $page = $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->assertOk()->inertiaProps();
+
+    expect(array_slice(array_column($page['totals'], 'expenses'), 0, 3))->toEqual($paid)
+        ->and($page['expenses'])->toHaveCount(1)
+        ->and($page['expenses'][0])->toMatchArray(['is_loan' => true, 'name' => 'Car loan payment', 'total' => array_sum($paid)])
+        ->and($page['summary']['net'])->toEqual(-array_sum($paid));
+})->with([
+    'as entered' => [[], [6000, 1500, 0]],
+    'a larger payment' => [['monthly_contribution' => 1000], [7500, 0, 0]],
+    'a balance pinned to nothing' => [['overrides' => [2026 => 0]], [6000, 0, 0]],
+    'a balance pinned higher' => [['overrides' => [2026 => 2000]], [6000, 2000, 0]],
+]);
+
+it('charges interest at the outlook\'s rate', function () {
+    ['loan' => $loan] = carLoan(['balance' => 500]);
+
+    // October's payment leaves the $5 a month's interest at 12% added.
+    expect($loan->paymentsByYear(2026, ['annual_rate' => 12]))->toEqualWithDelta([2026 => 4500 + 500 + 5 * 1.01], 0.001);
+});
+
+it('counts escrow beside principal and interest once, and on after the loan is paid off', function () {
+    ['user' => $user, 'loan' => $loan] = carLoan(['type' => 'mortgage']);
+    $loan->saveEscrow([['from' => null, 'amount' => 100]]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->assertInertia(fn ($page) => $page
+        ->has('expenses', 2)
+        ->where('totals.0.expenses', 7200)
+        ->where('totals.2.expenses', 1200));
+});
+
+it('stops a loan\'s payments at a glance once it is paid off, agreeing with the outlook compared', function () {
+    ['user' => $user] = carLoan();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+
+    foreach ([2026 => 6000, 2027 => 1500, 2028 => 0] as $year => $paid) {
+        $glance = $this->actingAs($user)->get(route('finance.glance.month', ['year' => $year, 'month' => 1, 'outlook' => $outlook->id]))->inertiaProps()['year_glance'];
+
+        expect($glance['summary']['expenses'])->toEqual($paid)
+            ->and($glance['summary']['compare']['expenses'])->toEqual($paid);
+    }
+});
+
+it('counts a loan in its armada\'s projection', function () {
+    ['user' => $user, 'loan' => $loan] = carLoan();
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+    $loan->update(['armada_id' => $armada->id]);
+
+    $this->actingAs($user)->get(route('finance.armadas.show', $armada))
+        ->assertInertia(fn ($page) => $page->where('projection.1.expenses', 1500)->where('projection.2.expenses', 0));
+});
+
+it('spends on a loan in the retirement tabs until it is paid off', function () {
+    ['user' => $user] = carLoan();
+    $withdrawal = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+    $conversion = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+
+    $withdrawals = app(WithdrawalBoard::class)->for($user)['strategies']->firstWhere('id', $withdrawal->id)['rows'];
+
+    expect(array_slice(array_column($withdrawals, 'expenses'), 0, 3))->toEqual([6000, 1500, 0]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $rows = $board->simulate($conversion, $world, $years[$conversion->reportEntries()->sole()->id])['rows'];
+
+    expect(array_slice(array_column($rows, 'expenses'), 0, 3))->toEqual([6000, 1500, 0]);
+});
+
+it('leaves a loan\'s payment alone when a market\'s prices run ahead', function () {
+    ['user' => $user] = carLoan();
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 100, 'frequency' => 'monthly', 'annual_growth_rate' => 0]);
+    $conversion = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steps = count($years[$conversion->reportEntries()->sole()->id]);
+    $rows = $board->simulate($conversion, $world, $years[$conversion->reportEntries()->sole()->id], ['shocks' => array_fill(0, $steps, 0.0), 'inflation' => array_fill(0, $steps, 10.0)])['rows'];
+
+    // $1,200 of spending up 10%; the $1,500 left on the loan as it was.
+    expect($rows[1]['expenses'])->toEqual(1320 + 1500);
+});

@@ -41,6 +41,10 @@ use Closure;
  * item by item and listed as one group: its rate, when the outlook gives it
  * one, reaches every item that has none of its own.
  *
+ * A loan's principal and interest is an expense too, worked out from the loan
+ * (loanRows()) until it is paid off; its escrow is a flow already. Extra
+ * payments made by a transfer are not counted, nor do they end it sooner.
+ *
  * The holdings are projected beside the flows, by FleetLedger, so what an
  * asset earns is kept apart from the money moved into or out of it. A
  * outlook may give a holding its own rate and monthly contribution, and pin
@@ -64,7 +68,8 @@ class OutlookBoard
     {
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
-        $baseline = $this->totals($this->rows($flows, collect(), $profile), $profile);
+        $holdings = $this->fleet->holdings($user);
+        $baseline = $this->totals($this->plan($flows, $holdings, null, $profile), $profile);
 
         $baselineNet = $this->summary($baseline)['net'];
         // A setting counts wherever it is: on a flow, on a group, or on an
@@ -72,14 +77,14 @@ class OutlookBoard
         $flowIds = $flows->modelKeys();
         $itemIds = $this->fleet->flowLeaves($flows)->pluck('id')->all();
 
-        $outlooks = Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->with('outlookFlows')->get();
+        $outlooks = Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['outlookFlows', 'outlookHoldings'])->get();
 
         return [
             'horizon' => $this->horizon($profile),
             'has_flows' => $flows->isNotEmpty(),
             'baseline' => ['summary' => $this->summary($baseline), 'totals' => $baseline],
-            'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $profile, $baselineNet, $flowIds, $itemIds): array {
-                $totals = $this->totals($this->rows($flows, $outlook->outlookFlows, $profile), $profile);
+            'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $holdings, $profile, $baselineNet, $flowIds, $itemIds): array {
+                $totals = $this->totals($this->plan($flows, $holdings, $outlook, $profile), $profile);
                 $summary = $this->summary($totals);
 
                 return [
@@ -104,9 +109,10 @@ class OutlookBoard
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
 
-        $rows = $this->rows($flows, $outlook->outlookFlows, $profile);
+        $fleet = $this->fleet->holdings($user);
+        $rows = $this->plan($flows, $fleet, $outlook, $profile);
         $totals = $this->totals($rows, $profile);
-        $baseline = $this->summary($this->totals($this->rows($flows, collect(), $profile), $profile));
+        $baseline = $this->summary($this->totals($this->plan($flows, $fleet, null, $profile), $profile));
         $listed = $this->grouped($flows, $rows, $outlook->outlookFlows);
         $holdings = $this->holdings($user, $rows, $totals, $outlook->outlookHoldings, $profile);
 
@@ -116,7 +122,7 @@ class OutlookBoard
             // What the tax tables rise by each year: the profile's inflation.
             'inflation_rate' => $profile->inflation_rate,
             'income' => $listed->where('direction', 'income')->values(),
-            'expenses' => $listed->where('direction', 'expense')->values(),
+            'expenses' => $listed->where('direction', 'expense')->concat($rows->where('is_loan', true))->values(),
             'totals' => $totals,
             'summary' => $this->summary($totals),
             'net_vs_baseline' => round($this->summary($totals)['net'] - $baseline['net'], 2),
@@ -338,6 +344,68 @@ class OutlookBoard
                 'flows_count' => $flows->count(),
             ];
         })->values()->all();
+    }
+
+    /**
+     * Everything that comes in and goes out, year by year: the flows
+     * (rows()) and what is paid on the loans (loanRows()), under an outlook
+     * or, with none, as entered. What anything adding up expenses reads;
+     * rows() alone will do where only the tax matters.
+     *
+     * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
+     * @param  Collection<int, Holding>  $holdings  As listed — Fleet::holdings().
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function plan(Collection $flows, Collection $holdings, ?Outlook $outlook, Profile $profile, ?float $inflationRate = null): Collection
+    {
+        return $this->rows($flows, $outlook?->outlookFlows ?? collect(), $profile, $inflationRate)
+            ->concat($this->loanRows($holdings, $outlook?->outlookHoldings ?? collect(), $profile));
+    }
+
+    /**
+     * Each loan's principal and interest as an expense's row, as far as the
+     * totals and the page read one. It names no account and no property:
+     * FleetLedger takes the payment out of its account itself, and principal
+     * is no deduction (the interest is set against the rent by rows()).
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @param  Collection<int, OutlookHolding>  $settings  Empty for the baseline.
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function loanRows(Collection $holdings, Collection $settings, Profile $profile): Collection
+    {
+        $settings = $this->holdingSettings($settings);
+        $years = $this->years($profile);
+        $birthYear = $profile->birth_year;
+
+        return $holdings->where('side', 'liability')->map(function (Holding $loan) use ($settings, $years, $birthYear): array {
+            $payments = $years === [] ? [] : $loan->paymentsByYear(max($years), $settings[$loan->id] ?? []);
+            $series = array_map(fn (int $year): array => [
+                'year' => $year,
+                'age' => $year - $birthYear,
+                'amount' => round($payments[$year] ?? 0.0, 2),
+            ], $years);
+            $paid = array_filter($series, fn (array $point): bool => $point['amount'] > 0);
+
+            return [
+                'id' => "loan-{$loan->id}",
+                'is_loan' => true,
+                'holding_id' => $loan->id,
+                'name' => "{$loan->name} payment",
+                'direction' => 'expense',
+                'category' => 'debt',
+                'category_label' => 'Loan payments',
+                'armada_id' => $loan->armada_key,
+                'account_id' => null,
+                'is_group' => false,
+                'is_rental' => false,
+                'taxation' => null,
+                'taxable_share' => 0.0,
+                'last_year' => $paid === [] ? null : end($paid)['year'],
+                'total' => round(array_sum(array_column($series, 'amount')), 2),
+                'series' => $series,
+            ];
+        })->filter(fn (array $row): bool => $row['total'] > 0)->values();
     }
 
     /**
@@ -607,6 +675,9 @@ class OutlookBoard
      * that excludes them, or qualified business income, for the QBI
      * deduction (TaxCalculator::flowTaxFor()).
      *
+     * `fixed_expenses` is the part of `expenses` no inflation moves: what is
+     * paid on the loans.
+     *
      * With `$socialSecurityWhole`, a taxed Social Security benefit is left out
      * of `taxed`, `indexed_taxed` and `kinds` and given in full as
      * `social_security` (`indexed_social_security` the part of it that rises
@@ -617,7 +688,7 @@ class OutlookBoard
      * flow is not taxed at all is still left untaxed.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, social_security: float, indexed_social_security: float}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, fixed_expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, social_security: float, indexed_social_security: float}>
      */
     public function yearly(Collection $rows, bool $socialSecurityWhole = false): array
     {
@@ -655,8 +726,12 @@ class OutlookBoard
             $isWholeBenefit = $socialSecurityWhole && $row['direction'] === 'income' && $row['category'] === 'social_security' && $row['taxation'] !== null;
 
             foreach ($row['series'] as $point) {
-                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0, 'qualified_business' => 0.0], 'social_security' => 0.0, 'indexed_social_security' => 0.0];
+                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'fixed_expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0, 'qualified_business' => 0.0], 'social_security' => 0.0, 'indexed_social_security' => 0.0];
                 $years[$point['year']][$row['direction'] === 'income' ? 'income' : 'expenses'] += $point['amount'];
+
+                if ($row['is_loan'] ?? false) {
+                    $years[$point['year']]['fixed_expenses'] += $point['amount'];
+                }
 
                 if ($indexed) {
                     $years[$point['year']]['indexed_income'] += $point['amount'];
