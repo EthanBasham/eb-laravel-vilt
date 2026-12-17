@@ -165,6 +165,7 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'parent_id' => null,
                 'secured_by_id' => null,
+                'payment_account_id' => null,
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
                 'flotilla_id' => $this->mapped($flotillas, $row['flotilla_id']),
                 'name' => $this->numbered('holdings', $this->holdingLabel($row)),
@@ -177,10 +178,11 @@ class GuestFleet
         }
 
         foreach ($rows as $row) {
-            if ($row['parent_id'] !== null || $row['secured_by_id'] !== null) {
+            if ($row['parent_id'] !== null || $row['secured_by_id'] !== null || $row['payment_account_id'] !== null) {
                 DB::table('fin_holdings')->where('id', $ids[$row['id']])->update([
                     'parent_id' => $this->mapped($ids, $row['parent_id']),
                     'secured_by_id' => $this->mapped($ids, $row['secured_by_id']),
+                    'payment_account_id' => $this->mapped($ids, $row['payment_account_id']),
                 ]);
             }
         }

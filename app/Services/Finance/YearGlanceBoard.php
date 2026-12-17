@@ -6,8 +6,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BalanceUpdate;
-use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -44,10 +44,10 @@ class YearGlanceBoard
     {
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
-        // A flotilla's escrow is in its loan payments.
-        $leaves = $this->fleet->flowLeaves($flows)->reject->is_paid_with_loan;
+        // An escrow is in its loan's payment.
+        $leaves = $this->fleet->flowLeaves($flows)->reject->is_escrow;
         $holdings = $this->fleet->holdings($user);
-        $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
+        $loans = $holdings->where('side', 'liability');
         $inflationRate = $profile->inflation_rate;
         $retirementYear = $profile->retirement_year;
 
@@ -55,10 +55,10 @@ class YearGlanceBoard
 
         $months = collect(range(1, 12))->map(fn (int $month): Carbon => Carbon::create($year, $month, 1));
 
-        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $flotillas): array {
+        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loans): array {
             $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)
                 ->sum(fn (Flow $flow): float => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount')));
-            $loanPayments = (float) $flotillas->sum(fn (Flotilla $flotilla): float => $flotilla->loanPaymentsIn($month, $inflationRate));
+            $loanPayments = (float) $loans->sum(fn (Holding $loan): float => $loan->landingIn($month, $inflationRate)['amount']);
 
             return [$month->format('Y-m') => ['income' => $sum('income'), 'expenses' => $sum('expense') + $loanPayments]];
         });
@@ -66,6 +66,14 @@ class YearGlanceBoard
         $actuals = $this->actuals($user, $leaves, $year);
         $asEntered = $this->yearTotals($flows, collect(), $profile, $year);
         $compared = $compare ? $this->yearTotals($flows, $compare->outlookFlows, $profile, $year) : null;
+
+        // The outlooks' totals have the escrow but not the rest of the loans'
+        // payments, so it is added for the two to be comparable.
+        if ($compared !== null) {
+            $principalAndInterest = (float) $months->sum(fn (Carbon $month): float => (float) $loans->sum(fn (Holding $loan): float => $loan->paymentIn($month)));
+            $compared['expenses'] += $principalAndInterest;
+            $compared['net'] -= $principalAndInterest;
+        }
 
         $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereYear('taken_at', $year)->inDefaultOrder()->get();
         $actualNetWorth = $updates->groupBy(fn (BalanceUpdate $update): string => $update->taken_at->format('Y-m'))

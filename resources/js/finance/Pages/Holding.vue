@@ -206,6 +206,10 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 </template>.
                 Its monthly contribution follows them.
             </p>
+            <p v-if="holding.payment_account_name" class="text-sm text-fin-grey-600">
+                Paid from
+                <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ holding.payment_account_name }}</Link>.
+            </p>
             <p v-if="secured_by" class="text-sm text-fin-grey-600">
                 Secured against
                 <Link :href="`/finance/fleet/${secured_by.id}`" class="font-medium text-fin-green-600 hover:underline">{{ secured_by.name }}</Link>.

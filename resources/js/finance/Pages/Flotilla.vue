@@ -104,6 +104,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                                 <span class="block text-xs text-fin-grey-500">
                                     {{ holding.type_label }}<template v-if="holding.institution"> · {{ holding.institution }}</template>
                                     <template v-if="holding.credit_limit !== null"> · {{ money(holding.available_credit) }} available</template>
+                                    <template v-if="holding.payment_account_name"> · paid from {{ holding.payment_account_name }}</template>
                                     <template v-if="holding.payoff"> · {{ holding.payoff.on ? `paid off ${asMonth(holding.payoff.on)}` : 'never paid off at this payment' }}</template>
                                 </span>
                             </td>

@@ -70,7 +70,8 @@ class ArmadaBoard
             'assets' => $own->where('side', 'asset')->map->props->values(),
             'liabilities' => $own->where('side', 'liability')->map->props->values(),
             'income' => $ownFlows->where('direction', 'income')->map->props->values(),
-            'expenses' => $ownFlows->where('direction', 'expense')->reject(fn (Flow $flow): bool => $flow->is_escrow && $flow->is_past)->map->props->values(),
+            'expenses' => $ownFlows->where('direction', 'expense')->reject->is_escrow->map->props->values()
+                ->concat($own->where('side', 'liability')->map(fn (Holding $loan): ?array => $this->fleet->loanLine($loan))->filter()->values()),
             'projection' => $this->projection($user, $armada, $flows, $profile),
             // What is in no armada yet, to be brought into this one.
             'unassigned' => $this->members($holdings->whereNull('armada_key'), $flows->whereNull('armada_key')),
@@ -88,7 +89,8 @@ class ArmadaBoard
     private function summary(Collection $holdings, Collection $flows): array
     {
         $income = (float) $flows->where('direction', 'income')->sum->current_monthly_amount;
-        $expenses = (float) $flows->where('direction', 'expense')->sum->current_monthly_amount;
+        // The loans' escrow is among the expenses; the rest of their payments is not.
+        $expenses = (float) $flows->where('direction', 'expense')->sum->current_monthly_amount + (float) $holdings->sum->principal_and_interest;
 
         return [
             'totals' => $this->fleet->totals($holdings),
@@ -98,7 +100,7 @@ class ArmadaBoard
                 'net' => round($income - $expenses, 2),
             ],
             'holdings_count' => $holdings->count(),
-            'flows_count' => $flows->count(),
+            'flows_count' => $flows->reject->is_escrow->count(),
             // The largest few, for the card on the list page.
             'top_holdings' => $holdings->sortByDesc->value->take(4)->map(fn (Holding $holding): array => [
                 'id' => $holding->id,

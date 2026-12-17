@@ -29,9 +29,12 @@ use App\Models\Finance\Transfer;
  *  - Tax comes off a routed income at the year's average rate on taxed income
  *    (`$taxRates`), because tax is a property of the year's incomes together
  *    and has no exact share to hang on one of them.
- *  - Contributions and payments still arrive from outside the model, as they
- *    do in FleetProjector. To have one come out of an account instead, set it
- *    to zero and add a fixed transfer.
+ *  - Contributions still arrive from outside the model, as they do in
+ *    FleetProjector, and so does the payment of a loan that names no account.
+ *    To have a contribution come out of an account instead, set it to zero
+ *    and add a fixed transfer. A loan paid from an account
+ *    (`payment_account_id`) takes its payment out of it until it is paid off;
+ *    its escrow is a routed expense, which goes on.
  *  - The first twelve months are counted as this calendar year, whatever
  *    today's date, to match the flows' own year-by-year figures.
  */
@@ -55,6 +58,8 @@ class FleetLedger
         $growth = [];
         $monthly = [];
         $rows = [];
+        // The account each loan is paid from, where one is named.
+        $paidFrom = [];
 
         foreach ($holdings as $holding) {
             $rate = $settings[$holding->id]['annual_rate'] ?? $holding->expected_rate;
@@ -66,9 +71,14 @@ class FleetLedger
             $growth[$holding->id] = $holding->is_asset ? Amortization::monthlyGrowth($rate) : $rate / 100 / 12;
             $monthly[$holding->id] = $settings[$holding->id]['monthly_contribution'] ?? $holding->monthly_contribution;
             $rows[$holding->id] = [];
+
+            if ($holding->payment_account_id !== null) {
+                $paidFrom[$holding->id] = $holding->payment_account_id;
+            }
         }
 
         $opening = $this->sides($values, $isAsset);
+        $paidFrom = array_filter($paidFrom, fn (int $accountId): bool => $isAsset[$accountId] ?? false);
 
         // Only what can actually run: a flow or a transfer pointing at a
         // holding that is not being walked is left out rather than guessed at.
@@ -92,6 +102,8 @@ class FleetLedger
             }
 
             for ($month = $index === 0 ? $fromMonth : 1; $month <= 12; $month++) {
+                $payments = [];
+
                 foreach ($values as $id => $value) {
                     $earned = $value * $growth[$id];
 
@@ -107,9 +119,23 @@ class FleetLedger
 
                         $values[$id] = $value + $earned - $paid;
                         $current[$id]['contributions'] += $paid;
+
+                        if (isset($paidFrom[$id])) {
+                            $payments[$paidFrom[$id]] = ($payments[$paidFrom[$id]] ?? 0.0) + $paid;
+                        }
                     }
 
                     $current[$id]['growth'] += $earned;
+                }
+
+                // As an expense routed to an account: what it cannot cover
+                // is unfunded, and the loan is paid all the same.
+                foreach ($payments as $id => $amount) {
+                    $taken = min($amount, $values[$id]);
+
+                    $values[$id] -= $taken;
+                    $current[$id]['withdrawals'] += $taken;
+                    $current[$id]['unfunded'] += $amount - $taken;
                 }
 
                 foreach ($routed as $flow) {

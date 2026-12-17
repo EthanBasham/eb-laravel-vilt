@@ -6167,3 +6167,22 @@ Overview.
 - `Holding::holds_cash` (from MonthGlanceBoard's private list) marks the shared `accounts` prop. The
   flotilla page's own `accounts` prop is gone: it hid the shared one, so its flow form offered no
   accounts.
+
+## 2026-12-17 — Loans, phase 3: payments leave an account, and every loan counts
+
+- `fin_holdings.payment_account_id` (migration `2026_12_17_113349`): the account a loan is paid
+  from, chosen per loan and null by default; nothing is inferred from where rent lands. Cash on
+  hand takes the payment out on its day. `FleetLedger` takes it out monthly until the loan is paid
+  off, and calls what the account can't cover unfunded, as for a routed expense. Escrow rows carry
+  the same account and go on after payoff.
+- **Every loan's payment is spending**, in a flotilla or not: Overview, Income & expenses, armadas,
+  Household, Month and Year at a Glance. `Fleet::cashflow()` now takes the holdings. A loan in no
+  flotilla has a row of its own linked to the loan. A loan with nothing owed has no payment.
+  `Flow::is_paid_with_loan` from phase 1 is gone, since every escrow is now in its loan's payment.
+- A year compared with an outlook has principal and interest added to the outlook's side, so the
+  two are comparable. The Outlook pages and the retirement tabs still leave it out of spending.
+- **Interest after this year** opens on what this year's remaining payments leave. It used to take
+  twelve payments off today's balance whatever the month, which understated a December projection.
+- The sample fleet's loan payments were recorded twice, as expenses and on the loans. The expenses
+  are gone.
+- **Data.** By hand: the owner's mortgage is paid from the account its rent goes into.

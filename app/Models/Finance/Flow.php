@@ -47,7 +47,6 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read bool $is_compound
  * @property-read bool $is_itemized
  * @property-read bool $is_past
- * @property-read bool $is_paid_with_loan
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read bool $is_income
@@ -481,17 +480,7 @@ class Flow extends OwnedModel
      */
     protected function propertyKey(): Attribute
     {
-        return Attribute::get(function (): ?string {
-            if ($this->holding?->flotilla_id) {
-                return "flotilla-{$this->holding->flotilla_id}";
-            }
-
-            if ($this->holding) {
-                return 'holding-'.($this->holding->secured_by_id ?? $this->holding->id);
-            }
-
-            return null;
-        });
+        return Attribute::get(fn (): ?string => $this->holding?->property_key);
     }
 
     /** Rent: income from a property, which its expenses are set against for tax. */
@@ -631,16 +620,6 @@ class Flow extends OwnedModel
 
             return $this->ends_on !== null && $this->ends_on->lt(today());
         });
-    }
-
-    /**
-     * Whether it is already counted in its flotilla's loan payments: the
-     * escrow of one of its loans. Whatever adds those payments to the flows
-     * leaves these out, or the escrow is counted twice.
-     */
-    protected function isPaidWithLoan(): Attribute
-    {
-        return Attribute::get(fn (): bool => $this->is_escrow && $this->holding?->flotilla_id !== null);
     }
 
     /** Whether its category lets it hold items — "Household expenses" does. */

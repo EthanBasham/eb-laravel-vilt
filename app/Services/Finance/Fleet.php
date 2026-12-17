@@ -36,8 +36,9 @@ class Fleet
             ->withExists('paycheckLines as set_by_payroll')
             ->inDefaultOrder()->get();
 
-        // The escrow paid with each loan, which its payment includes.
-        $holdings->where('side', 'liability')->loadMissing('escrowFlows');
+        // Each loan's escrow and history, which what is paid on it in a month
+        // reads, and the account it is paid from.
+        $holdings->where('side', 'liability')->loadMissing(['escrowFlows', 'refinances', 'paymentAccount.parent']);
 
         // One profile for the lot: a holding that follows the market reads
         // its market return.
@@ -72,11 +73,40 @@ class Fleet
         $flowsByHolding = $flows->whereNotNull('holding_id')->groupBy('holding_id');
         $members = $holdings->whereNotNull('flotilla_id')->each(fn (Holding $holding) => $holding
             ->setRelation('flows', $holding->newCollection($flowsByHolding->get($holding->id)?->all() ?? [])));
-        // Their loans' history, for what they paid in a month gone by.
-        $members->where('side', 'liability')->loadMissing('refinances');
 
         return Flotilla::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
             ->each(fn (Flotilla $flotilla) => $flotilla->setRelation('holdings', $flotilla->newCollection($members->where('flotilla_id', $flotilla->id)->values()->all())));
+    }
+
+    /**
+     * A loan's payment as a row among the expenses: shaped as a flow's props
+     * are, as far as the table reads them, and marked `is_loan` so it links
+     * to the loan instead of offering to edit it. Null with nothing paid.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function loanLine(Holding $loan): ?array
+    {
+        if ($loan->payment <= 0) {
+            return null;
+        }
+
+        return [
+            'id' => "loan-{$loan->id}",
+            'is_loan' => true,
+            'holding_id' => $loan->id,
+            'direction' => 'expense',
+            'name' => "{$loan->name} payment",
+            'category_label' => 'Loan payments',
+            'account_name' => $loan->paymentAccount?->full_name,
+            'escrow' => round($loan->escrow, 2),
+            'principal_and_interest' => round($loan->principal_and_interest, 2),
+            'schedule_label' => null,
+            'frequency' => 'monthly',
+            'monthly_amount' => round($loan->payment, 2),
+            'current_monthly_amount' => round($loan->payment, 2),
+            'is_running' => true,
+        ];
     }
 
     /**
@@ -254,10 +284,11 @@ class Fleet
      * @param  Collection<int, Flow>  $flows
      * @return array{income: float, taxes: float, tax_rate: float, expenses: float, net: float, savings_rate: float}
      */
-    public function cashflow(Collection $flows, float $monthlyTaxes = 0.0): array
+    public function cashflow(Collection $flows, Collection $holdings, float $monthlyTaxes = 0.0): array
     {
         $income = (float) $flows->where('direction', 'income')->sum->current_monthly_amount;
-        $expenses = (float) $flows->where('direction', 'expense')->sum->current_monthly_amount;
+        // The loans' escrow is among the expenses; the rest of their payments is not.
+        $expenses = (float) $flows->where('direction', 'expense')->sum->current_monthly_amount + (float) $holdings->sum->principal_and_interest;
 
         return [
             'income' => round($income, 2),

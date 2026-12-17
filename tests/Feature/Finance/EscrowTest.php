@@ -211,17 +211,20 @@ it('counts a flotilla\'s escrow once, inside its loan payment', function () {
     expect($year['months'][0]['expenses'])->toEqual(1200);
 });
 
-it('lists the escrow of a loan in no flotilla as an expense of its own', function () {
+it('counts the escrow of a loan in no flotilla once, inside its own payment', function () {
     ['user' => $user, 'loan' => $loan] = escrowedRental(inFlotilla: false);
 
     $this->actingAs($user)->get(route('finance.cashflow'))->assertInertia(fn ($page) => $page
         ->has('expenses', 1)
-        ->where('expenses.0.is_escrow', true)
-        ->where('expenses.0.holding_id', $loan->id)
-        ->where('cashflow.expenses', 200));
+        ->where('expenses.0', fn ($row) => collect($row)->only(['is_loan', 'holding_id', 'name', 'escrow', 'monthly_amount'])->all()
+            == ['is_loan' => true, 'holding_id' => $loan->id, 'name' => 'Radiant mortgage payment', 'escrow' => 200, 'monthly_amount' => 1200])
+        ->where('cashflow.expenses', 1200));
+
+    // A rental's loan comes off the top, as in a flotilla.
+    $this->actingAs($user)->get(route('finance.household'))->assertInertia(fn ($page) => $page->where('base.properties', 1200));
 
     expect(escrowExpenseRows($user, 2026, 10))->toHaveCount(1)
-        ->sequence(fn ($row) => $row->toMatchArray(['name' => 'Radiant mortgage escrow', 'planned' => 200, 'flow' => null, 'is_loan' => true]));
+        ->sequence(fn ($row) => $row->toMatchArray(['name' => 'Radiant mortgage payment', 'planned' => 1200, 'escrow' => 200, 'flow' => null, 'is_loan' => true]));
 });
 
 // Projecting it

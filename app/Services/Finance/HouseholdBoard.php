@@ -3,8 +3,8 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
-use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -15,13 +15,13 @@ use App\Models\User;
  *
  * "What it has to spend" is income less the month's income tax and less
  * what the rental properties cost: a property that earns rent is set apart,
- * its costs and its flotilla's loan payments coming off the top, so only its
+ * its costs and its loans' payments coming off the top, so only its
  * net reaches the household. What is left is shared between needs, wants and
  * savings by the 50 / 30 / 20 guideline:
  *
  * - needs and wants are every other expense by its mark, a paycheck
- *   deduction that is spent (a premium, an FSA) as a need, and the loan
- *   payments of a flotilla that earns no rent (a home) as a need;
+ *   deduction that is spent (a premium, an FSA) as a need, and the payments
+ *   of every other loan (a home's, a car's) as needs;
  * - a paycheck deduction paid into an account (401(k), HSA) is saving, and
  *   stays in what is left to save.
  *
@@ -41,20 +41,20 @@ class HouseholdBoard
     public function for(User $user): array
     {
         $flows = $this->fleet->flows($user);
-        $flotillas = $this->fleet->flotillas($user, $this->fleet->holdings($user), $flows);
+        $loans = $this->fleet->holdings($user)->where('side', 'liability');
 
         // A property is a rental when something on it earns rent.
         $rentals = $flows->filter->is_rental->pluck('property_key')->unique();
         $isRental = fn (?string $propertyKey): bool => $propertyKey !== null && $rentals->contains($propertyKey);
-        [$rentalFlotillas, $otherFlotillas] = $flotillas->partition(fn (Flotilla $flotilla): bool => $isRental("flotilla-{$flotilla->id}"));
+        [$rentalLoans, $otherLoans] = $loans->partition(fn (Holding $loan): bool => $isRental($loan->property_key));
 
         $income = (float) $flows->where('direction', 'income')->sum->current_monthly_amount;
         $taxes = $this->tax->monthlyRunRateTax($flows, Profile::for($user));
 
-        // A flotilla's escrow is in its loan payments.
-        $expenses = $this->fleet->flowLeaves($flows)->where('direction', 'expense')->reject->is_paid_with_loan;
+        // An escrow is in its loan's payment.
+        $expenses = $this->fleet->flowLeaves($flows)->where('direction', 'expense')->reject->is_escrow;
         [$rentalCosts, $spending] = $expenses->partition(fn (Flow $flow): bool => $isRental($flow->property_key));
-        $properties = (float) $rentalCosts->sum->current_monthly_amount + (float) $rentalFlotillas->sum->loan_payments;
+        $properties = (float) $rentalCosts->sum->current_monthly_amount + (float) $rentalLoans->sum->payment;
 
         $deductions = $flows->where('direction', 'income')->filter->has_paycheck
             // Each line works out its month from its job, which is already in hand.
@@ -62,7 +62,7 @@ class HouseholdBoard
             ->filter(fn (PaycheckLine $line): bool => $line->section === 'deduction');
         [$paidIntoAccounts, $spentDeductions] = $deductions->partition(fn (PaycheckLine $line): bool => (bool) config("finance.paycheck_line_types.{$line->type}.account"));
         $payrollSpending = (float) $spentDeductions->sum->current_monthly_amount;
-        $loanPayments = (float) $otherFlotillas->sum->loan_payments;
+        $loanPayments = (float) $otherLoans->sum->payment;
 
         $needs = (float) $spending->where('is_essential', true)->sum->current_monthly_amount + $payrollSpending + $loanPayments;
         $wants = (float) $spending->where('is_essential', false)->sum->current_monthly_amount;

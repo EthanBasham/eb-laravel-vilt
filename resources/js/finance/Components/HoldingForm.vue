@@ -66,6 +66,8 @@ const form = useForm({
     escrow_from: null,
     // The day of the month a debt's payment is due; blank spreads it over the month.
     payment_day: null,
+    // The account a debt is paid from; none unless one is chosen.
+    payment_account_id: null,
     secured_by_id: null,
     notes: '',
 });
@@ -130,6 +132,7 @@ watch(() => props.open, (open) => {
         form.escrow = props.holding.escrow ?? 0;
         form.escrow_from = null;
         form.payment_day = props.holding.payment_day ?? null;
+        form.payment_account_id = props.holding.payment_account_id ?? null;
         form.secured_by_id = props.holding.secured_by_id;
         form.notes = props.holding.notes ?? '';
 
@@ -165,6 +168,7 @@ const builtName = computed(() => {
 const canFollowMarket = computed(() => Boolean(types.value[form.type]?.follows_market));
 const marketReturnRate = computed(() => usePage().props.market_return_rate);
 
+const payingAccounts = computed(() => (usePage().props.accounts ?? []).filter((account) => account.holds_cash));
 const hasEscrow = computed(() => Boolean(types.value[form.type]?.has_escrow));
 const totalPayment = computed(() => (Number(form.monthly_contribution) || 0) + (Number(form.escrow) || 0));
 // A change to an escrow already recorded leaves what was paid before it alone.
@@ -292,9 +296,17 @@ const save = () => {
                 </div>
             </div>
 
-            <Field v-if="isLiability" label="Payment due on day" hint="Of each month. Puts the payment on its day on the At a glance calendar; blank spreads it over the month." :error="form.errors.payment_day">
-                <input v-model.number="form.payment_day" type="number" min="1" max="31" step="1" placeholder="—">
-            </Field>
+            <div v-if="isLiability" class="grid gap-4 sm:grid-cols-2">
+                <Field label="Payment due on day" hint="Of each month. Blank spreads it over the month on the At a glance calendar." :error="form.errors.payment_day">
+                    <input v-model.number="form.payment_day" type="number" min="1" max="31" step="1" placeholder="—">
+                </Field>
+                <Field v-if="payingAccounts.length" label="Paid from" hint="The account it comes out of, in cash on hand and the projections." :error="form.errors.payment_account_id">
+                    <select v-model="form.payment_account_id">
+                        <option :value="null">No account in particular</option>
+                        <option v-for="account in payingAccounts" :key="account.id" :value="account.id">{{ account.name }}</option>
+                    </select>
+                </Field>
+            </div>
 
             <label v-if="hasLiquidityChoice" class="flex items-center gap-2 text-sm text-fin-charcoal">
                 <input v-model="form.is_liquid" type="checkbox">

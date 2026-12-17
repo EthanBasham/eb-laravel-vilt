@@ -62,6 +62,9 @@ class SaveHoldingRequest extends FinanceRequest
             'escrow_from' => ['nullable', 'date_format:Y-m'],
             // The day a debt's payment is due; kept only on a debt.
             'payment_day' => ['nullable', 'integer', 'between:1,31'],
+            // The account a debt is paid from, if its payment should leave
+            // one. Left out, it stays as it was.
+            'payment_account_id' => ['sometimes', 'nullable', 'integer', $this->owned(Holding::class)->where('side', 'asset')],
             /*
              * Only one of the user's own assets can stand behind a debt.
              * Without the user_id constraint this would accept any id in the
@@ -124,6 +127,12 @@ class SaveHoldingRequest extends FinanceRequest
 
                 $type = $this->input('type');
                 $editing = $this->route('holding');
+
+                // Money leaves an account that carries a balance of its own,
+                // not one that is only the sum of others.
+                if ($this->filled('payment_account_id') && ! $validator->errors()->has('payment_account_id') && Holding::query()->where('parent_id', $this->input('payment_account_id'))->exists()) {
+                    $validator->errors()->add('payment_account_id', 'Pick one of the accounts inside it.');
+                }
 
                 if ($this->filled('parent_id')) {
                     $parent = Holding::query()->find($this->input('parent_id'));
@@ -212,6 +221,7 @@ class SaveHoldingRequest extends FinanceRequest
             'annual_rate' => $validated['annual_rate'] ?? 0,
             'monthly_contribution' => $validated['monthly_contribution'] ?? 0,
             'payment_day' => config("finance.holding_types.{$validated['type']}.side") === 'liability' ? ($validated['payment_day'] ?? null) : null,
+            'payment_account_id' => config("finance.holding_types.{$validated['type']}.side") === 'liability' ? (array_key_exists('payment_account_id', $validated) ? $validated['payment_account_id'] : $editing?->payment_account_id) : null,
             'is_liquid' => config("finance.holding_types.{$validated['type']}.has_liquidity_choice", false) && ($validated['is_liquid'] ?? false),
             'follows_market' => config("finance.holding_types.{$validated['type']}.follows_market", false) && ($validated['follows_market'] ?? $this->route('holding')?->follows_market ?? false),
             'credit_limit' => config("finance.holding_types.{$validated['type']}.has_credit_limit", false) ? ($validated['credit_limit'] ?? null) : null,

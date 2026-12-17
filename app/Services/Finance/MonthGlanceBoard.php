@@ -77,14 +77,14 @@ class MonthGlanceBoard
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
         $landings = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->occurrencesIn($month, $inflationRate, $retirementYear)]);
 
-        // A flotilla's escrow is in its loans' row.
-        $rows = $leaves->reject->is_paid_with_loan->map(function (Flow $flow) use ($landings, $actuals): array {
+        // An escrow is in its loan's row.
+        $rows = $leaves->reject->is_escrow->map(function (Flow $flow) use ($landings, $actuals): array {
             $planned = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
 
             return [
                 'id' => $flow->id,
-                'name' => $flow->is_escrow ? "{$flow->holding->name} escrow" : $flow->name,
+                'name' => $flow->name,
                 'direction' => $flow->direction,
                 'category_label' => $flow->category_label,
                 'holding_name' => $flow->holding?->name,
@@ -96,17 +96,18 @@ class MonthGlanceBoard
                 'landings' => array_values(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] !== null)),
                 // What lands on no day of its own, spread over the month.
                 'spread' => round(array_sum(array_column(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] === null), 'amount')), 2),
-                // An escrow is edited, like the rest of its payment, on the loan.
-                'flow' => $flow->is_escrow ? null : $flow->props,
-                'is_loan' => (bool) $flow->is_escrow,
+                'flow' => $flow->props,
             ];
         })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
 
-        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
-            ->filter(fn (array $loans): bool => $loans['landings']->isNotEmpty())
+        // A flotilla's loans are one row, and every other loan one of its own.
+        $loans = $holdings->where('side', 'liability');
+        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['id' => "loans-{$flotilla->id}", 'name' => "{$flotilla->name} loan payments", 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
+            ->concat($loans->whereNull('flotilla_id')->map(fn (Holding $loan): array => ['id' => "loan-{$loan->id}", 'name' => "{$loan->name} payment", 'landings' => collect([$loan->landingIn($month, $inflationRate)])->where('amount', '>', 0)]))
+            ->filter(fn (array $row): bool => $row['landings']->isNotEmpty())
             ->map(fn (array $loans): array => [
-                'id' => "loans-{$loans['flotilla']->id}",
-                'name' => "{$loans['flotilla']->name} loan payments",
+                'id' => $loans['id'],
+                'name' => $loans['name'],
                 'direction' => 'expense',
                 'category_label' => 'Loan payments',
                 'holding_name' => null,
@@ -139,7 +140,7 @@ class MonthGlanceBoard
         // With nothing chosen yet, the cash accounts.
         $selected = $selected->isEmpty() ? $leafAccounts->where('type', 'cash')->pluck('id')->values() : $selected;
 
-        $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $profile))->values();
+        $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $loans, $profile))->values();
 
         $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereBetween('taken_at', [$month, $end])->inDefaultOrder()->with('lines')->get();
 
@@ -224,16 +225,17 @@ class MonthGlanceBoard
      * the nearest balance known.
      *
      * @param  Collection<int, Flow>  $leaves
+     * @param  Collection<int, Holding>  $loans
      * @return array<string, mixed>
      */
-    private function cashOnHand(User $user, Holding $account, Carbon $month, Collection $leaves, Profile $profile): array
+    private function cashOnHand(User $user, Holding $account, Carbon $month, Collection $leaves, Collection $loans, Profile $profile): array
     {
         $end = $month->copy()->endOfMonth()->startOfDay();
         [$anchorOn, $anchorBalance, $anchorLabel] = $this->anchor($user, $account, $month);
 
         $from = $anchorOn->lt($month) ? $anchorOn->copy() : $month->copy();
         $to = $anchorOn->gt($end) ? $anchorOn->copy() : $end->copy();
-        $changes = $this->dailyChanges($user, $account, $from, $to, $leaves, $profile);
+        $changes = $this->dailyChanges($user, $account, $from, $to, $leaves, $loans, $profile);
         $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()
             ->where(fn ($query) => $query->where('from_holding_id', $account->id)->orWhere('to_holding_id', $account->id))->get();
 
@@ -322,32 +324,43 @@ class MonthGlanceBoard
      * keyed "Y-m-d". Money with no day is spread over its month.
      *
      * @param  Collection<int, Flow>  $leaves
+     * @param  Collection<int, Holding>  $loans
      * @return array<string, float>
      */
-    private function dailyChanges(User $user, Holding $account, Carbon $from, Carbon $to, Collection $leaves, Profile $profile): array
+    private function dailyChanges(User $user, Holding $account, Carbon $from, Carbon $to, Collection $leaves, Collection $loans, Profile $profile): array
     {
         $changes = [];
         $add = function (string $date, float $amount) use (&$changes): void {
             $changes[$date] = ($changes[$date] ?? 0.0) + $amount;
         };
 
+        $land = function (Carbon $month, ?string $on, float $amount) use ($add): void {
+            if ($on !== null) {
+                $add($on, $amount);
+
+                return;
+            }
+
+            foreach (range(1, $month->daysInMonth) as $day) {
+                $add($month->copy()->day($day)->toDateString(), $amount / $month->daysInMonth);
+            }
+        };
+
         $routed = $leaves->where('account_id', $account->id);
+        $paidFromHere = $loans->where('payment_account_id', $account->id);
 
         for ($month = $from->copy()->startOfMonth(); $month->lte($to); $month->addMonth()) {
             foreach ($routed as $flow) {
                 $sign = $flow->is_income ? $this->landsShare($flow) : -1.0;
 
                 foreach ($flow->occurrencesIn($month, $profile->inflation_rate, $profile->retirement_year) as $landing) {
-                    if ($landing['on'] !== null) {
-                        $add($landing['on'], $sign * $landing['amount']);
-
-                        continue;
-                    }
-
-                    foreach (range(1, $month->daysInMonth) as $day) {
-                        $add($month->copy()->day($day)->toDateString(), $sign * $landing['amount'] / $month->daysInMonth);
-                    }
+                    $land($month, $landing['on'], $sign * $landing['amount']);
                 }
+            }
+
+            // The escrow is among the flows, paid from the same account.
+            foreach ($paidFromHere as $loan) {
+                $land($month, $loan->landingIn($month)['on'], -$loan->paymentIn($month));
             }
         }
 

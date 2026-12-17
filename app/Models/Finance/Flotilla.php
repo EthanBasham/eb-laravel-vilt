@@ -207,7 +207,7 @@ class Flotilla extends OwnedModel
     /** The part of its loans' payments that pays them down, a month. */
     protected function principalAndInterest(): Attribute
     {
-        return Attribute::get(fn (): float => (float) $this->loans->sum->contribution);
+        return Attribute::get(fn (): float => (float) $this->loans->sum->principal_and_interest);
     }
 
     /** The escrow paid with its loans a month. */
@@ -223,31 +223,15 @@ class Flotilla extends OwnedModel
     }
 
     /**
-     * What was paid on its loans in a given month, escrow and all, by their history:
-     * a refinance changes the payment from its first, and a month between
-     * closing and that first payment has none (Holding::paymentIn()).
-     */
-    public function loanPaymentsIn(Carbon $month, ?float $inflationRate = null): float
-    {
-        return (float) $this->loans->sum(fn (Holding $loan): float => $loan->paymentIn($month) + $loan->escrowIn($month, $inflationRate));
-    }
-
-    /**
-     * Its loans' payments in a month as Flow::occurrencesIn() gives a flow's:
-     * each on its loan's payment day (the month's last day for a day past
-     * it), or `on` null for a loan with none, to be spread over the month.
+     * Its loans' payments in a month, each as Holding::landingIn() gives it,
+     * less those with nothing paid.
      *
      * @return list<array{on: string|null, amount: float, escrow: float}>
      */
     public function loanLandingsIn(Carbon $month, ?float $inflationRate = null): array
     {
         return $this->loans
-            ->map(fn (Holding $loan): array => [
-                'on' => $loan->payment_day ? $month->copy()->day(min($loan->payment_day, $month->daysInMonth))->toDateString() : null,
-                'amount' => $loan->paymentIn($month) + $loan->escrowIn($month, $inflationRate),
-                // How much of it is escrow.
-                'escrow' => $loan->escrowIn($month, $inflationRate),
-            ])
+            ->map(fn (Holding $loan): array => $loan->landingIn($month, $inflationRate))
             ->filter(fn (array $landing): bool => $landing['amount'] > 0)
             ->values()->all();
     }

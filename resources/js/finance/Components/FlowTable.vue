@@ -11,8 +11,8 @@ import { asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
  * A row marked `is_flotilla` is a flotilla's flows as one line, its loans'
  * payments included on the expense side: it links to the flotilla, where
  * they are itemised and edited, rather than being edited here. A household
- * expense links to its own page, where its items are set up. A loan's escrow
- * is edited on the loan, so its row links there.
+ * expense links to its own page, where its items are set up. A loan's
+ * payment is edited on the loan, so its row links there.
  */
 const props = defineProps({
     flows: { type: Array, required: true },
@@ -74,7 +74,7 @@ const remove = (flow) => {
                     <td class="px-5 py-3">
                         <Link v-if="flow.is_flotilla" :href="`/finance/flotillas/${flow.flotilla_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_itemized" href="/finance/cashflow/household" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
-                        <Link v-else-if="flow.is_escrow" :href="`/finance/fleet/${flow.holding_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <Link v-else-if="flow.is_loan" :href="`/finance/fleet/${flow.holding_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <span v-else class="font-medium text-fin-black">{{ flow.name }}</span>
                         <span v-if="!flow.is_running" class="ml-2 whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] text-fin-gold-600">
                             {{ flow.starts_later ? `Starts ${asMonth(flow.starts_on)}` : 'Ended' }}
@@ -96,6 +96,10 @@ const remove = (flow) => {
                             <template v-if="flow.loan_payments">Includes {{ moneyExact(flow.loan_payments) }} in loan payments</template>
                             <template v-else>Itemised on its page</template>
                         </span>
+                    </td>
+                    <td v-else-if="flow.is_loan" class="px-3 py-3 text-fin-grey-600">
+                        <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ moneyExact(flow.monthly_amount) }}</span> a month</span>
+                        <span v-if="flow.escrow" class="block text-xs text-fin-grey-500">Includes {{ moneyExact(flow.escrow) }} escrow</span>
                     </td>
                     <td v-else-if="flow.items_count" class="px-3 py-3 text-fin-grey-600">
                         <Link href="/finance/cashflow/household" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
@@ -131,8 +135,8 @@ const remove = (flow) => {
                     <td v-if="flow.is_flotilla" class="whitespace-nowrap px-5 py-3 text-right">
                         <Link :href="`/finance/flotillas/${flow.flotilla_id}`" class="fin-icon-btn" :aria-label="`Open ${flow.name}`"><IconArrowRight :size="16" /></Link>
                     </td>
-                    <td v-else-if="flow.is_escrow" class="whitespace-nowrap px-5 py-3 text-right">
-                        <Link :href="`/finance/fleet/${flow.holding_id}`" class="fin-icon-btn" :aria-label="`Open ${flow.holding_name}`"><IconArrowRight :size="16" /></Link>
+                    <td v-else-if="flow.is_loan" class="whitespace-nowrap px-5 py-3 text-right">
+                        <Link :href="`/finance/fleet/${flow.holding_id}`" class="fin-icon-btn" :aria-label="`Open the loan of ${flow.name}`"><IconArrowRight :size="16" /></Link>
                     </td>
                     <td v-else class="whitespace-nowrap px-5 py-3 text-right">
                         <button type="button" class="fin-icon-btn" :aria-label="`Edit ${flow.name}`" @click="emit('edit', flow)"><IconPencil :size="16" /></button>

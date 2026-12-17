@@ -35,7 +35,9 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read bool $has_escrow
  * @property-read bool $holds_cash
  * @property-read float $escrow
+ * @property-read float $principal_and_interest
  * @property-read float $payment
+ * @property-read string $property_key
  * @property-read array{on: string|null, interest: float}|null $payoff
  * @property-read string $full_name
  * @property-read bool $is_asset
@@ -52,7 +54,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'payment_account_id', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -360,7 +362,31 @@ class Holding extends OwnedModel
             $previous = $refinance;
         }
 
-        return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $this->contribution;
+        if ($previous !== null && $month->lt($previous->first_payment_month)) {
+            return 0.0;
+        }
+
+        // From now on a loan with nothing owed has nothing to pay.
+        return $month->lt(now()->startOfMonth()) ? $this->contribution : $this->principal_and_interest;
+    }
+
+    /**
+     * Its payment in a month as Flow::occurrencesIn() gives a flow's: on its
+     * payment day (the month's last day for a day past it), or `on` null
+     * with none, to be spread over the month. `escrow` is how much of the
+     * amount that is.
+     *
+     * @return array{on: string|null, amount: float, escrow: float}
+     */
+    public function landingIn(Carbon $month, ?float $inflationRate = null): array
+    {
+        $escrow = $this->escrowIn($month, $inflationRate);
+
+        return [
+            'on' => $this->payment_day ? $month->copy()->day(min($this->payment_day, $month->daysInMonth))->toDateString() : null,
+            'amount' => $this->paymentIn($month) + $escrow,
+            'escrow' => $escrow,
+        ];
     }
 
     /** Whether money can be paid into it or out of it: an asset that is not a house, a car or a business. */
@@ -381,13 +407,16 @@ class Holding extends OwnedModel
         return Attribute::get(fn (): float => $this->escrowIn(now()));
     }
 
-    /**
-     * What is paid on it a month today, escrow and all. Only `contribution`,
-     * the principal and interest, pays a debt down.
-     */
+    /** The part of a loan's payment that pays it down, a month today: nothing once nothing is owed. */
+    protected function principalAndInterest(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->is_asset || $this->value <= 0 ? 0.0 : $this->contribution);
+    }
+
+    /** What is paid on a loan a month today, escrow and all; on an asset, what is paid into it. */
     protected function payment(): Attribute
     {
-        return Attribute::get(fn (): float => $this->contribution + $this->escrow);
+        return Attribute::get(fn (): float => $this->is_asset ? $this->contribution : $this->principal_and_interest + $this->escrow);
     }
 
     /**
@@ -502,6 +531,7 @@ class Holding extends OwnedModel
                 ]))->fill([
                     ...$stretch,
                     'schedule' => $this->payment_day ? ['day' => $this->payment_day] : null,
+                    'account_id' => $this->payment_account_id,
                 ])->save();
             }
         });
@@ -523,7 +553,7 @@ class Holding extends OwnedModel
 
     /**
      * Brings its escrow in step after the loan is saved: the amount sent, if
-     * it is not today's already, and the day it is paid. The first amount a
+     * it is not today's already, and the day and account it is paid on and from. The first amount a
      * loan is given is taken as paid from the start; a change to one starts
      * this month unless another is given. A loan changed to a type with no
      * escrow loses it.
@@ -602,6 +632,12 @@ class Holding extends OwnedModel
             }
 
             $years[$year] = [['interest' => $interest, 'rental_share' => $share]];
+
+            // This year counts twelve months, but only the payments it has
+            // left bring down what next year opens with.
+            if ($year === now()->year) {
+                $balance = $this->balanceAtYearEnd();
+            }
         }
 
         $thisYear = $this->refinances->filter(fn (Refinance $refinance): bool => $refinance->closed_on->year === now()->year)->values();
@@ -611,6 +647,24 @@ class Holding extends OwnedModel
         }
 
         return $years;
+    }
+
+    /**
+     * What will be owed at the end of this year: today's balance, less the
+     * payments still to come in it. This month's counts as made unless its
+     * day has yet to come.
+     */
+    private function balanceAtYearEnd(): float
+    {
+        $balance = abs((float) $this->balance);
+        $monthlyRate = (float) $this->annual_rate / 100 / 12;
+        $payments = 12 - now()->month + ($this->payment_day !== null && now()->day < min($this->payment_day, now()->daysInMonth) ? 1 : 0);
+
+        for ($payment = 0; $payment < $payments; $payment++) {
+            $balance = max(0.0, $balance * (1 + $monthlyRate) - (float) $this->contribution);
+        }
+
+        return $balance;
     }
 
     /**
@@ -788,6 +842,16 @@ class Holding extends OwnedModel
         return Attribute::get(fn (): ?int => $this->parent ? $this->parent->armada_id : $this->armada_id);
     }
 
+    /**
+     * The property it belongs to, for setting a rental's costs against its
+     * rent: its flotilla, else the asset itself or the one a loan is
+     * secured by.
+     */
+    protected function propertyKey(): Attribute
+    {
+        return Attribute::get(fn (): string => $this->flotilla_id ? "flotilla-{$this->flotilla_id}" : 'holding-'.($this->secured_by_id ?? $this->id));
+    }
+
     protected function props(): Attribute
     {
         return Attribute::get(fn (): array => [
@@ -816,6 +880,8 @@ class Holding extends OwnedModel
             'monthly_contribution' => $this->monthly_contribution,
             'contribution' => $this->contribution,
             'payment_day' => $this->payment_day,
+            'payment_account_id' => $this->payment_account_id,
+            'payment_account_name' => $this->payment_account_id ? $this->paymentAccount?->full_name : null,
             'has_escrow' => $this->has_escrow,
             'escrow' => round($this->escrow, 2),
             'escrow_entries' => $this->escrowEntries(),
@@ -943,6 +1009,16 @@ class Holding extends OwnedModel
     public function refinances(): HasMany
     {
         return $this->hasMany(Refinance::class)->orderBy('closed_on')->orderBy('id');
+    }
+
+    /**
+     * The account a loan is paid from.
+     *
+     * @return BelongsTo<Holding, $this>
+     */
+    public function paymentAccount(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'payment_account_id');
     }
 
     /** @return BelongsTo<Holding, $this> */
