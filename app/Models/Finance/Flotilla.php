@@ -215,6 +215,24 @@ class Flotilla extends OwnedModel
         return (float) $this->loans->sum(fn (Holding $loan): float => $loan->paymentIn($month));
     }
 
+    /**
+     * Its loans' payments in a month as Flow::occurrencesIn() gives a flow's:
+     * each on its loan's payment day (the month's last day for a day past
+     * it), or `on` null for a loan with none, to be spread over the month.
+     *
+     * @return list<array{on: string|null, amount: float}>
+     */
+    public function loanLandingsIn(Carbon $month): array
+    {
+        return $this->loans
+            ->map(fn (Holding $loan): array => [
+                'on' => $loan->payment_day ? $month->copy()->day(min($loan->payment_day, $month->daysInMonth))->toDateString() : null,
+                'amount' => $loan->paymentIn($month),
+            ])
+            ->filter(fn (array $landing): bool => $landing['amount'] > 0)
+            ->values()->all();
+    }
+
     protected function props(): Attribute
     {
         return Attribute::get(fn (): array => [

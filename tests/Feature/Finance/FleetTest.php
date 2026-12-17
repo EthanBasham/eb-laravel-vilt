@@ -85,6 +85,7 @@ it('refuses a holding it cannot make sense of', function (array $overrides, stri
     'an asset with no rate' => [['annual_rate' => null], 'annual_rate'],
     'an asset with no contribution' => [['monthly_contribution' => null], 'monthly_contribution'],
     'a negative credit limit' => [['type' => 'credit_card', 'credit_limit' => -1], 'credit_limit'],
+    'a payment day past 31' => [['type' => 'mortgage', 'payment_day' => 32], 'payment_day'],
 ]);
 
 it('saves a debt\'s blank rate and payment as 0', function () {
@@ -127,6 +128,19 @@ it('keeps a built name in step with the account and a typed one as typed', funct
     expect($built->fresh()->name)->toBe('Vanguard Roth IRA')
         ->and($typed->fresh()->name)->toBe('Emergency Roth');
 });
+
+it('keeps a payment day only on a debt', function (string $type, ?int $kept) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->post(route('finance.fleet.store'), holdingPayload(['type' => $type, 'payment_day' => 15]))
+        ->assertSessionHasNoErrors();
+
+    expect(Holding::query()->onlyOwnedBy($user)->sole()->payment_day)->toBe($kept);
+})->with([
+    'a mortgage' => ['mortgage', 15],
+    'a brokerage account' => ['brokerage', null],
+]);
 
 it('keeps the liquid choice only on a type that offers it', function (string $type, bool $kept) {
     $user = User::factory()->create();

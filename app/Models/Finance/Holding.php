@@ -45,7 +45,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -75,6 +75,7 @@ class Holding extends OwnedModel
             'annual_rate' => 'float',
             'follows_market' => 'boolean',
             'monthly_contribution' => 'float',
+            'payment_day' => 'integer',
         ];
     }
 
@@ -622,6 +623,7 @@ class Holding extends OwnedModel
             'expected_rate' => round($this->expected_rate, 3),
             'monthly_contribution' => $this->monthly_contribution,
             'contribution' => $this->contribution,
+            'payment_day' => $this->payment_day,
             // Its contribution is what paycheck lines pay into it, kept in
             // step by them rather than typed (Fleet::holdings() asks).
             'set_by_payroll' => (bool) ($this->set_by_payroll ?? false),

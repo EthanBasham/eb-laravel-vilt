@@ -29,7 +29,8 @@ use App\Models\User;
  *
  * A loan's payment is the one it had that month (Holding::paymentIn()), so a
  * refinance changes it from the new loan's first payment, and a loan
- * refinanced in the month is listed with what it did.
+ * refinanced in the month is listed with what it did. It lands on the loan's
+ * payment day, or is spread over the month when it has none.
  *
  * Cash on hand walks an account a day at a time from a known balance — today's
  * for this month and later, the nearest balance update for a month gone by —
@@ -101,8 +102,8 @@ class MonthGlanceBoard
             ];
         })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
 
-        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'paid' => round($flotilla->loanPaymentsIn($month), 2)])
-            ->filter(fn (array $loans): bool => $loans['paid'] > 0)
+        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'landings' => collect($flotilla->loanLandingsIn($month))])
+            ->filter(fn (array $loans): bool => $loans['landings']->isNotEmpty())
             ->map(fn (array $loans): array => [
                 'id' => "loans-{$loans['flotilla']->id}",
                 'name' => "{$loans['flotilla']->name} loan payments",
@@ -110,11 +111,12 @@ class MonthGlanceBoard
                 'category_label' => 'Loan payments',
                 'holding_name' => null,
                 'is_essential' => true,
-                'planned' => $loans['paid'],
+                'planned' => round((float) $loans['landings']->sum('amount'), 2),
                 'actual' => null,
                 'variance' => null,
-                'landings' => [],
-                'spread' => $loans['paid'],
+                'landings' => $loans['landings']->whereNotNull('on')->values()->all(),
+                // A loan with no payment day is spread over the month.
+                'spread' => round((float) $loans['landings']->whereNull('on')->sum('amount'), 2),
                 'flow' => null,
                 // Paid on the loans, not recorded here.
                 'is_loan' => true,

@@ -258,6 +258,21 @@ it('lists a flotilla\'s loan payments with the month\'s expenses, with nothing t
         ->toMatchArray(['name' => 'Duplex loan payments', 'planned' => 900.0, 'is_loan' => true, 'flow' => null]);
 });
 
+it('puts each loan\'s payment on its payment day, the month\'s last for a day past it, and spreads one with none', function () {
+    $user = User::factory()->create();
+    $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => 'Duplex']);
+    Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'monthly_contribution' => 900, 'payment_day' => 1]);
+    Holding::factory()->liability('heloc')->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'monthly_contribution' => 100, 'payment_day' => 31]);
+    Holding::factory()->liability('heloc')->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'monthly_contribution' => 50]);
+
+    $page = monthPage($user, 2026, 11);
+    $days = collect($page['calendar']['days'])->keyBy('date');
+
+    expect(collect($page['expenses'])->firstWhere('id', "loans-{$flotilla->id}"))->toMatchArray(['planned' => 1050.0, 'spread' => 50.0])
+        ->and($days['2026-11-01']['landings'])->toEqual([['name' => 'Duplex loan payments', 'direction' => 'expense', 'amount' => 900.0]])
+        ->and($days['2026-11-30']['landings'])->toEqual([['name' => 'Duplex loan payments', 'direction' => 'expense', 'amount' => 100.0]]);
+});
+
 it('follows a cash account through the month from today\'s balance', function () {
     $user = User::factory()->create();
     $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);

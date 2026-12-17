@@ -58,6 +58,8 @@ const form = useForm({
     // when this is turned off again.
     follows_market: false,
     monthly_contribution: 0,
+    // The day of the month a debt's payment is due; blank spreads it over the month.
+    payment_day: null,
     secured_by_id: null,
     notes: '',
 });
@@ -119,6 +121,7 @@ watch(() => props.open, (open) => {
         form.annual_rate = props.holding.annual_rate;
         form.follows_market = props.holding.follows_market;
         form.monthly_contribution = props.holding.monthly_contribution;
+        form.payment_day = props.holding.payment_day ?? null;
         form.secured_by_id = props.holding.secured_by_id;
         form.notes = props.holding.notes ?? '';
 
@@ -259,6 +262,10 @@ const save = () => {
                     <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability" :disabled="holding?.set_by_payroll">
                 </Field>
             </div>
+
+            <Field v-if="isLiability" label="Payment due on day" hint="Of each month. Puts the payment on its day on the Month at a Glance calendar; blank spreads it over the month." :error="form.errors.payment_day">
+                <input v-model.number="form.payment_day" type="number" min="1" max="31" step="1" placeholder="—">
+            </Field>
 
             <label v-if="hasLiquidityChoice" class="flex items-center gap-2 text-sm text-fin-charcoal">
                 <input v-model="form.is_liquid" type="checkbox">

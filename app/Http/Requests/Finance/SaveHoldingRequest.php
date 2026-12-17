@@ -54,6 +54,8 @@ class SaveHoldingRequest extends FinanceRequest
             // it; left out, as older callers do, it stays as it was.
             'follows_market' => ['sometimes', 'boolean'],
             'monthly_contribution' => [Rule::requiredIf($isAsset), 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            // The day a debt's payment is due; kept only on a debt.
+            'payment_day' => ['nullable', 'integer', 'between:1,31'],
             /*
              * Only one of the user's own assets can stand behind a debt.
              * Without the user_id constraint this would accept any id in the
@@ -159,7 +161,7 @@ class SaveHoldingRequest extends FinanceRequest
      * retirement account, so a holding changed from one to another type does
      * not keep describing itself as a Roth IRA. A credit limit is cleared the
      * same way on a type that has none, as is the liquid choice, and a
-     * debt's blank rate or payment
+     * payment day on anything not a debt. A debt's blank rate or payment
      * is saved as 0.
      *
      * @return array<string, mixed>
@@ -194,6 +196,7 @@ class SaveHoldingRequest extends FinanceRequest
             'tax_type' => $isRetirement ? $validated['tax_type'] : null,
             'annual_rate' => $validated['annual_rate'] ?? 0,
             'monthly_contribution' => $validated['monthly_contribution'] ?? 0,
+            'payment_day' => config("finance.holding_types.{$validated['type']}.side") === 'liability' ? ($validated['payment_day'] ?? null) : null,
             'is_liquid' => config("finance.holding_types.{$validated['type']}.has_liquidity_choice", false) && ($validated['is_liquid'] ?? false),
             'follows_market' => config("finance.holding_types.{$validated['type']}.follows_market", false) && ($validated['follows_market'] ?? $this->route('holding')?->follows_market ?? false),
             'credit_limit' => config("finance.holding_types.{$validated['type']}.has_credit_limit", false) ? ($validated['credit_limit'] ?? null) : null,
