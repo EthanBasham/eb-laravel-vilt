@@ -299,6 +299,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
         <FlowForm
             :open="form.open" :flow="form.flow" :direction="form.direction" :holdings="holdings"
             :frequency="form.flow ? null : 'once'" :starts-on="form.flow ? null : oneOffDate"
+            :category="form.flow || form.direction !== 'income' ? null : 'contract'"
             @close="form.open = false"
         />
     </section>
