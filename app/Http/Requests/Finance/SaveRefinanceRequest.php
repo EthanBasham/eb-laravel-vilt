@@ -36,6 +36,9 @@ class SaveRefinanceRequest extends FinanceRequest
 
             'new_rate' => ['nullable', 'numeric', 'between:0,100'],
             'new_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            // Paid on top of it from the first payment; left out, the loan's
+            // escrow stays as it is.
+            'new_escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
         ];
     }
 
@@ -76,7 +79,7 @@ class SaveRefinanceRequest extends FinanceRequest
     public function refinanceAttributes(): array
     {
         return [
-            ...collect($this->validated())->except(['new_rate', 'new_payment'])->all(),
+            ...collect($this->validated())->except(['new_rate', 'new_payment', 'new_escrow'])->all(),
             'cash_out' => (float) ($this->validated('cash_out') ?? 0),
             'cash_out_rental_percent' => (float) ($this->validated('cash_out_rental_percent') ?? 100),
             'loan_costs' => (float) ($this->validated('loan_costs') ?? 0),

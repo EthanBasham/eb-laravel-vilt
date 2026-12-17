@@ -80,13 +80,14 @@ class MonthGlanceBoard
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
         $landings = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->occurrencesIn($month, $inflationRate, $retirementYear)]);
 
-        $rows = $leaves->map(function (Flow $flow) use ($landings, $actuals): array {
+        // A flotilla's escrow is in its loans' row.
+        $rows = $leaves->reject->is_paid_with_loan->map(function (Flow $flow) use ($landings, $actuals): array {
             $planned = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
 
             return [
                 'id' => $flow->id,
-                'name' => $flow->name,
+                'name' => $flow->is_escrow ? "{$flow->holding->name} escrow" : $flow->name,
                 'direction' => $flow->direction,
                 'category_label' => $flow->category_label,
                 'holding_name' => $flow->holding?->name,
@@ -98,11 +99,13 @@ class MonthGlanceBoard
                 'landings' => array_values(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] !== null)),
                 // What lands on no day of its own, spread over the month.
                 'spread' => round(array_sum(array_column(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] === null), 'amount')), 2),
-                'flow' => $flow->props,
+                // An escrow is edited, like the rest of its payment, on the loan.
+                'flow' => $flow->is_escrow ? null : $flow->props,
+                'is_loan' => (bool) $flow->is_escrow,
             ];
         })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
 
-        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'landings' => collect($flotilla->loanLandingsIn($month))])
+        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
             ->filter(fn (array $loans): bool => $loans['landings']->isNotEmpty())
             ->map(fn (array $loans): array => [
                 'id' => "loans-{$loans['flotilla']->id}",
@@ -112,6 +115,7 @@ class MonthGlanceBoard
                 'holding_name' => null,
                 'is_essential' => true,
                 'planned' => round((float) $loans['landings']->sum('amount'), 2),
+                'escrow' => round((float) $loans['landings']->sum('escrow'), 2),
                 'actual' => null,
                 'variance' => null,
                 'landings' => $loans['landings']->whereNotNull('on')->values()->all(),

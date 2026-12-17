@@ -18,7 +18,7 @@ class FlotillaBoard
      */
     public function for(Flotilla $flotilla): array
     {
-        $flotilla->load(['holdings.refinances.account', 'holdings.positions', 'holdings.children.positions', 'holdings.flows.holding', 'holdings.flows.account', 'holdings.flows.children', 'holdings.flows.percentOf']);
+        $flotilla->load(['holdings.refinances.account', 'holdings.escrowFlows', 'holdings.positions', 'holdings.children.positions', 'holdings.flows.holding', 'holdings.flows.account', 'holdings.flows.children', 'holdings.flows.percentOf']);
 
         // As Fleet::flows() does, so each flow's accessors do not go back to
         // the database for its parent.
@@ -41,6 +41,7 @@ class FlotillaBoard
                 'loan_name' => $loan->name,
                 'new_rate' => $loan->refinances[$position + 1]->old_rate ?? $loan->annual_rate,
                 'new_payment' => round($loan->paymentIn($refinance->first_payment_month), 2),
+                'new_escrow' => round($loan->escrowIn($refinance->first_payment_month), 2),
                 'is_latest' => $position === $loan->refinances->count() - 1,
             ])->all())->values(),
             // Where cash taken out of a refinance can be paid in.

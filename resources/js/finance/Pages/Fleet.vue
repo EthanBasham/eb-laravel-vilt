@@ -240,7 +240,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                     <td class="px-3 py-3 text-right text-fin-grey-600">
                                         {{ percent(holding.expected_rate) }}<sup v-if="holding.follows_market" class="ml-0.5 text-[10px] font-medium" title="Follows the market return">mkt</sup>
                                     </td>
-                                    <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.contribution ? moneyExact(holding.contribution) : '—' }}</td>
+                                    <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.payment ? moneyExact(holding.payment) : '—' }}</td>
                                     <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(holding.value) }}</td>
                                     <td class="py-3 pr-3 text-right">
                                         <button type="button" class="fin-icon-btn" :aria-label="`Edit ${holding.name}`" @click="editing = holding"><IconPencil :size="16" /></button>

@@ -1,8 +1,9 @@
 <script setup>
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { IconArrowLeft, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
+import EscrowForm from '../Components/EscrowForm.vue';
 import Field from '../Components/Field.vue';
 import FinDialog from '../Components/FinDialog.vue';
 import FinShell from '../Components/FinShell.vue';
@@ -10,7 +11,7 @@ import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { money, moneySigned, percent } from '../lib/format';
+import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
 const props = defineProps({
     holding: Object,
@@ -65,6 +66,7 @@ const rateHint = computed(() => {
 const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
 
 const editing = ref(false);
+const editingEscrow = ref(false);
 
 // The flow form: `flowForm.flow` is the one being edited, or null with
 // `direction` set when adding.
@@ -139,6 +141,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             <Link v-if="parent" :href="`/finance/fleet/${parent.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ parent.name }}</Link>
             <Link v-else-if="flotilla" :href="`/finance/flotillas/${flotilla.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ flotilla.name }}</Link>
             <Link v-else href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
+            <button v-if="holding.has_escrow" type="button" class="fin-btn fin-btn-quiet" @click="editingEscrow = true"><IconHistory :size="16" /> Escrow history</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="removeHolding"><IconTrash :size="16" /> Remove</button>
         </template>
@@ -157,7 +160,10 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     v-if="isAsset && secured_debts.length" label="Equity" :value="money(summary.equity)"
                     :hint="`After ${money(summary.debt)} borrowed against it`"
                 />
-                <StatTile v-else :label="isAsset ? 'Monthly contribution' : 'Monthly payment'" :value="money(holding.contribution)" />
+                <StatTile
+                    v-else :label="isAsset ? 'Monthly contribution' : 'Monthly payment'" :value="holding.escrow ? moneyExact(holding.payment) : money(holding.payment)"
+                    :hint="holding.escrow ? `${moneyExact(holding.contribution)} principal and interest, ${moneyExact(holding.escrow)} escrow` : ''"
+                />
                 <StatTile
                     v-if="hasCreditLimit" label="Available credit" :value="money(holding.available_credit)"
                     :hint="holding.credit_utilization === null ? `Of a ${money(holding.credit_limit)} limit` : `Of a ${money(holding.credit_limit)} limit · ${percent(holding.credit_utilization)} used`"
@@ -303,6 +309,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             </div>
         </div>
 
+        <EscrowForm :open="editingEscrow" :loan="holding" @close="editingEscrow = false" />
         <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" :flotilla="flotilla" @close="editing = false" />
         <HoldingForm :open="addingChild" :parent="holding" @close="addingChild = false" />
 

@@ -43,6 +43,7 @@ class FleetController extends Controller
     public function store(SaveHoldingRequest $request): RedirectResponse
     {
         $holding = Holding::query()->create([...$request->holdingAttributes(), 'user_id' => $request->user()->id]);
+        $holding->syncEscrow($request->escrow(), $request->validated('escrow_from'));
 
         // An account added inside another lands back on the outer one, and a
         // loan added to a flotilla on the flotilla: the page it was added
@@ -59,6 +60,7 @@ class FleetController extends Controller
         abort_unless($holding->isOwnedBy($request->user()), 404);
 
         $holding->update($request->holdingAttributes());
+        $holding->syncEscrow($request->escrow(), $request->validated('escrow_from'));
 
         return back(fallback: route('finance.fleet'))->with('success', "{$holding->name} updated.");
     }

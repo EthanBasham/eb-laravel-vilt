@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
+use Carbon\CarbonInterface;
 use Database\Factories\Finance\HoldingFactory;
 
 /**
@@ -30,6 +31,9 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read bool $has_own_name
  * @property-read bool $is_compound
  * @property-read float $contribution
+ * @property-read bool $has_escrow
+ * @property-read float $escrow
+ * @property-read float $payment
  * @property-read string $full_name
  * @property-read bool $is_asset
  * @property-read float $value
@@ -353,6 +357,161 @@ class Holding extends OwnedModel
         return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $this->contribution;
     }
 
+    /** Whether its type of loan is paid with escrow: a mortgage. */
+    protected function hasEscrow(): Attribute
+    {
+        return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_escrow", false));
+    }
+
+    /** The escrow paid with it a month today. */
+    protected function escrow(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->escrowIn(now()));
+    }
+
+    /**
+     * What is paid on it a month today, escrow and all. Only `contribution`,
+     * the principal and interest, pays a debt down.
+     */
+    protected function payment(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->contribution + $this->escrow);
+    }
+
+    /**
+     * The escrow paid with it in a month, rising at the inflation given in
+     * years to come. Nothing on an asset.
+     */
+    public function escrowIn(CarbonInterface $month, ?float $inflationRate = null): float
+    {
+        if ($this->is_asset) {
+            return 0.0;
+        }
+
+        // An escrow holds no items; said here so it is not looked up.
+        return (float) $this->escrowFlows->each->setRelation('children', $this->newCollection())
+            ->sum(fn (Flow $flow): float => $flow->plannedFor($month, $inflationRate));
+    }
+
+    /**
+     * Its escrow over time, oldest first: each amount and the month ("Y-m")
+     * it was first paid, null for one paid from the start. A stretch with
+     * none, such as between a refinance and its first payment, is a 0.
+     *
+     * @return list<array{from: string|null, amount: float}>
+     */
+    public function escrowEntries(): array
+    {
+        $entries = [];
+        $nextFrom = null;
+
+        foreach ($this->is_asset ? [] : $this->escrowFlows as $flow) {
+            $from = $flow->starts_on?->format('Y-m');
+
+            if ($nextFrom !== null && $nextFrom !== $from) {
+                $entries[] = ['from' => $nextFrom, 'amount' => 0.0];
+            }
+
+            $entries[] = ['from' => $from, 'amount' => $flow->amount];
+            $nextFrom = $flow->ends_on?->copy()->startOfMonth()->addMonth()->format('Y-m');
+        }
+
+        if ($nextFrom !== null) {
+            $entries[] = ['from' => $nextFrom, 'amount' => 0.0];
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Saves its escrow over time, as escrowEntries() gives it: each amount
+     * runs until the next. Every stretch with an amount is one expense on
+     * the loan, dated by its months, so each tool that reads expenses has it
+     * without knowing what escrow is. It is deducted from rent and rises with
+     * inflation as they do, and outlives the loan's balance, since the tax
+     * and insurance it pays do.
+     *
+     * The rows are matched to the stretches from the latest back, so the one
+     * running now stays the same row and keeps what outlooks set on it.
+     *
+     * @param  list<array{from: string|null, amount: float|int|string}>  $entries
+     */
+    public function saveEscrow(array $entries): void
+    {
+        $entries = collect($entries)->sortBy(fn (array $entry): string => $entry['from'] ?? '')->values();
+
+        $stretches = $entries
+            ->map(fn (array $entry, int $index): array => [
+                'amount' => (float) $entry['amount'],
+                'starts_on' => $entry['from'] === null ? null : "{$entry['from']}-01",
+                'ends_on' => isset($entries[$index + 1]) ? Carbon::parse("{$entries[$index + 1]['from']}-01")->subDay()->toDateString() : null,
+            ])
+            ->filter(fn (array $stretch): bool => $stretch['amount'] > 0)
+            ->reverse()->values();
+
+        DB::transaction(function () use ($stretches): void {
+            $rows = $this->escrowFlows()->get()->reverse()->values();
+
+            $rows->slice($stretches->count())->each->delete();
+
+            foreach ($stretches as $index => $stretch) {
+                ($rows[$index] ?? new Flow([
+                    'user_id' => $this->user_id,
+                    'holding_id' => $this->id,
+                    'direction' => 'expense',
+                    'category' => 'taxes',
+                    'name' => 'Escrow',
+                    'frequency' => 'monthly',
+                    'annual_growth_rate' => 0,
+                    'is_inflation_adjusted' => true,
+                    'is_essential' => true,
+                    'is_escrow' => true,
+                ]))->fill([
+                    ...$stretch,
+                    'schedule' => $this->payment_day ? ['day' => $this->payment_day] : null,
+                ])->save();
+            }
+        });
+
+        $this->unsetRelation('escrowFlows');
+    }
+
+    /**
+     * Sets its escrow from a month ("Y-m") on, up to any later amount already
+     * there, and leaves what was paid before it alone.
+     */
+    public function setEscrow(float $amount, ?string $from): void
+    {
+        $this->saveEscrow([
+            ...array_filter($this->escrowEntries(), fn (array $entry): bool => $entry['from'] !== $from),
+            ['from' => $from, 'amount' => $amount],
+        ]);
+    }
+
+    /**
+     * Brings its escrow in step after the loan is saved: the amount sent, if
+     * it is not today's already, and the day it is paid. The first amount a
+     * loan is given is taken as paid from the start; a change to one starts
+     * this month unless another is given. A loan changed to a type with no
+     * escrow loses it.
+     */
+    public function syncEscrow(?float $amount, ?string $from = null): void
+    {
+        if (! $this->has_escrow) {
+            $this->saveEscrow([]);
+
+            return;
+        }
+
+        if ($amount !== null && abs($amount - $this->escrow) >= 0.005) {
+            $this->setEscrow($amount, $from ?? ($this->escrowEntries() === [] ? null : now()->format('Y-m')));
+
+            return;
+        }
+
+        $this->saveEscrow($this->escrowEntries());
+    }
+
     /**
      * The share of the loan that paid for the property after each refinance,
      * keyed by its id. Money borrowed keeps the use it was put to: what a
@@ -624,6 +783,11 @@ class Holding extends OwnedModel
             'monthly_contribution' => $this->monthly_contribution,
             'contribution' => $this->contribution,
             'payment_day' => $this->payment_day,
+            'has_escrow' => $this->has_escrow,
+            'escrow' => round($this->escrow, 2),
+            'escrow_entries' => $this->escrowEntries(),
+            // What is paid a month in all: principal, interest and escrow.
+            'payment' => round($this->payment, 2),
             // Its contribution is what paycheck lines pay into it, kept in
             // step by them rather than typed (Fleet::holdings() asks).
             'set_by_payroll' => (bool) ($this->set_by_payroll ?? false),
@@ -714,6 +878,17 @@ class Holding extends OwnedModel
     public function flows(): HasMany
     {
         return $this->hasMany(Flow::class);
+    }
+
+    /**
+     * The escrow paid with a loan, oldest first: one row for each amount it
+     * has been. Written only by saveEscrow().
+     *
+     * @return HasMany<Flow, $this>
+     */
+    public function escrowFlows(): HasMany
+    {
+        return $this->hasMany(Flow::class)->where('is_escrow', true)->orderByRaw('starts_on is not null')->orderBy('starts_on');
     }
 
     /**

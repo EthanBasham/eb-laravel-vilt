@@ -246,7 +246,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
                                         <span class="font-medium text-fin-black">{{ row.name }}</span>
                                         <span class="block text-xs text-fin-grey-500">
-                                            {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.flow?.frequency === 'once'"> · one-off</template>
+                                            {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.flow?.frequency === 'once'"> · one-off</template>
                                         </span>
                                     </td>
                                     <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>

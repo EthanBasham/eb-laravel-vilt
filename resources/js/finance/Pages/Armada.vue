@@ -141,7 +141,7 @@ const last = computed(() => props.projection[props.projection.length - 1]);
                                     <span class="block text-xs text-fin-grey-500">{{ holding.type_label }}</span>
                                 </td>
                                 <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
-                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.contribution ? moneyExact(holding.contribution) : '—' }}</td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.payment ? moneyExact(holding.payment) : '—' }}</td>
                                 <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(holding.value) }}</td>
                                 <td class="px-5 py-3 text-right">
                                     <button type="button" class="fin-icon-btn" :aria-label="`Take ${holding.name} out of this armada`" title="Take out of this armada" @click="assign(null, [holding.id])"><IconLogout2 :size="16" /></button>

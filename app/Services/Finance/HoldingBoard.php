@@ -17,7 +17,7 @@ class HoldingBoard
      */
     public function for(User $user, Holding $holding): array
     {
-        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'securedBy', 'securedDebts.positions', 'securedDebts.children.positions']);
+        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.positions', 'securedDebts.children.positions']);
         $holding->loadExists('paycheckLines as set_by_payroll');
 
         // As Fleet::holdings() does: each account inside is handed its parent
@@ -26,6 +26,9 @@ class HoldingBoard
         $holding->children->each(fn (Holding $child) => $child
             ->setRelation('parent', $holding)
             ->setRelation('children', $holding->newCollection()));
+
+        // A loan's escrow is part of its payment, not listed with its costs.
+        $holding->setRelation('flows', $holding->flows->reject->is_escrow->values());
 
         $debt = (float) $holding->securedDebts->sum->value;
         $income = (float) $holding->flows->where('direction', 'income')->sum->current_monthly_amount;

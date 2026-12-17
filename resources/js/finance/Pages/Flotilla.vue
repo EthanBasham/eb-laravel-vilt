@@ -1,8 +1,9 @@
 <script setup>
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { IconArrowLeft, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from '../Components/Card.vue';
+import EscrowForm from '../Components/EscrowForm.vue';
 import FinDialog from '../Components/FinDialog.vue';
 import FinShell from '../Components/FinShell.vue';
 import FlotillaForm from '../Components/FlotillaForm.vue';
@@ -49,6 +50,9 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 const refinanceForm = ref({ open: false, loan: null, refinance: null });
 const refinance = (loan) => { refinanceForm.value = { open: true, loan, refinance: null }; };
 const editRefinance = (entry) => { refinanceForm.value = { open: true, loan: props.flotilla.loans.find((loan) => loan.id === entry.holding_id), refinance: entry }; };
+
+// The loan whose escrow is being edited, amount by amount.
+const escrowLoan = ref(null);
 
 // Removing asks what to do with what is in it.
 const removing = ref(false);
@@ -104,9 +108,13 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                                 </span>
                             </td>
                             <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
-                            <td class="px-3 py-3 text-right text-fin-grey-600">{{ holding.contribution ? moneyExact(holding.contribution) : '—' }}</td>
+                            <td class="px-3 py-3 text-right text-fin-grey-600">
+                                {{ holding.payment ? moneyExact(holding.payment) : '—' }}
+                                <span v-if="holding.escrow" class="block text-xs text-fin-grey-500">{{ moneyExact(holding.contribution) }} + {{ moneyExact(holding.escrow) }} escrow</span>
+                            </td>
                             <td class="px-3 py-3 text-right font-medium" :class="holding.side === 'asset' ? 'text-fin-black' : 'text-fin-red-600'">{{ money(holding.value) }}</td>
                             <td class="whitespace-nowrap py-3 pr-3 text-right">
+                                <button v-if="holding.has_escrow" type="button" class="fin-icon-btn" :aria-label="`Escrow history of ${holding.name}`" title="Escrow history" @click="escrowLoan = holding"><IconHistory :size="16" /></button>
                                 <button v-if="holding.side === 'liability'" type="button" class="fin-icon-btn" :aria-label="`Refinance ${holding.name}`" title="Record a refinance" @click="refinance(holding)"><IconRefresh :size="16" /></button>
                                 <button type="button" class="fin-icon-btn" :aria-label="`Edit ${holding.name}`" @click="holdingForm = { holding }"><IconPencil :size="16" /></button>
                             </td>
@@ -134,7 +142,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                             </td>
                             <td class="px-3 py-3 text-fin-grey-600">
                                 {{ percent(entry.old_rate) }} → {{ percent(entry.new_rate) }}
-                                <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_payment) }} → {{ moneyExact(entry.new_payment) }} a month</span>
+                                <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_payment) }} → {{ moneyExact(entry.new_payment) }} a month<template v-if="entry.new_escrow">, plus {{ moneyExact(entry.new_escrow) }} escrow</template></span>
                             </td>
                             <td class="px-3 py-3 text-right text-fin-grey-600">{{ money(entry.payoff_amount) }} → {{ money(entry.new_amount) }}</td>
                             <td class="px-3 py-3 text-right">
@@ -162,12 +170,12 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                     <FlowTable v-else :flows="income" :show-holding="false" @edit="editFlow" />
                 </Card>
 
-                <Card title="What it costs" :subtitle="`${money(flotilla.monthly_expenses)} a month, and ${money(flotilla.loan_payments)} in loan payments`" flush>
+                <Card title="What it costs" :subtitle="`${money(flotilla.monthly_expenses)} a month, and ${money(flotilla.loan_payments)} in loan payments${flotilla.escrow ? `, ${money(flotilla.escrow)} of it escrow` : ''}`" flush>
                     <template #actions>
                         <button v-if="flotilla.asset" type="button" class="fin-btn fin-btn-quiet" @click="addFlow('expense')"><IconPlus :size="16" /> Expense</button>
                     </template>
 
-                    <p v-if="!expenses.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Insurance, property tax, upkeep, management fees.</p>
+                    <p v-if="!expenses.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Upkeep, management fees, and any insurance or property tax not paid through escrow.</p>
                     <FlowTable v-else :flows="expenses" :show-holding="false" @edit="editFlow" />
                 </Card>
             </div>
@@ -175,6 +183,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
 
         <FlotillaForm :open="editing" :flotilla="flotilla" @close="editing = false" />
         <RefinanceForm :open="refinanceForm.open" :loan="refinanceForm.loan" :refinance="refinanceForm.refinance" :accounts="accounts" @close="refinanceForm.open = false" />
+        <EscrowForm :open="escrowLoan !== null" :loan="escrowLoan" @close="escrowLoan = null" />
         <HoldingForm :open="holdingForm !== null" :holding="holdingForm?.holding ?? null" :side="holdingForm?.side ?? 'liability'" :flotilla="asFlotilla" @close="holdingForm = null" />
 
         <!-- New income and costs hang off the property. -->

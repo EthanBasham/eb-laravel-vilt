@@ -454,6 +454,10 @@ class OutlookBoard
         $settings = $settings->keyBy('flow_id');
         $rows = $rows->keyBy('id');
 
+        // What an escrow was in years gone by is its loan's history, with
+        // nothing in it to project.
+        $flows = $flows->reject(fn (Flow $flow): bool => $flow->is_escrow && $flow->ends_on !== null && $flow->ends_on->year < now()->year);
+
         return $flows->map(function (Flow $flow) use ($rows, $settings): array {
             if (! $flow->is_compound) {
                 return $rows[$flow->id];

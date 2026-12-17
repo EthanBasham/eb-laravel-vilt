@@ -73,7 +73,7 @@ return [
         'vehicle' => ['label' => 'Vehicle', 'side' => 'asset', 'group' => 'Property', 'rate' => -12.0, 'tax' => 'taxable', 'investable' => false],
         'other_asset' => ['label' => 'Other asset', 'side' => 'asset', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_liquidity_choice' => true],
 
-        'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false],
+        'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false, 'has_escrow' => true],
         'heloc' => ['label' => 'HELOC', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 8.5, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
         'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false],
         'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false],

@@ -40,6 +40,8 @@ use Database\Factories\Finance\FlotillaFactory;
  * @property-read Collection<int, Flow> $flows
  * @property-read float $monthly_income
  * @property-read float $monthly_expenses
+ * @property-read float $principal_and_interest
+ * @property-read float $escrow
  * @property-read float $loan_payments
  * @property-read array<string, mixed> $props
  */
@@ -82,13 +84,16 @@ class Flotilla extends OwnedModel
             ]);
 
             if ($loan !== null) {
+                $escrow = $loan['escrow'] ?? null;
+                unset($loan['escrow']);
+
                 Holding::query()->create([
                     'name' => trim($flotilla->name.' '.config("finance.holding_types.{$loan['type']}.label")),
                     'side' => 'liability',
                     ...$loan,
                     ...$shared,
                     'secured_by_id' => $property->id,
-                ]);
+                ])->syncEscrow($escrow);
             }
 
             return $flotilla;
@@ -181,10 +186,10 @@ class Flotilla extends OwnedModel
         return Attribute::get(fn (): float => $this->value - $this->owed);
     }
 
-    /** The income and expenses hung off its holdings. */
+    /** The income and expenses hung off its holdings, less the escrow, which is in its loans' payments. */
     protected function flows(): Attribute
     {
-        return Attribute::get(fn (): Collection => new Collection($this->holdings->flatMap->flows->all()));
+        return Attribute::get(fn (): Collection => new Collection($this->holdings->flatMap->flows->reject->is_escrow->values()->all()));
     }
 
     /** What it brings in a month today. */
@@ -193,26 +198,38 @@ class Flotilla extends OwnedModel
         return Attribute::get(fn (): float => (float) $this->flows->where('direction', 'income')->sum->current_monthly_amount);
     }
 
-    /** What it costs a month today, its loans' payments aside. */
+    /** What it costs a month today, its loans' payments and their escrow aside. */
     protected function monthlyExpenses(): Attribute
     {
         return Attribute::get(fn (): float => (float) $this->flows->where('direction', 'expense')->sum->current_monthly_amount);
     }
 
-    /** What its loans are paid down by a month. */
-    protected function loanPayments(): Attribute
+    /** The part of its loans' payments that pays them down, a month. */
+    protected function principalAndInterest(): Attribute
     {
         return Attribute::get(fn (): float => (float) $this->loans->sum->contribution);
     }
 
+    /** The escrow paid with its loans a month. */
+    protected function escrow(): Attribute
+    {
+        return Attribute::get(fn (): float => (float) $this->loans->sum->escrow);
+    }
+
+    /** What is paid on its loans a month, escrow and all. */
+    protected function loanPayments(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->principal_and_interest + $this->escrow);
+    }
+
     /**
-     * What its loans were paid down by in a given month, by their history:
+     * What was paid on its loans in a given month, escrow and all, by their history:
      * a refinance changes the payment from its first, and a month between
      * closing and that first payment has none (Holding::paymentIn()).
      */
-    public function loanPaymentsIn(Carbon $month): float
+    public function loanPaymentsIn(Carbon $month, ?float $inflationRate = null): float
     {
-        return (float) $this->loans->sum(fn (Holding $loan): float => $loan->paymentIn($month));
+        return (float) $this->loans->sum(fn (Holding $loan): float => $loan->paymentIn($month) + $loan->escrowIn($month, $inflationRate));
     }
 
     /**
@@ -220,14 +237,16 @@ class Flotilla extends OwnedModel
      * each on its loan's payment day (the month's last day for a day past
      * it), or `on` null for a loan with none, to be spread over the month.
      *
-     * @return list<array{on: string|null, amount: float}>
+     * @return list<array{on: string|null, amount: float, escrow: float}>
      */
-    public function loanLandingsIn(Carbon $month): array
+    public function loanLandingsIn(Carbon $month, ?float $inflationRate = null): array
     {
         return $this->loans
             ->map(fn (Holding $loan): array => [
                 'on' => $loan->payment_day ? $month->copy()->day(min($loan->payment_day, $month->daysInMonth))->toDateString() : null,
-                'amount' => $loan->paymentIn($month),
+                'amount' => $loan->paymentIn($month) + $loan->escrowIn($month, $inflationRate),
+                // How much of it is escrow.
+                'escrow' => $loan->escrowIn($month, $inflationRate),
             ])
             ->filter(fn (array $landing): bool => $landing['amount'] > 0)
             ->values()->all();
@@ -251,6 +270,7 @@ class Flotilla extends OwnedModel
             'monthly_expenses' => round($this->monthly_expenses, 2),
             'monthly_net' => round($this->monthly_income - $this->monthly_expenses, 2),
             'loan_payments' => round($this->loan_payments, 2),
+            'escrow' => round($this->escrow, 2),
         ]);
     }
 

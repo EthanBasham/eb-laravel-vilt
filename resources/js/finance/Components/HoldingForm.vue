@@ -3,6 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
+import { moneyExact } from '../lib/format';
 
 /**
  * Add or edit one row of the fleet.
@@ -59,6 +60,10 @@ const form = useForm({
     // when this is turned off again.
     follows_market: false,
     monthly_contribution: 0,
+    // Paid with a mortgage on top of its principal and interest, and the
+    // month ('YYYY-MM') a change to it starts; blank is this month.
+    escrow: 0,
+    escrow_from: null,
     // The day of the month a debt's payment is due; blank spreads it over the month.
     payment_day: null,
     secured_by_id: null,
@@ -122,6 +127,8 @@ watch(() => props.open, (open) => {
         form.annual_rate = props.holding.annual_rate;
         form.follows_market = props.holding.follows_market;
         form.monthly_contribution = props.holding.monthly_contribution;
+        form.escrow = props.holding.escrow ?? 0;
+        form.escrow_from = null;
         form.payment_day = props.holding.payment_day ?? null;
         form.secured_by_id = props.holding.secured_by_id;
         form.notes = props.holding.notes ?? '';
@@ -158,6 +165,11 @@ const builtName = computed(() => {
 const canFollowMarket = computed(() => Boolean(types.value[form.type]?.follows_market));
 const marketReturnRate = computed(() => usePage().props.market_return_rate);
 
+const hasEscrow = computed(() => Boolean(types.value[form.type]?.has_escrow));
+const totalPayment = computed(() => (Number(form.monthly_contribution) || 0) + (Number(form.escrow) || 0));
+// A change to an escrow already recorded leaves what was paid before it alone.
+const escrowChanges = computed(() => (props.holding?.escrow_entries?.length ?? 0) > 0 && Number(form.escrow) !== props.holding.escrow);
+
 const hasLiquidityChoice = computed(() => Boolean(types.value[form.type]?.has_liquidity_choice));
 const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit_limit));
 
@@ -178,6 +190,9 @@ const isCompound = computed(() => (props.holding?.children_count ?? 0) > 0);
 
 const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
+
+    // An emptied escrow is none, not one left as it was.
+    form.transform((data) => ({ ...data, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
 
     if (props.holding) {
         form.patch(`/finance/fleet/${props.holding.id}`, options);
@@ -257,11 +272,24 @@ const save = () => {
                     </label>
                 </div>
                 <Field
-                    :label="isLiability ? 'Monthly payment' : 'Monthly contribution'" prefix="$" :error="form.errors.monthly_contribution"
+                    :label="hasEscrow ? 'Principal and interest' : (isLiability ? 'Monthly payment' : 'Monthly contribution')" prefix="$" :error="form.errors.monthly_contribution"
                     :hint="holding?.set_by_payroll ? 'Set by payroll: the paycheck lines paid into it.' : ''"
                 >
                     <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability" :disabled="holding?.set_by_payroll">
                 </Field>
+            </div>
+
+            <div v-if="hasEscrow" class="grid gap-4 sm:grid-cols-3">
+                <Field label="Escrow" prefix="$" hint="Property tax and insurance." :error="form.errors.escrow">
+                    <input v-model.number="form.escrow" type="number" min="0" step="0.01">
+                </Field>
+                <Field v-if="escrowChanges" label="New escrow from" hint="Blank is this month." :error="form.errors.escrow_from">
+                    <input v-model="form.escrow_from" type="month">
+                </Field>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-fin-grey-600">Total monthly payment</span>
+                    <span class="flex h-[2.375rem] items-center font-semibold text-fin-black">{{ moneyExact(totalPayment) }}</span>
+                </div>
             </div>
 
             <Field v-if="isLiability" label="Payment due on day" hint="Of each month. Puts the payment on its day on the At a glance calendar; blank spreads it over the month." :error="form.errors.payment_day">

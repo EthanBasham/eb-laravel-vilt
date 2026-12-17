@@ -36,6 +36,10 @@ use Database\Factories\Finance\FlowFactory;
  * own amount, frequency, rate and dates are ignored. Load `percentOf` before
  * reading amounts across a list — Fleet::flows() does.
  *
+ * An escrow expense (`is_escrow`) is the part of a loan's payment that goes to
+ * property tax and insurance. It belongs to the loan and is written only from
+ * it: see Holding::saveEscrow().
+ *
  * An income can carry the lines of its paycheck (PaycheckLine): deductions,
  * taxes withheld, benefits. Its amount stays the gross; a W-2 wage's
  * before-tax deductions come off what is taxed (`pretax_shares`).
@@ -43,6 +47,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read bool $is_compound
  * @property-read bool $is_itemized
  * @property-read bool $is_past
+ * @property-read bool $is_paid_with_loan
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read bool $is_income
@@ -63,7 +68,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -121,6 +126,7 @@ class Flow extends OwnedModel
             'is_essential' => 'boolean',
             'is_exact' => 'boolean',
             'exact_from' => 'date',
+            'is_escrow' => 'boolean',
             'starts_on' => 'date',
             'ends_on' => 'date',
         ];
@@ -192,7 +198,7 @@ class Flow extends OwnedModel
             return $restart['amount'] * $growth ** ($year - $restart['year']) * $monthsActive / 12;
         }
 
-        $yearsOut = max(0, $year - now()->year);
+        $yearsOut = $this->yearsOfGrowth($year);
 
         return $this->annual_amount * $growth ** $yearsOut * $monthsActive / 12;
     }
@@ -229,7 +235,7 @@ class Flow extends OwnedModel
             return 0.0;
         }
 
-        return $this->monthly_amount * (1 + $this->growthRateFor($inflationRate) / 100) ** max(0, $month->year - now()->year);
+        return $this->monthly_amount * (1 + $this->growthRateFor($inflationRate) / 100) ** $this->yearsOfGrowth($month->year);
     }
 
     /**
@@ -283,7 +289,7 @@ class Flow extends OwnedModel
             return [];
         }
 
-        $growth = (1 + $this->growthRateFor($inflationRate) / 100) ** max(0, $start->year - now()->year);
+        $growth = (1 + $this->growthRateFor($inflationRate) / 100) ** $this->yearsOfGrowth($start->year);
         $each = $this->amount * $growth;
         $schedule = $this->schedule ?? [];
         $spread = fn (float $amount): array => [['on' => null, 'amount' => $amount]];
@@ -364,6 +370,18 @@ class Flow extends OwnedModel
         }
 
         return $this->annual_growth_rate;
+    }
+
+    /**
+     * How many years its amount has grown by a given one: from this year, or
+     * for an escrow from the year it starts in, since a servicer's notice
+     * gives the amount as it will be paid.
+     */
+    private function yearsOfGrowth(int $year): int
+    {
+        $from = $this->is_escrow ? max(now()->year, $this->starts_on?->year ?? 0) : now()->year;
+
+        return max(0, $year - $from);
     }
 
     /**
@@ -615,6 +633,16 @@ class Flow extends OwnedModel
         });
     }
 
+    /**
+     * Whether it is already counted in its flotilla's loan payments: the
+     * escrow of one of its loans. Whatever adds those payments to the flows
+     * leaves these out, or the escrow is counted twice.
+     */
+    protected function isPaidWithLoan(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->is_escrow && $this->holding?->flotilla_id !== null);
+    }
+
     /** Whether its category lets it hold items — "Household expenses" does. */
     protected function isItemized(): Attribute
     {
@@ -822,6 +850,7 @@ class Flow extends OwnedModel
             'taxed_portion' => $this->taxed_portion,
             'is_essential' => $this->is_essential,
             'is_exact' => $this->is_exact,
+            'is_escrow' => (bool) $this->is_escrow,
             'starts_on' => $this->starts_on?->toDateString(),
             'ends_on' => $this->ends_on?->toDateString(),
             'monthly_amount' => round($this->monthly_amount, 2),

@@ -41,15 +41,17 @@ class CashflowBoard
         // Forward-looking: a one-time amount already paid and a flow that has
         // ended are listed on the glance pages instead. Neither counts in a
         // month's run rate anyway.
-        $standalone = $flows->whereNotIn('id', $inFlotillas)->reject(fn (Flow $flow): bool => $flow->is_past);
+        $standalone = $flows->whereNotIn('id', $inFlotillas)->reject(fn (Flow $flow): bool => $flow->is_past || $flow->is_paid_with_loan);
         $loanPayments = (float) $flotillas->sum->loan_payments;
 
         $cashflow = $this->fleet->cashflow($flows, $this->tax->monthlyRunRateTax($flows, Profile::for($user)));
-        $cashflow['expenses'] = round($cashflow['expenses'] + $loanPayments, 2);
-        $cashflow['net'] = round($cashflow['net'] - $loanPayments, 2);
+        // Their escrow is an expense already, so only the rest is added.
+        $principalAndInterest = (float) $flotillas->sum->principal_and_interest;
+        $cashflow['expenses'] = round($cashflow['expenses'] + $principalAndInterest, 2);
+        $cashflow['net'] = round($cashflow['net'] - $principalAndInterest, 2);
         $cashflow['savings_rate'] = $cashflow['income'] > 0 ? round($cashflow['net'] / $cashflow['income'] * 100, 1) : 0.0;
 
-        $expensesByCategory = $this->byCategory($flows->where('direction', 'expense'));
+        $expensesByCategory = $this->byCategory($flows->where('direction', 'expense')->reject->is_paid_with_loan);
 
         if ($loanPayments > 0) {
             $expensesByCategory = $expensesByCategory->push(['label' => 'Loan payments', 'value' => round($loanPayments, 2)])->sortByDesc('value')->values();
@@ -80,13 +82,13 @@ class CashflowBoard
     private function flotillaLine(Flotilla $flotilla, string $direction): ?array
     {
         $flows = $flotilla->flows->where('direction', $direction);
-        $loans = $direction === 'expense' ? $flotilla->loans->filter(fn (Holding $loan): bool => $loan->contribution > 0) : collect();
+        $loans = $direction === 'expense' ? $flotilla->loans->filter(fn (Holding $loan): bool => $loan->payment > 0) : collect();
 
         if ($flows->isEmpty() && $loans->isEmpty()) {
             return null;
         }
 
-        $current = (float) $flows->sum->current_monthly_amount + (float) $loans->sum->contribution;
+        $current = (float) $flows->sum->current_monthly_amount + (float) $loans->sum->payment;
 
         return [
             'id' => "flotilla-{$flotilla->id}-{$direction}",
@@ -96,7 +98,7 @@ class CashflowBoard
             'name' => $flotilla->name,
             'category_label' => $flotilla->kind_label,
             'items_count' => $flows->count() + $loans->count(),
-            'loan_payments' => round((float) $loans->sum->contribution, 2),
+            'loan_payments' => round((float) $loans->sum->payment, 2),
             'frequency' => 'monthly',
             'monthly_amount' => round($current, 2),
             'current_monthly_amount' => round($current, 2),

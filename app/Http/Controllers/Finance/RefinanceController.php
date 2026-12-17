@@ -19,7 +19,7 @@ class RefinanceController extends Controller
         abort_unless($holding->isOwnedBy($request->user()), 404);
         abort_unless($holding->side === 'liability', 404);
 
-        Refinance::record($holding, $request->refinanceAttributes(), $request->validated('new_rate'), $request->validated('new_payment'));
+        Refinance::record($holding, $request->refinanceAttributes(), $request->validated('new_rate'), $request->validated('new_payment'), newEscrow: $request->validated('new_escrow'));
 
         return back(fallback: route('finance.fleet.show', $holding))->with('success', "Refinance of {$holding->name} recorded.");
     }
@@ -28,7 +28,7 @@ class RefinanceController extends Controller
     {
         abort_unless($refinance->isOwnedBy($request->user()), 404);
 
-        Refinance::record($refinance->holding, $request->refinanceAttributes(), $request->validated('new_rate'), $request->validated('new_payment'), $refinance);
+        Refinance::record($refinance->holding, $request->refinanceAttributes(), $request->validated('new_rate'), $request->validated('new_payment'), $refinance, $request->validated('new_escrow'));
 
         return back(fallback: route('finance.fleet.show', $refinance->holding_id))->with('success', 'Refinance updated.');
     }

@@ -7,6 +7,7 @@ use App\Http\Controllers\Finance\BalanceUpdateController;
 use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
+use App\Http\Controllers\Finance\EscrowController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
@@ -57,6 +58,9 @@ Route::post('/flotillas', [FlotillaController::class, 'store'])->name('flotillas
 Route::get('/flotillas/{flotilla}', [FlotillaController::class, 'show'])->name('flotillas.show');
 Route::patch('/flotillas/{flotilla}', [FlotillaController::class, 'update'])->name('flotillas.update');
 Route::delete('/flotillas/{flotilla}', [FlotillaController::class, 'destroy'])->name('flotillas.destroy');
+
+// The escrow paid with a mortgage, amount by amount.
+Route::put('/fleet/{holding}/escrow', [EscrowController::class, 'update'])->name('escrow.update');
 
 // A loan's refinances: its history of terms.
 Route::post('/fleet/{holding}/refinances', [RefinanceController::class, 'store'])->name('refinances.store');

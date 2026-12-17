@@ -65,12 +65,18 @@ class Refinance extends OwnedModel
      * they are its terms today. An earlier one's new terms are the next
      * one's old terms, so nothing else is written for it.
      *
+     * The new loan's escrow, when given, runs from its first payment, with
+     * none in a month between closing and it. What the old loan's was is
+     * kept as it stands in the loan's escrow history.
+     *
      * @param  array<string, mixed>  $attributes
      */
-    public static function record(Holding $loan, array $attributes, ?float $newRate, ?float $newPayment, ?self $refinance = null): self
+    public static function record(Holding $loan, array $attributes, ?float $newRate, ?float $newPayment, ?self $refinance = null, ?float $newEscrow = null): self
     {
-        return DB::transaction(function () use ($loan, $attributes, $newRate, $newPayment, $refinance): self {
+        return DB::transaction(function () use ($loan, $attributes, $newRate, $newPayment, $refinance, $newEscrow): self {
             $refinance ??= new self(['user_id' => $loan->user_id, 'holding_id' => $loan->id]);
+            // What it set the last time it was saved, in case its dates moved.
+            $wasSet = $refinance->exists ? $refinance->escrowMonths() : [];
             $refinance->fill($attributes)->save();
 
             $isLatest = ! $loan->refinances()->where('closed_on', '>', $refinance->closed_on)->exists();
@@ -79,10 +85,38 @@ class Refinance extends OwnedModel
                 $loan->update(['annual_rate' => $newRate, 'monthly_contribution' => $newPayment]);
             }
 
+            if ($isLatest && $newEscrow !== null && $loan->has_escrow) {
+                [$gapFrom, $paidFrom] = $refinance->escrowMonths();
+
+                $loan->saveEscrow([
+                    ...array_filter($loan->escrowEntries(), fn (array $entry): bool => ! in_array($entry['from'], [...$wasSet, $paidFrom], true)
+                        && ($entry['from'] === null || $entry['from'] < $gapFrom || $entry['from'] > $paidFrom)),
+                    ...($gapFrom < $paidFrom ? [['from' => $gapFrom, 'amount' => 0]] : []),
+                    ['from' => $paidFrom, 'amount' => $newEscrow],
+                ]);
+            }
+
             $loan->unsetRelation('refinances');
 
             return $refinance;
         });
+    }
+
+    /**
+     * The month the old loan's escrow stops and the one the new loan's
+     * starts ("Y-m"): the one after closing, which still pays the old loan,
+     * and the first payment's. The same month when none is skipped.
+     *
+     * Read from the dates themselves: the month accessors keep the first
+     * Carbon they give, and this is asked before and after the dates change.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function escrowMonths(): array
+    {
+        $stops = $this->closed_on->copy()->startOfMonth()->addMonth()->format('Y-m');
+
+        return [$stops, max($stops, $this->first_payment_on->format('Y-m'))];
     }
 
     protected function closingMonth(): Attribute

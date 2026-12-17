@@ -43,6 +43,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'loan.balance' => ['required_with:loan', 'numeric', 'min:0', 'max:999999999999'],
             'loan.annual_rate' => ['nullable', 'numeric', 'between:-100,100'],
             'loan.monthly_contribution' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'loan.escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'loan.credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
         ];
     }
@@ -94,7 +95,7 @@ class SaveFlotillaRequest extends FinanceRequest
     }
 
     /**
-     * The loan's columns, or null with none. A blank rate or payment is 0,
+     * The loan's columns and its escrow, or null with none. A blank rate or payment is 0,
      * as for any debt; a limit is kept only on a type that has one.
      *
      * @return array<string, mixed>|null
@@ -112,6 +113,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'balance' => $loan['balance'],
             'annual_rate' => $loan['annual_rate'] ?? 0,
             'monthly_contribution' => $loan['monthly_contribution'] ?? 0,
+            'escrow' => isset($loan['escrow']) ? (float) $loan['escrow'] : null,
             'credit_limit' => config("finance.holding_types.{$loan['type']}.has_credit_limit", false) ? ($loan['credit_limit'] ?? null) : null,
         ];
     }

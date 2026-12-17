@@ -3,6 +3,7 @@ import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
+import { moneyExact } from '../lib/format';
 
 /**
  * Record or edit a loan's refinance: what the loan was before it closed,
@@ -41,6 +42,7 @@ const form = useForm(() => ({
     new_amount: null,
     new_rate: null,
     new_payment: null,
+    new_escrow: null,
     term_months: 360,
     cash_out: 0,
     cash_out_rental_percent: 100,
@@ -49,6 +51,8 @@ const form = useForm(() => ({
     notes: '',
 }));
 
+const hasEscrow = computed(() => Boolean(props.loan?.has_escrow));
+const newTotal = computed(() => (Number(form.new_payment) || 0) + (Number(form.new_escrow) || 0));
 const asksNewTerms = computed(() => !props.refinance || props.refinance.is_latest);
 
 watch(() => props.open, (open) => {
@@ -71,6 +75,7 @@ watch(() => props.open, (open) => {
     form.payoff_amount = props.loan?.balance ?? null;
     form.new_rate = props.loan?.annual_rate ?? null;
     form.new_payment = props.loan?.monthly_contribution ?? null;
+    form.new_escrow = props.loan?.escrow ?? null;
 }, { immediate: true });
 
 // Moving the closing date moves the first payment with it, until it is set by hand.
@@ -84,7 +89,9 @@ const suggestedAmount = computed(() => (Number(form.payoff_amount) || 0) + (Numb
 
 const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
-    const data = asksNewTerms.value ? form : form.transform((values) => ({ ...values, new_rate: null, new_payment: null }));
+    const data = form.transform((values) => (asksNewTerms.value
+        ? { ...values, new_escrow: hasEscrow.value ? values.new_escrow || 0 : null }
+        : { ...values, new_rate: null, new_payment: null, new_escrow: null }));
 
     if (props.refinance) {
         data.patch(`/finance/refinances/${props.refinance.id}`, options);
@@ -116,7 +123,7 @@ const remove = () => {
                     <Field label="Rate" suffix="%" :error="form.errors.old_rate">
                         <input v-model.number="form.old_rate" type="number" min="0" max="100" step="0.001" required>
                     </Field>
-                    <Field label="Monthly payment" prefix="$" hint="Principal and interest." :error="form.errors.old_payment">
+                    <Field label="Principal and interest" prefix="$" hint="A month, without escrow." :error="form.errors.old_payment">
                         <input v-model.number="form.old_payment" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Paid off" prefix="$" hint="What was owed at closing." :error="form.errors.payoff_amount">
@@ -135,8 +142,11 @@ const remove = () => {
                         <Field label="Rate" suffix="%" :error="form.errors.new_rate">
                             <input v-model.number="form.new_rate" type="number" min="0" max="100" step="0.001" required>
                         </Field>
-                        <Field label="Monthly payment" prefix="$" hint="Becomes the loan's payment." :error="form.errors.new_payment">
+                        <Field label="Principal and interest" prefix="$" hint="A month. Becomes the loan's own." :error="form.errors.new_payment">
                             <input v-model.number="form.new_payment" type="number" min="0" step="0.01" required>
+                        </Field>
+                        <Field v-if="hasEscrow" label="Escrow" prefix="$" :hint="`From the first payment. ${moneyExact(newTotal)} a month in all.`" :error="form.errors.new_escrow">
+                            <input v-model.number="form.new_escrow" type="number" min="0" step="0.01">
                         </Field>
                     </template>
                     <p v-else class="text-xs text-fin-grey-500 sm:col-span-2">Its rate and payment are what the next refinance paid off.</p>

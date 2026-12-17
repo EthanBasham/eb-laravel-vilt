@@ -192,7 +192,7 @@ class RealEstateAnalyzer
     private function starters(User $user): Collection
     {
         $owned = Holding::query()->onlyOwnedBy($user)->where('type', 'real_estate')
-            ->with(['positions', 'children.positions', 'flows.children', 'securedDebts.positions', 'securedDebts.children.positions'])
+            ->with(['positions', 'children.positions', 'flows.children', 'securedDebts.escrowFlows', 'securedDebts.positions', 'securedDebts.children.positions'])
             ->whereHas('flows', fn ($flows) => $flows->where('direction', 'income'))
             ->inDefaultOrder()->limit(self::MAX_PROPERTIES)->get()
             ->map(function (Holding $holding): array {
@@ -208,7 +208,8 @@ class RealEstateAnalyzer
                     'rate' => $holding->securedDebts->first()?->annual_rate,
                     'closing_pct' => 0,
                     'rent' => $rent > 0 ? round($rent / 12) : null,
-                    'tax_annual' => $annual('taxes') ?: null,
+                    // Escrow pays tax and insurance together.
+                    'tax_annual' => ($annual('taxes') + (float) $holding->securedDebts->sum->escrow * 12) ?: null,
                     'insurance_annual' => $annual('insurance') ?: null,
                     'maintenance_pct' => $price > 0 && $annual('maintenance') > 0 ? round($annual('maintenance') / $price * 100, 2) : null,
                     'management_pct' => $rent > 0 && $annual('management') > 0 ? round($annual('management') / $rent * 100, 1) : null,

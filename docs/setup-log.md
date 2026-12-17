@@ -6128,3 +6128,26 @@ charged a flat 15.3% self-employment tax on the whole amount.
   property limits aren't modelled. Rent is excluded. Thresholds are from memory, not checked.
 - The retirement tabs now spread `$kinds` so QBI carries through them. Business-income fixtures
   in `ConversionStrategyTest` changed their figures accordingly.
+
+## 2026-12-17 — Mortgage payments, phase 1: escrow is part of the loan's payment
+
+Phase 1 of the loan overhaul. Phase 2 is easier refinances (calculated payment, checks, undo,
+payoff date); phase 3 is loan payments leaving an account, chosen per loan, and counted in the
+Overview.
+
+- `fin_flows.is_escrow` (migration `2026_12_17_112437`). Escrow stays an expense row, on the loan,
+  so tax deductions, outlooks and the retirement tabs read it unchanged. Alternatives turned down:
+  a column on the loan (every projection and the rental deduction would have needed teaching) and
+  folding it into `monthly_contribution` (it would pay down principal).
+- **Dated amounts.** Escrow changes most years, so there is a row per amount
+  (`Holding::saveEscrow()`), edited as a list (`EscrowForm`, `PUT /fleet/{holding}/escrow`). A
+  refinance starts its escrow at the first payment, with none in the gap.
+- `contribution` is still principal and interest. `Holding::payment` and a flotilla's
+  `loan_payments` now include escrow; `Flow::is_paid_with_loan` keeps it from being counted twice.
+- An escrow starting in a later year grows from that year, not from now, since a servicer's notice
+  gives the amount as it will be paid.
+- Escrow of a loan in no flotilla is still listed as its own expense, linked to the loan, until
+  phase 3 counts those loans' payments.
+- **Data.** By hand, not by a migration: the owner's March 2026 refinance was corrected from $220,000
+  to $222,000, and their "Escrow" expense became the mortgage's escrow from May 2026, its first
+  payment.

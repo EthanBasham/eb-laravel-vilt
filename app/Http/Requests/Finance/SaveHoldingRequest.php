@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Finance;
 
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\Armada;
@@ -54,6 +55,11 @@ class SaveHoldingRequest extends FinanceRequest
             // it; left out, as older callers do, it stays as it was.
             'follows_market' => ['sometimes', 'boolean'],
             'monthly_contribution' => [Rule::requiredIf($isAsset), 'nullable', 'numeric', 'min:0', 'max:999999999'],
+            // Paid with a mortgage on top of the payment above, which is its
+            // principal and interest. A change starts in `escrow_from`, or
+            // this month; left out, the escrow stays as it was.
+            'escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'escrow_from' => ['nullable', 'date_format:Y-m'],
             // The day a debt's payment is due; kept only on a debt.
             'payment_day' => ['nullable', 'integer', 'between:1,31'],
             /*
@@ -155,6 +161,14 @@ class SaveHoldingRequest extends FinanceRequest
         return $id ? Flotilla::query()->whereKey($id)->where('user_id', $this->user()->id)->first() : null;
     }
 
+    /** The escrow sent, or null to leave it as it is. */
+    public function escrow(): ?float
+    {
+        $escrow = $this->validated('escrow');
+
+        return $escrow === null ? null : (float) $escrow;
+    }
+
     /**
      * The validated input as the columns to write: `side` filled in from the
      * type, and the retirement facts cleared on anything that is not a
@@ -168,7 +182,8 @@ class SaveHoldingRequest extends FinanceRequest
      */
     public function holdingAttributes(): array
     {
-        $validated = $this->validated();
+        // The escrow is no column: Holding::syncEscrow() saves it.
+        $validated = Arr::except($this->validated(), ['escrow', 'escrow_from']);
         $isRetirement = $validated['type'] === 'retirement';
         $flotilla = $this->flotilla();
         $editing = $this->route('holding');

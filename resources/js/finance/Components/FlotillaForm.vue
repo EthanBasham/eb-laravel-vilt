@@ -3,6 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
+import { moneyExact } from '../lib/format';
 
 /**
  * Launch a flotilla, or edit one's name, armada and notes.
@@ -33,7 +34,7 @@ const form = useForm(() => ({
     armada_id: null,
     notes: '',
     asset: { balance: 0, annual_rate: 0, monthly_contribution: 0 },
-    loan: { type: 'mortgage', balance: 0, annual_rate: 0, monthly_contribution: 0, credit_limit: null },
+    loan: { type: 'mortgage', balance: 0, annual_rate: 0, monthly_contribution: 0, escrow: 0, credit_limit: null },
 }));
 
 // Whether a new flotilla comes with a loan against its asset.
@@ -62,6 +63,9 @@ watch(() => props.open, (open) => {
     hasLoan.value = false;
 }, { immediate: true });
 
+const hasEscrow = computed(() => Boolean(types.value[form.loan.type]?.has_escrow));
+const totalPayment = computed(() => (Number(form.loan.monthly_contribution) || 0) + (Number(form.loan.escrow) || 0));
+
 // A new loan type offers its usual rate.
 const onLoanTypeChange = () => {
     form.loan.annual_rate = types.value[form.loan.type].rate;
@@ -77,7 +81,7 @@ const save = () => {
         return;
     }
 
-    form.transform((data) => ({ ...data, loan: hasLoan.value ? data.loan : null })).post('/finance/flotillas', options);
+    form.transform((data) => ({ ...data, loan: hasLoan.value ? { ...data.loan, escrow: hasEscrow.value ? data.loan.escrow || 0 : null } : null })).post('/finance/flotillas', options);
 };
 </script>
 
@@ -121,8 +125,11 @@ const save = () => {
                         <Field label="Interest rate (APR)" suffix="% / yr" :error="form.errors['loan.annual_rate']">
                             <input v-model.number="form.loan.annual_rate" type="number" step="0.001">
                         </Field>
-                        <Field label="Monthly payment" prefix="$" :error="form.errors['loan.monthly_contribution']">
+                        <Field :label="hasEscrow ? 'Principal and interest' : 'Monthly payment'" prefix="$" :error="form.errors['loan.monthly_contribution']">
                             <input v-model.number="form.loan.monthly_contribution" type="number" min="0" step="0.01">
+                        </Field>
+                        <Field v-if="hasEscrow" label="Escrow" prefix="$" :hint="`${moneyExact(totalPayment)} a month in all.`" :error="form.errors['loan.escrow']">
+                            <input v-model.number="form.loan.escrow" type="number" min="0" step="0.01">
                         </Field>
                         <Field v-if="types[form.loan.type]?.has_credit_limit" label="Credit limit" prefix="$" :error="form.errors['loan.credit_limit']">
                             <input v-model.number="form.loan.credit_limit" type="number" min="0" step="0.01">

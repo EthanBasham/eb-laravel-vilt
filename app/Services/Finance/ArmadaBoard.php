@@ -70,7 +70,7 @@ class ArmadaBoard
             'assets' => $own->where('side', 'asset')->map->props->values(),
             'liabilities' => $own->where('side', 'liability')->map->props->values(),
             'income' => $ownFlows->where('direction', 'income')->map->props->values(),
-            'expenses' => $ownFlows->where('direction', 'expense')->map->props->values(),
+            'expenses' => $ownFlows->where('direction', 'expense')->reject(fn (Flow $flow): bool => $flow->is_escrow && $flow->is_past)->map->props->values(),
             'projection' => $this->projection($user, $armada, $flows, $profile),
             // What is in no armada yet, to be brought into this one.
             'unassigned' => $this->members($holdings->whereNull('armada_key'), $flows->whereNull('armada_key')),

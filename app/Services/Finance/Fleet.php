@@ -36,6 +36,9 @@ class Fleet
             ->withExists('paycheckLines as set_by_payroll')
             ->inDefaultOrder()->get();
 
+        // The escrow paid with each loan, which its payment includes.
+        $holdings->where('side', 'liability')->loadMissing('escrowFlows');
+
         // One profile for the lot: a holding that follows the market reads
         // its market return.
         $profile = Profile::query()->onlyOwnedBy($user)->first();

@@ -5,6 +5,7 @@ paths:
   - app/Models/Finance/Flow.php
   - app/Models/Finance/Holding.php
   - app/Models/Finance/Flotilla.php
+  - 'app/Models/Finance/{Holding,Flow,Flotilla,Refinance}.php'
 ---
 
 # Models Finance
@@ -44,3 +45,6 @@ A Flotilla (fin_flotillas) is one name over one asset + the loans secured by it;
 
 ## Paycheck lines write through to an account's monthly_contribution
 A PaycheckLine with account_id sets that holding's monthly_contribution (Holding::syncPayrollContribution), because many services read the column directly. Change lines only via PaycheckLine::saveFor/revise/remove; Flow::revise re-syncs, and FlowController::destroy calls forgetPaycheck() before delete (the FK cascade would skip the sync). SaveHoldingRequest keeps the stored contribution while lines exist. Benefits (section 'benefit') are never income.
+
+## Escrow is dated expense rows on the loan, written only by Holding::saveEscrow()
+Since 2026-12-17 a mortgage's escrow is fin_flows rows with is_escrow on the loan itself (holding_id), one per amount, dated by starts_on/ends_on; a gap is a month with none. Write them only through saveEscrow/setEscrow/syncEscrow (Refinance::record does too); FlowController and ActualController 404 on them. monthly_contribution / contribution / paymentIn() stay principal and interest, which is all that pays a debt down; Holding::payment and Flotilla::loan_payments / loanPaymentsIn() / loanLandingsIn() include escrow. So anything that adds a flotilla's loan payments to the flows must drop Flow::is_paid_with_loan (or add principal_and_interest only), or escrow is counted twice. Tax and projections read the rows as ordinary expenses on purpose. Types take escrow by config holding_types.*.has_escrow.

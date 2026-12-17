@@ -44,7 +44,8 @@ class YearGlanceBoard
     {
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
-        $leaves = $this->fleet->flowLeaves($flows);
+        // A flotilla's escrow is in its loan payments.
+        $leaves = $this->fleet->flowLeaves($flows)->reject->is_paid_with_loan;
         $holdings = $this->fleet->holdings($user);
         $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
         $inflationRate = $profile->inflation_rate;
@@ -57,7 +58,7 @@ class YearGlanceBoard
         $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $flotillas): array {
             $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)
                 ->sum(fn (Flow $flow): float => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount')));
-            $loanPayments = (float) $flotillas->sum(fn (Flotilla $flotilla): float => $flotilla->loanPaymentsIn($month));
+            $loanPayments = (float) $flotillas->sum(fn (Flotilla $flotilla): float => $flotilla->loanPaymentsIn($month, $inflationRate));
 
             return [$month->format('Y-m') => ['income' => $sum('income'), 'expenses' => $sum('expense') + $loanPayments]];
         });

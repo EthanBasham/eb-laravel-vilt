@@ -228,7 +228,7 @@ class GuestFleet
                 'holding_id' => $this->mapped($holdings, $row['holding_id']),
                 'account_id' => $this->mapped($holdings, $row['account_id']),
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
-                'name' => $this->numbered('flows', config("finance.flow_categories.{$row['direction']}.{$row['category']}.label") ?? 'Flow'),
+                'name' => $row['is_escrow'] ? 'Escrow' : $this->numbered('flows', config("finance.flow_categories.{$row['direction']}.{$row['category']}.label") ?? 'Flow'),
                 'amount' => $this->money($row['amount']),
             ]);
         }

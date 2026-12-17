@@ -33,6 +33,8 @@ class FlowController extends Controller
     public function update(SaveFlowRequest $request, Flow $flow): RedirectResponse
     {
         abort_unless($flow->isOwnedBy($request->user()), 404);
+        // An escrow is written from its loan.
+        abort_if($flow->is_escrow, 404);
 
         $flow->revise($request->flowAttributes(), Profile::for($request->user())->inflation_rate);
 
@@ -42,6 +44,7 @@ class FlowController extends Controller
     public function destroy(Request $request, Flow $flow): RedirectResponse
     {
         abort_unless($flow->isOwnedBy($request->user()), 404);
+        abort_if($flow->is_escrow, 404);
 
         // Its items go with it, by cascade. Expenses that were a percentage
         // of it stay, as amounts of their own.
