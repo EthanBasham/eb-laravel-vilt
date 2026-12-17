@@ -277,8 +277,8 @@ return [
     'flow_categories' => [
         'income' => [
             'salary' => ['label' => 'W-2 salary', 'earned' => true, 'taxation' => 'w2'],
-            'contract' => ['label' => 'Contract work', 'earned' => true, 'taxation' => 'self_employed'],
-            'business' => ['label' => 'Business income', 'earned' => true, 'taxation' => 'income_only'],
+            'contract' => ['label' => 'Contract work', 'earned' => true, 'taxation' => 'self_employed', 'qualified_business' => true],
+            'business' => ['label' => 'Business income', 'earned' => true, 'taxation' => 'income_only', 'qualified_business' => true],
             'rental' => ['label' => 'Rental income', 'earned' => false, 'taxation' => 'income_only'],
             'investment' => ['label' => 'Dividends / interest', 'earned' => false, 'taxation' => 'income_only'],
             'pension' => ['label' => 'Pension', 'earned' => false, 'taxation' => 'income_only'],
@@ -436,10 +436,40 @@ return [
         /*
          * Self-employment tax: 12.4% Social Security plus 2.9% Medicare. A
          * W-2 wage pays half, the employee's FICA. The default for a
-         * profile's own `se_tax_rate`. Charged on the whole amount — no wage
-         * base cap, no 92.35% adjustment, no additional Medicare tax.
+         * profile's own `se_tax_rate`, of which `social_security_rate` is
+         * the Social Security part and the rest Medicare.
+         *
+         * Self-employment tax is on 92.35% of the income (`se_earnings_share`,
+         * net of the employer-equivalent half), and none is owed on net
+         * earnings under `se_minimum`. Social Security stops at the wage
+         * base, wages and self-employment together, wages first; Medicare
+         * does not. The wage base is 2026's and rises with the tables. No
+         * additional 0.9% Medicare tax.
          */
         'self_employment_rate' => 15.3,
+        'social_security_rate' => 12.4,
+        'social_security_wage_base' => 184500,
+        'se_earnings_share' => 0.9235,
+        'se_minimum' => 400,
+
+        /*
+         * The qualified business income deduction (section 199A): `rate`% of
+         * the income of categories marked `qualified_business` (contract
+         * work, business income), less the deductible half of
+         * self-employment tax, at most `rate`% of taxable income less
+         * capital gains. Above `threshold`, it shrinks to nothing across
+         * `phase_in`, as a specified service business's does — the W-2 wage
+         * and property limits that could keep part of it are not modelled.
+         * Tax year 2026, from memory of Rev. Proc. 2025-32 and the 2025
+         * budget act's wider phase-in, not checked against either; both rise
+         * with the tables. Rent is left out: it qualifies only as a trade
+         * or business.
+         */
+        'qbi' => [
+            'rate' => 20,
+            'threshold' => ['single' => 201750, 'married_joint' => 403500, 'head_of_household' => 201750],
+            'phase_in' => ['single' => 75000, 'married_joint' => 150000, 'head_of_household' => 75000],
+        ],
 
         /*
         |----------------------------------------------------------------------

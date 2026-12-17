@@ -538,7 +538,7 @@ class ConversionBoard
                     ...$taxed,
                     'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit,
                     'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
-                ], $index, $age, ['social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
+                ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
             };
 
             // The 10% additional tax on money taken out of a traditional

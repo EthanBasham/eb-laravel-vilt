@@ -11,9 +11,10 @@ use App\Models\Finance\TaxPayment;
 use App\Models\User;
 
 /**
- * Taxes: this year's estimate, worked through from the incomes as they run
- * today, set against what is being withheld from paychecks — and the years
- * ahead, as the incomes are projected.
+ * Taxes: this year's estimate, worked through from what the incomes bring in
+ * over the calendar year as they land — one-time amounts included, and an
+ * income only for the months it runs — set against what is being withheld
+ * from paychecks; and the years ahead, as the incomes are projected.
  *
  * The estimate is TaxCalculator::flowTaxFor()'s, the same every other page
  * uses, so the figures here explain theirs. What is paid comes from the
@@ -47,14 +48,16 @@ class TaxBoard
         $incomes = $flows->where('direction', 'income');
         $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
 
-        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::runRateAmounts($flows, now()->year);
+        $year = now()->year;
+        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($flows, $year, $profile->inflation_rate);
         $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
 
-        $gross = (float) $incomes->sum->current_monthly_amount * 12;
-        $wagePayroll = $this->wagePayroll($amounts, $profile);
+        $landed = $incomes->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->landedInYear($year, $profile->inflation_rate)]);
+        $gross = (float) $landed->sum();
+        $wagePayroll = $estimate['wage_payroll'];
         $taxations = config('finance.flow_taxations');
         $ordinary = (float) collect($amounts)->filter(fn (float $amount, string $taxation): bool => ($taxations[$taxation]['schedule'] ?? null) === 'ordinary')->sum();
-        $beforeTax = (float) $incomes->sum(fn (Flow $flow): float => array_sum($flow->pretax_shares) * $flow->current_monthly_amount * 12);
+        $beforeTax = (float) $incomes->sum(fn (Flow $flow): float => array_sum($flow->pretax_shares) * $landed[$flow->id]);
         $deduction = $this->tax->forProfile($profile)->deduction($profile->filing_status, 1.0, $profile->age);
 
         $withheld = $this->paid($incomes);
@@ -71,13 +74,13 @@ class TaxBoard
             $paid[$group] = $amount + $paidByHand[$group];
         }
         $estimated = [
-            'federal' => $estimate['income'] + $estimate['capital_gains'] + ($estimate['payroll'] - $wagePayroll),
+            'federal' => $estimate['income'] + $estimate['capital_gains'] + $estimate['self_employment'],
             'payroll' => $wagePayroll,
             'state_local' => $estimate['state_local'],
         ];
 
         return [
-            'year' => now()->year,
+            'year' => $year,
             'filing_status' => config("finance.tax.filing_statuses.{$profile->filing_status}", $profile->filing_status),
             'state' => $profile->state,
             'income' => [
@@ -92,18 +95,21 @@ class TaxBoard
                 // A rental's expenses and mortgage interest, off its rent.
                 'rental_deductions' => round($rentalDeductions, 2),
                 'before_tax_deductions' => round($beforeTax, 2),
+                // Half the self-employment tax, off income before the deduction.
+                'se_deduction' => round($estimate['se_deduction'], 2),
                 'standard_deduction' => round($deduction, 2),
-                'taxable_ordinary' => round(max(0.0, $ordinary - $deduction), 2),
+                'qbi_deduction' => round($estimate['qbi_deduction'], 2),
+                'taxable_ordinary' => round($estimate['taxable_ordinary'], 2),
             ],
             'estimate' => [
                 'income' => round($estimate['income'], 2),
                 'capital_gains' => round($estimate['capital_gains'], 2),
                 'wage_payroll' => round($wagePayroll, 2),
-                'self_employment' => round($estimate['payroll'] - $wagePayroll, 2),
+                'self_employment' => round($estimate['self_employment'], 2),
                 'state_local' => round($estimate['state_local'], 2),
                 'total' => round($estimate['total'], 2),
                 'effective_rate' => $gross > 0 ? round($estimate['total'] / $gross * 100, 1) : 0.0,
-                'marginal_rate' => $this->tax->forProfile($profile)->marginalRate($ordinary, $profile->filing_status, 1.0, $profile->age),
+                'marginal_rate' => $this->tax->forProfile($profile)->marginalRate($ordinary - $estimate['se_deduction'] - $estimate['qbi_deduction'], $profile->filing_status, 1.0, $profile->age),
             ],
             'comparison' => collect([
                 'federal' => 'Federal income tax',
@@ -125,11 +131,11 @@ class TaxBoard
                     'name' => $flow->name,
                     'has_paycheck' => $flow->has_paycheck,
                     'taxation_label' => $taxations[$flow->taxation]['label'] ?? 'Not taxed',
-                    'gross' => round($flow->current_monthly_amount * 12, 2),
+                    'gross' => round($landed[$flow->id], 2),
                     'paid' => round((float) $flow->paycheckLines->where('section', 'tax')->sum->current_monthly_amount * 12, 2),
-                    'before_tax' => round(array_sum($flow->pretax_shares) * $flow->current_monthly_amount * 12, 2),
+                    'before_tax' => round(array_sum($flow->pretax_shares) * $landed[$flow->id], 2),
                 ])->values(),
-            'projection' => $this->projection($flows, $profile),
+            'projection' => $this->projection($flows, $profile, $gross, $estimate),
             // This year's and last year's, the last for January's payment.
             'payments' => $payments->sortByDesc(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())->map->props->values(),
             'schedule' => $this->schedule($payments->where('tax_year', now()->year), $estimated, $withheld),
@@ -170,19 +176,6 @@ class TaxBoard
     }
 
     /**
-     * Social Security and Medicare on wages: the share of payroll tax the
-     * W-2 treatments carry, a traditional 401(k)'s share of a wage included.
-     *
-     * @param  array<string, float>  $amounts
-     */
-    private function wagePayroll(array $amounts, Profile $profile): float
-    {
-        $share = config('finance.flow_taxations.w2.payroll');
-
-        return (($amounts['w2'] ?? 0.0) + ($amounts[TaxCalculator::PAYROLL_ONLY] ?? 0.0)) * $share * $profile->se_tax_rate / 100;
-    }
-
-    /**
      * What the paychecks' tax lines pay a year at today's run rate, by the
      * estimate each is set against.
      *
@@ -206,17 +199,27 @@ class TaxBoard
      * each part of the tax, and the effective rate, on tables that rise
      * with the profile's inflation as totals() does.
      *
+     * This year is the estimate above rather than the projection's own
+     * figure, which prorates an income by the months it runs where the
+     * estimate counts each payment as it lands, so the two agree.
+     *
      * @param  Collection<int, Flow>  $flows
+     * @param  array{income: float, capital_gains: float, payroll: float, state_local: float, total: float}  $estimate
      * @return list<array<string, float|int>>
      */
-    private function projection(Collection $flows, Profile $profile): array
+    private function projection(Collection $flows, Profile $profile, float $gross, array $estimate): array
     {
         $years = array_slice($this->outlooks->yearly($this->outlooks->rows($flows, collect(), $profile)), 0, self::YEARS_AHEAD, true);
         $taxOn = $this->tax->flowTaxFor($profile);
         $inflation = 1 + $profile->inflation_rate / 100;
 
-        return array_values(array_map(function (array $year) use ($taxOn, $inflation): array {
-            $tax = $taxOn($year['taxed'], $inflation ** ($year['year'] - now()->year), $year['age'], $year['kinds']);
+        return array_values(array_map(function (array $year) use ($taxOn, $inflation, $gross, $estimate): array {
+            if ($year['year'] === now()->year) {
+                $year['income'] = $gross;
+                $tax = $estimate;
+            } else {
+                $tax = $taxOn($year['taxed'], $inflation ** ($year['year'] - now()->year), $year['age'], $year['kinds']);
+            }
 
             return [
                 'year' => $year['year'],

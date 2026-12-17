@@ -64,19 +64,69 @@ it('scales the whole table with the index, so real tax is unchanged', function (
 // A household's incomes, by how each is taxed
 
 /**
- * $100,000, single: $83,900 over the deduction is $13,170 of income tax
- * whichever way it was earned. What differs is the payroll tax on top.
+ * $100,000, single: $83,900 over the deduction is $13,170 of income tax for
+ * a wage or income taxed for income alone. The self-employed pay the whole
+ * 15.3% on 92.35% of it, $14,129.55, and take half of that off their income
+ * first: $76,835.23 taxable, $11,615.75 of income tax.
  */
-it('adds payroll tax by how the income was earned', function (string $taxation, float $payroll) {
+it('adds payroll tax by how the income was earned', function (string $taxation, float $income, float $payroll) {
     $tax = (new TaxCalculator)->flowTaxFor(new Profile)([$taxation => 100000]);
 
-    expect($tax['income'])->toEqualWithDelta(13170, 0.01)
+    expect($tax['income'])->toEqualWithDelta($income, 0.01)
         ->and($tax['payroll'])->toEqualWithDelta($payroll, 0.01)
-        ->and($tax['total'])->toEqualWithDelta(13170 + $payroll, 0.01);
+        ->and($tax['total'])->toEqualWithDelta($income + $payroll, 0.01);
 })->with([
-    'a W-2 wage pays half the self-employment rate' => ['w2', 7650],
-    'the self-employed pay all of it' => ['self_employed', 15300],
-    'income tax only pays none' => ['income_only', 0],
+    'a W-2 wage pays half the self-employment rate' => ['w2', 13170, 7650],
+    'the self-employed pay all of it, on 92.35%' => ['self_employed', 11615.75, 14129.55],
+    'income tax only pays none' => ['income_only', 13170, 0],
+]);
+
+/**
+ * $200,000 of wages is past the $184,500 wage base: the wage pays Social
+ * Security on the base and Medicare on all of it, (12.4% × 184,500 + 2.9% ×
+ * 200,000) / 2 = $14,339, and $50,000 of contract work on top has no room
+ * left under the base, so it pays Medicare alone: 2.9% × $46,175.
+ */
+it('stops Social Security at the wage base, wages first', function () {
+    $tax = (new TaxCalculator)->flowTaxFor(new Profile)(['w2' => 200000, 'self_employed' => 50000]);
+
+    expect($tax['wage_payroll'])->toEqualWithDelta(14339, 0.01)
+        ->and($tax['self_employment'])->toEqualWithDelta(1339.08, 0.01);
+});
+
+it('charges no self-employment tax on net earnings under $400', function () {
+    expect((new TaxCalculator)->flowTaxFor(new Profile)(['self_employed' => 400])['self_employment'])->toBe(0.0);
+});
+
+/**
+ * $50,000 of contract work: $7,064.78 of self-employment tax, half of it off
+ * income, leaves $30,367.61 taxable. The QBI deduction is 20% of the lesser
+ * of the business income less that half ($46,467.61) and taxable income:
+ * $6,073.52.
+ */
+it('deducts 20% of qualified business income, at most 20% of taxable income', function () {
+    $taxOn = (new TaxCalculator)->flowTaxFor(new Profile);
+
+    $tax = $taxOn(['self_employed' => 50000], 1.0, 40, ['qualified_business' => 50000]);
+
+    expect($tax['se_deduction'])->toEqualWithDelta(3532.39, 0.01)
+        ->and($tax['qbi_deduction'])->toEqualWithDelta(6073.52, 0.01)
+        ->and($tax['taxable_ordinary'])->toEqualWithDelta(24294.09, 0.01)
+        // Without the kind, no deduction.
+        ->and($taxOn(['self_employed' => 50000])['qbi_deduction'])->toBe(0.0);
+});
+
+/**
+ * Single, the deduction shrinks to nothing over $75,000 past $201,750 of
+ * taxable income. $233,900 is $32,150 past it: 57.13% of the $46,780 is left.
+ */
+it('phases the QBI deduction out above the threshold', function (float $business, float $deduction) {
+    $tax = (new TaxCalculator)->flowTaxFor(new Profile)(['income_only' => $business], 1.0, 40, ['qualified_business' => $business]);
+
+    expect($tax['qbi_deduction'])->toEqualWithDelta($deduction, 0.01);
+})->with([
+    'partway through' => [250000, 26726.97],
+    'past the phase-in' => [300000, 0],
 ]);
 
 it('stacks capital gains on top of ordinary income', function () {
@@ -104,9 +154,10 @@ it('uses the figures a profile has set in place of the built-in ones', function 
     ]);
     $tax = (new TaxCalculator)->flowTaxFor($profile)(['self_employed' => 42400, 'capital_gains' => 1000]);
 
-    // $12,400 over a $30,000 deduction is exactly the 10% bracket.
-    expect($tax['income'])->toEqualWithDelta(1240, 0.01)
-        ->and($tax['payroll'])->toEqualWithDelta(4240, 0.01)
+    // 10% on 92.35% of the income is $3,915.64. Less half of that, $10,442.18
+    // is over the $30,000 deduction, all of it in the 10% bracket.
+    expect($tax['income'])->toEqualWithDelta(1044.22, 0.01)
+        ->and($tax['payroll'])->toEqualWithDelta(3915.64, 0.01)
         ->and($tax['capital_gains'])->toEqualWithDelta(50, 0.01);
 });
 

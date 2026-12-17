@@ -68,7 +68,7 @@ const status = (row, group) => {
 </script>
 
 <template>
-    <FinShell title="Taxes" :subtitle="`${year} at today's run rate · ${filing_status}${state ? ` · ${state}` : ''}. An estimate for planning, not a return.`">
+    <FinShell title="Taxes" :subtitle="`${year} as it lands · ${filing_status}${state ? ` · ${state}` : ''}. An estimate for planning, not a return.`">
         <div class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile feature label="Estimated tax" :value="money(estimate.total)" :hint="`${percent(estimate.effective_rate, 1)} of ${money(income.gross)} gross`" />
@@ -82,7 +82,7 @@ const status = (row, group) => {
             </div>
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
-                <Card title="How it is worked out" subtitle="A year of what is coming in now." flush>
+                <Card title="How it is worked out" :subtitle="`What ${year} brings in, one-time amounts included.`" flush>
                     <table class="w-full text-sm">
                         <tbody>
                             <tr v-for="row in income.by_treatment" :key="row.label" class="border-t border-fin-grey-100">
@@ -108,9 +108,17 @@ const status = (row, group) => {
                                 <td class="px-5 py-2.5 text-fin-charcoal">Not taxed</td>
                                 <td class="px-5 py-2.5 text-right text-fin-grey-600">{{ money(income.untaxed) }}</td>
                             </tr>
+                            <tr v-if="income.se_deduction" class="border-t border-fin-grey-100">
+                                <td class="px-5 py-2.5 text-fin-charcoal">Half of self-employment tax</td>
+                                <td class="px-5 py-2.5 text-right text-fin-grey-600">−{{ money(income.se_deduction) }}</td>
+                            </tr>
                             <tr class="border-t border-fin-grey-100">
                                 <td class="px-5 py-2.5 text-fin-charcoal">Standard deduction</td>
                                 <td class="px-5 py-2.5 text-right text-fin-grey-600">−{{ money(income.standard_deduction) }}</td>
+                            </tr>
+                            <tr v-if="income.qbi_deduction" class="border-t border-fin-grey-100">
+                                <td class="px-5 py-2.5 text-fin-charcoal">Qualified business income deduction <span class="block text-xs text-fin-grey-500">20% of contract and business income</span></td>
+                                <td class="px-5 py-2.5 text-right text-fin-grey-600">−{{ money(income.qbi_deduction) }}</td>
                             </tr>
                             <tr class="border-t border-fin-grey-200 bg-fin-cream-50">
                                 <td class="px-5 py-2.5 font-medium text-fin-black">Taxable ordinary income</td>
@@ -178,7 +186,7 @@ const status = (row, group) => {
                                     <td class="px-5 py-2.5">
                                         <Link v-if="job.has_paycheck" :href="`/finance/paychecks/${job.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ job.name }}</Link>
                                         <span v-else class="font-medium text-fin-black">{{ job.name }}</span>
-                                        <span class="block text-xs text-fin-grey-500">{{ job.taxation_label }} · {{ money(job.gross) }} a year<template v-if="job.before_tax"> · {{ money(job.before_tax) }} before tax</template></span>
+                                        <span class="block text-xs text-fin-grey-500">{{ job.taxation_label }} · {{ money(job.gross) }} in {{ year }}<template v-if="job.before_tax"> · {{ money(job.before_tax) }} before tax</template></span>
                                     </td>
                                     <td class="px-5 py-2.5 text-right">
                                         <span v-if="job.paid">{{ money(job.paid) }}<span class="block text-[11px] text-fin-grey-500">paid a year</span></span>

@@ -224,14 +224,18 @@ it('pays a working year\'s conversion tax from that year\'s spare income, not fr
 
     $year = atAge(runStrategy($user, 'fill_bracket', ['fill_rate' => 24]), 56);
 
-    expect($year['conversion'])->toEqual(113_608)
-        ->and($year['taxable'])->toEqualWithDelta(500_000, 1);
+    // The QBI deduction's phase-out lifts the rate past 24% from its
+    // threshold, so the fill stops there; the tax leaves some of the year's
+    // spare income over, which is saved rather than any drawn.
+    expect($year['conversion'])->toEqual(117_875)
+        ->and($year['taxable'])->toEqualWithDelta(503_774, 1);
 });
 
 /**
- * At 56, earning $100,000 against $60,000 of expenses, and owing $13,170 of
- * tax on it: the $26,830 left is saved, as a retired year's would be. A year
- * that spends more than it earns draws the difference from savings.
+ * At 56, earning $100,000 of business income against $60,000 of expenses,
+ * and owing $9,478.40 of tax on it (after the $16,780 QBI deduction): the
+ * $30,521.60 left is saved, as a retired year's would be. A year that spends
+ * more than it earns draws the difference from savings.
  */
 it('saves a working year\'s surplus to taxable savings, and draws a shortfall from them', function (float $expenses, float $taxable) {
     $user = User::factory()->create();
@@ -243,14 +247,14 @@ it('saves a working year\'s surplus to taxable savings, and draws a shortfall fr
 
     expect(atAge(runStrategy($user, 'none'), 56)['taxable'])->toEqualWithDelta($taxable, 1);
 })->with([
-    'a surplus' => [60_000, 526_830],
-    'a shortfall' => [150_000, 436_830],
+    'a surplus' => [60_000, 530_522],
+    'a shortfall' => [150_000, 440_522],
 ]);
 
 /**
  * The same working year, saving $1,000 a month besides: that comes out of the
- * $26,830 that was spare before the conversion's tax can, leaving $14,830 —
- * $21,800 at 22% and $41,808 more at 24%.
+ * $30,522 that was spare before the conversion's tax can, leaving $18,522 to
+ * pay it with.
  */
 it('takes a working year\'s contributions out of its spare income before paying a conversion\'s tax from it', function () {
     $user = User::factory()->create();
@@ -262,8 +266,8 @@ it('takes a working year\'s contributions out of its spare income before paying 
 
     $year = atAge(runStrategy($user, 'fill_bracket', ['fill_rate' => 24]), 56);
 
-    expect($year['conversion_tax'])->toEqualWithDelta(14_830, 1)
-        ->and($year['conversion'])->toEqualWithDelta(63_608, 1)
+    expect($year['conversion_tax'])->toEqualWithDelta(18_522, 1)
+        ->and($year['conversion'])->toEqualWithDelta(83_608, 1)
         ->and($year['taxable'])->toEqualWithDelta(512_000, 1);
 });
 

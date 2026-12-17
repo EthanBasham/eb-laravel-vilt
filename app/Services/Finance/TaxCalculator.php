@@ -132,8 +132,12 @@ class TaxCalculator
      *  - capital gains sit on top of it and go through the capital gains
      *    brackets from wherever ordinary income left off, after whatever of
      *    the deduction ordinary income did not use;
-     *  - payroll tax is a flat share of the profile's self-employment rate on
-     *    the whole amount: all of it for the self-employed, half for a wage;
+     *  - a wage pays the employee's half of payroll tax; self-employment
+     *    income pays all of it on 92.35% of the income, nothing below the
+     *    minimum. Social Security stops at the wage base, wages first, and
+     *    half the self-employment tax comes off ordinary income;
+     *  - the qualified business income deduction comes off taxable income
+     *    (see config `finance.tax.qbi`);
      *  - state and local tax treat gains as ordinary income, less what the
      *    profile's own state excludes (config `finance.tax.states.*.exclusions`,
      *    only ever the chosen state's): its Social Security, and up to a set
@@ -150,9 +154,14 @@ class TaxCalculator
      * `$kinds` says how much of the taxed income is of the kinds a state may
      * exclude, already counted in `$amounts`: `social_security` (its taxed
      * part) and `retirement` (pensions, and anything from a traditional
-     * account). Left out, nothing is excluded.
+     * account) — and `qualified_business`, what the QBI deduction is figured
+     * on. Left out, nothing is excluded and there is no QBI deduction.
      *
-     * @return Closure(array<string, float>, float=, int|null=, array{social_security?: float, retirement?: float}=): array{income: float, capital_gains: float, payroll: float, state_local: float, total: float}
+     * `payroll` is `wage_payroll` plus `self_employment`. `se_deduction` (half
+     * the self-employment tax) and `qbi_deduction` are what came off
+     * ordinary income on the way to `taxable_ordinary`.
+     *
+     * @return Closure(array<string, float>, float=, int|null=, array{social_security?: float, retirement?: float, qualified_business?: float}=): array{income: float, capital_gains: float, payroll: float, wage_payroll: float, self_employment: float, se_deduction: float, qbi_deduction: float, taxable_ordinary: float, state_local: float, total: float}
      */
     public function flowTaxFor(Profile $profile): Closure
     {
@@ -162,19 +171,26 @@ class TaxCalculator
         $gainsBrackets = $this->capitalGainsBrackets($profile);
         $stateAndLocal = $this->stateAndLocalTaxFor($profile);
         $payrollRate = $profile->se_tax_rate / 100;
+        // The Social Security part of the rate; the rest is Medicare.
+        $socialSecurityRate = min(config('finance.tax.social_security_rate') / 100, $payrollRate);
+        $medicareRate = $payrollRate - $socialSecurityRate;
         $taxations = config('finance.flow_taxations');
+        $qbi = config('finance.tax.qbi');
         // Only the chosen state's: none, with no state chosen.
         $exclusions = $profile->state === null ? [] : config("finance.tax.states.{$profile->state}.exclusions", []);
 
-        return function (array $amounts, float $index = 1.0, ?int $age = null, array $kinds = []) use ($status, $federal, $brackets, $gainsBrackets, $stateAndLocal, $payrollRate, $taxations, $exclusions): array {
+        return function (array $amounts, float $index = 1.0, ?int $age = null, array $kinds = []) use ($status, $federal, $brackets, $gainsBrackets, $stateAndLocal, $socialSecurityRate, $medicareRate, $taxations, $qbi, $exclusions): array {
             $ordinary = 0.0;
             $gains = 0.0;
-            $payroll = 0.0;
+            // Wages and self-employment income, for payroll tax.
+            $wages = 0.0;
+            $wageShare = $taxations['w2']['payroll'];
+            $selfEmployed = 0.0;
 
             foreach ($amounts as $taxation => $amount) {
                 // Out of income, but still a wage for payroll tax.
                 if ($taxation === self::PAYROLL_ONLY) {
-                    $payroll += $amount * $taxations['w2']['payroll'] * $payrollRate;
+                    $wages += $amount;
 
                     continue;
                 }
@@ -189,16 +205,45 @@ class TaxCalculator
                     $ordinary += $amount;
                 }
 
-                $payroll += $amount * $taxations[$taxation]['payroll'] * $payrollRate;
+                // A wage's employer pays the other half; the self-employed pay all of it.
+                if ($taxations[$taxation]['payroll'] >= 1.0) {
+                    $selfEmployed += $amount;
+                } elseif ($taxations[$taxation]['payroll'] > 0.0) {
+                    $wageShare = $taxations[$taxation]['payroll'];
+                    $wages += $amount;
+                }
             }
 
+            $wageBase = config('finance.tax.social_security_wage_base') * $index;
+            $wagePayroll = $wageShare * ($socialSecurityRate * min($wages, $wageBase) + $medicareRate * $wages);
+
+            $earnings = $selfEmployed * config('finance.tax.se_earnings_share');
+            $selfEmployment = $earnings < config('finance.tax.se_minimum')
+                ? 0.0
+                : $socialSecurityRate * min($earnings, max(0.0, $wageBase - $wages)) + $medicareRate * $earnings;
+            $seDeduction = $selfEmployment / 2;
+            $adjusted = max(0.0, $ordinary - $seDeduction);
+
             $deduction = $federal->deduction($status, $index, $age);
-            $taxableOrdinary = max(0.0, $ordinary - $deduction);
-            $taxableGains = max(0.0, $gains - max(0.0, $deduction - $ordinary));
+            $taxableBeforeQbi = max(0.0, $adjusted + $gains - $deduction);
+            $qbiDeduction = $qbi['rate'] / 100 * min(
+                max(0.0, ($kinds['qualified_business'] ?? 0.0) - $seDeduction),
+                max(0.0, $taxableBeforeQbi - $gains),
+            );
+            $overThreshold = $taxableBeforeQbi - $qbi['threshold'][$status] * $index;
+
+            if ($overThreshold > 0) {
+                $qbiDeduction *= max(0.0, 1 - $overThreshold / ($qbi['phase_in'][$status] * $index));
+            }
+
+            $taxableOrdinary = max(0.0, $adjusted - $deduction - $qbiDeduction);
+            $taxableGains = max(0.0, $gains - max(0.0, $deduction + $qbiDeduction - $adjusted));
 
             $income = $this->progressive($taxableOrdinary, $brackets, $index);
             $capitalGains = $this->progressive($taxableOrdinary + $taxableGains, $gainsBrackets, $index) - $this->progressive($taxableOrdinary, $gainsBrackets, $index);
-            $stateIncome = $ordinary + $gains;
+            // A state starts from federal adjusted income: half the
+            // self-employment tax off, the QBI deduction not.
+            $stateIncome = $adjusted + $gains;
 
             if ($exclusions['social_security'] ?? false) {
                 $stateIncome -= $kinds['social_security'] ?? 0.0;
@@ -214,9 +259,14 @@ class TaxCalculator
             return [
                 'income' => $income,
                 'capital_gains' => $capitalGains,
-                'payroll' => $payroll,
+                'payroll' => $wagePayroll + $selfEmployment,
+                'wage_payroll' => $wagePayroll,
+                'self_employment' => $selfEmployment,
+                'se_deduction' => $seDeduction,
+                'qbi_deduction' => $qbiDeduction,
+                'taxable_ordinary' => $taxableOrdinary,
                 'state_local' => $stateLocal,
-                'total' => $income + $capitalGains + $payroll + $stateLocal,
+                'total' => $income + $capitalGains + $wagePayroll + $selfEmployment + $stateLocal,
             ];
         };
     }
@@ -237,7 +287,7 @@ class TaxCalculator
     /**
      * What is coming in right now, as a year, the way flowTaxFor() takes it:
      * the taxed part of each running income by treatment, a W-2 wage less
-     * its before-tax deductions, and the kinds a state may exclude.
+     * its before-tax deductions, and the kinds flowTaxFor() asks after.
      *
      * A rental's rent comes in less its property's expenses and mortgage
      * interest (rentalDeductions()); `rental_deductions` is how much that
@@ -247,32 +297,62 @@ class TaxCalculator
      * income's shifts (IncomeShift) move pay into or out of it; `shifted`
      * is the taxed amount they moved in, less what they moved out.
      *
+     * A one-time amount is no part of a run rate. For what a calendar year
+     * actually brings in, one-time amounts included, use yearAmounts().
+     *
      * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
      */
     public static function runRateAmounts(Collection $flows, ?int $year = null): array
     {
+        return self::amountsOf($flows, fn (Flow $flow): float => $flow->current_monthly_amount * 12, $year ?? now()->year, shiftsFor: $year);
+    }
+
+    /**
+     * runRateAmounts() for what one calendar year brings in, as it lands
+     * (Flow::landedInYear()): a one-time amount in its year, and an income
+     * that starts or stops partway through only for the months it runs.
+     * Shifts into and out of the year are applied.
+     *
+     * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
+     */
+    public static function yearAmounts(Collection $flows, int $year, ?float $inflationRate = null): array
+    {
+        return self::amountsOf($flows, fn (Flow $flow): float => $flow->landedInYear($year, $inflationRate), $year, shiftsFor: $year);
+    }
+
+    /**
+     * The work of runRateAmounts() and yearAmounts(), given what each flow
+     * comes to in the year.
+     *
+     * @param  Collection<int, Flow>  $flows
+     * @param  Closure(Flow): float  $gross
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
+     */
+    private static function amountsOf(Collection $flows, Closure $gross, int $year, ?int $shiftsFor): array
+    {
         $taxed = $flows->where('direction', 'income')->whereNotNull('taxation');
-        $yearly = fn (Flow $flow): float => $flow->current_monthly_amount * 12 * $flow->taxable_share;
+        $yearly = fn (Flow $flow): float => $gross($flow) * $flow->taxable_share;
         $amounts = [];
         $properties = [];
 
         foreach ($taxed as $flow) {
-            foreach (self::splitWages($flow->taxation, $yearly($flow), $flow->current_monthly_amount * 12, $flow->pretax_shares) as $taxation => $amount) {
+            foreach (self::splitWages($flow->taxation, $yearly($flow), $gross($flow), $flow->pretax_shares) as $taxation => $amount) {
                 $amounts[$taxation] = ($amounts[$taxation] ?? 0.0) + $amount;
             }
 
             if ($flow->is_rental) {
                 $property = &$properties[$flow->property_key];
                 $property['taxed'][$flow->taxation] = ($property['taxed'][$flow->taxation] ?? 0.0) + $yearly($flow);
-                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->rentalLoanDeductionsByYear(now()->year)[now()->year]);
+                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->rentalLoanDeductionsByYear($year)[$year] ?? 0.0);
                 unset($property);
             }
         }
 
         foreach ($flows->where('direction', 'expense') as $flow) {
             if (isset($properties[$flow->property_key]) && self::isRentalExpense($flow->category)) {
-                $properties[$flow->property_key]['deductions'] += $flow->current_monthly_amount * 12;
+                $properties[$flow->property_key]['deductions'] += $gross($flow);
             }
         }
 
@@ -284,8 +364,8 @@ class TaxCalculator
 
         $shifted = 0.0;
 
-        foreach ($year === null ? [] : $taxed as $flow) {
-            foreach (self::shifted($flow->taxation, $flow->shiftIn($year), $flow->taxable_share, $flow->pretax_shares) as $taxation => $amount) {
+        foreach ($shiftsFor === null ? [] : $taxed as $flow) {
+            foreach (self::shifted($flow->taxation, $flow->shiftIn($shiftsFor), $flow->taxable_share, $flow->pretax_shares) as $taxation => $amount) {
                 $amounts[$taxation] = max(0.0, ($amounts[$taxation] ?? 0.0) + $amount);
                 $shifted += $amount;
             }
@@ -380,21 +460,24 @@ class TaxCalculator
     }
 
     /**
-     * How much of some taxed incomes is of the kinds a state may exclude,
-     * for flowTaxFor()'s `$kinds`: Social Security, and pensions.
+     * How much of some taxed incomes is of the kinds flowTaxFor()'s `$kinds`
+     * asks after: Social Security and pensions, which a state may exclude,
+     * and qualified business income, for the QBI deduction.
      *
      * @param  iterable<Flow|array<string, mixed>>  $incomes  Flows, or OutlookBoard rows.
      * @param  Closure(mixed): float  $taxedAmount  What one of them comes to, taxed part only.
-     * @return array{social_security: float, retirement: float}
+     * @return array{social_security: float, retirement: float, qualified_business: float}
      */
     public static function kindsOf(iterable $incomes, Closure $taxedAmount): array
     {
-        $kinds = ['social_security' => 0.0, 'retirement' => 0.0];
+        $kinds = ['social_security' => 0.0, 'retirement' => 0.0, 'qualified_business' => 0.0];
 
         foreach ($incomes as $income) {
-            $kind = match (data_get($income, 'category')) {
-                'social_security' => 'social_security',
-                'pension' => 'retirement',
+            $category = data_get($income, 'category');
+            $kind = match (true) {
+                $category === 'social_security' => 'social_security',
+                $category === 'pension' => 'retirement',
+                (bool) config("finance.flow_categories.income.{$category}.qualified_business", false) => 'qualified_business',
                 default => null,
             };
 

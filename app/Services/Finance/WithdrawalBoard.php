@@ -247,7 +247,7 @@ class WithdrawalBoard
                     ...$taxed,
                     'income_only' => ($taxed['income_only'] ?? 0.0) + $rmd + $draw['deferred'] + $fromBenefit,
                     'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $draw['taxable'] * $gainShare,
-                ], $index, $age, ['social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $rmd + $draw['deferred']])['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
+                ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $rmd + $draw['deferred']])['total'] + ($isPenalised ? $draw['deferred'] * self::EARLY_PENALTY : 0.0);
             };
 
             // How much traditional money still fits under the top of the

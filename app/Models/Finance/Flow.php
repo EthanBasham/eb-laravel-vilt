@@ -335,6 +335,22 @@ class Flow extends OwnedModel
     }
 
     /**
+     * All that lands in one calendar year, month by month: a one-time amount
+     * in its year, a quarterly one in each quarter's month it is running —
+     * what the year's tax is figured on, where amountInYear() prorates.
+     */
+    public function landedInYear(int $year, ?float $inflationRate = null): float
+    {
+        $total = 0.0;
+
+        foreach (range(1, 12) as $month) {
+            $total += $this->landedIn(now()->setDate($year, $month, 1)->startOfDay(), $inflationRate);
+        }
+
+        return $total;
+    }
+
+    /**
      * What it grows at a year: the inflation rate in effect when it follows
      * inflation, otherwise its own. The inflation is the caller's to give —
      * the profile's, or a retirement tab's own — since the flow cannot know

@@ -6106,3 +6106,25 @@ this is phase 1 + Year).
   checkbox, and the Armadas page marks the default with a badge.
 - Month at a Glance's "One-off" income opens on the `contract` category, whose config
   taxation is `self_employed`, so both come from the category. Expenses are unchanged.
+
+## 2026-12-17 — Taxes: calendar-year estimate, real self-employment tax, QBI deduction
+
+A review found the Taxes page left out every one-time income (a one-off's run rate is 0) and
+charged a flat 15.3% self-employment tax on the whole amount.
+
+- **The year's estimate is what the year brings in.** `TaxCalculator::yearAmounts()` (sharing
+  `amountsOf()` with `runRateAmounts()`) totals `Flow::landedInYear()`: one-time amounts in their
+  year, quarterly and annual payments in the months they land. `TaxBoard` uses it for the
+  estimate, gross, before-tax deductions and each job's gross. Withholding stays at the paycheck
+  run rate. The projection's current-year row is replaced by the estimate, because the
+  projection prorates a mid-year start by month where the estimate counts payments.
+- **Self-employment tax** (`flowTaxFor()`): on 92.35% of the income, none under $400 net. Social
+  Security stops at the 2026 wage base ($184,500, raised with the tables), wages first. W-2 FICA
+  is capped too. Half the SE tax comes off ordinary income, and off state income, since states
+  start from federal AGI.
+- **QBI deduction**: 20% of `qualified_business` income (contract work, business income) less
+  the half-SE deduction, capped at 20% of taxable income less gains. It phases out linearly over
+  $75k/$150k above the 2026 threshold, as for a specified service business. The W-2 wage and
+  property limits aren't modelled. Rent is excluded. Thresholds are from memory, not checked.
+- The retirement tabs now spread `$kinds` so QBI carries through them. Business-income fixtures
+  in `ConversionStrategyTest` changed their figures accordingly.
