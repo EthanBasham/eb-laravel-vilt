@@ -4,18 +4,19 @@ namespace Database\Factories\Finance;
 
 use Illuminate\Database\Eloquent\Factories\Factory;
 use App\Models\Finance\Holding;
-use App\Models\Finance\Refinance;
+use App\Models\Finance\LoanRecord;
 
 /**
- * @extends Factory<Refinance>
+ * @extends Factory<LoanRecord>
  */
-class RefinanceFactory extends Factory
+class LoanRecordFactory extends Factory
 {
-    protected $model = Refinance::class;
+    protected $model = LoanRecord::class;
 
     /**
      * Define the model's default state: a rate-and-term refinance of a
-     * mortgage closed in April this year, first payment in June.
+     * mortgage closed in April this year, first payment in June. A loan made
+     * by HoldingFactory has its original already.
      *
      * @return array<string, mixed>
      */
@@ -24,24 +25,29 @@ class RefinanceFactory extends Factory
         return [
             'user_id' => fn (array $attributes): int => Holding::query()->findOrFail($attributes['holding_id'])->user_id,
             'holding_id' => Holding::factory()->liability(),
-            'account_id' => null,
             'closed_on' => now()->setDate(now()->year, 4, 10)->toDateString(),
             'first_payment_on' => now()->setDate(now()->year, 6, 1)->toDateString(),
-            'old_rate' => 4,
-            'old_payment' => 1000,
-            'payoff_amount' => 200000,
-            'new_amount' => 200000,
+            'amount' => 200000,
+            'annual_rate' => 4,
+            'payment' => 1000,
             'term_months' => 360,
+            'loan_costs' => 0,
+            'payoff_amount' => 200000,
             'cash_out' => 0,
             'cash_out_rental_percent' => 100,
-            'loan_costs' => 0,
+            'account_id' => null,
             'notes' => null,
         ];
     }
 
-    /** A refinance of the given loan, owned by its owner. */
+    /** A refinance of the given loan, owned by its owner, at the rate and payment the loan has now. */
     public function of(Holding $loan): static
     {
-        return $this->state(['user_id' => $loan->user_id, 'holding_id' => $loan->id]);
+        return $this->state(fn (): array => [
+            'user_id' => $loan->user_id,
+            'holding_id' => $loan->id,
+            'annual_rate' => $loan->annual_rate,
+            'payment' => $loan->monthly_contribution,
+        ])->afterCreating(fn () => $loan->unsetRelation('loanRecords'));
     }
 }

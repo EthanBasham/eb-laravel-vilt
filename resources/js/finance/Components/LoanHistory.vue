@@ -7,8 +7,8 @@ import { asDate, asMonth, duration, money, moneyExact, percent } from '../lib/fo
 
 /**
  * A loan from today back to the day it closed, newest first: each refinance,
- * each change of escrow that did not come with one, and the loan as it was
- * taken out.
+ * each change of escrow that did not come with one, and the original loan.
+ * Each line of it opens its own record, and only that.
  *
  * Given `loans`, as a flotilla's page does, it lists each with what it is
  * today above its own history. A loan's own page has that already, and gives
@@ -21,16 +21,15 @@ const props = defineProps({
     loans: { type: Array, default: null },
 });
 
-const emit = defineEmits(['edit-loan', 'refinance', 'edit-refinance', 'edit-escrow']);
+const emit = defineEmits(['edit-loan', 'refinance', 'edit-record', 'edit-escrow']);
 
 const sections = computed(() => (props.loans
     ? props.loans.map((loan) => ({ key: loan.id, loan, entries: props.history.filter((entry) => entry.holding_id === loan.id) }))
     : [{ key: 'all', loan: null, entries: props.history }]));
 
 const edit = (entry) => {
-    if (entry.kind === 'refinance') emit('edit-refinance', entry);
-    else if (entry.kind === 'escrow') emit('edit-escrow', entry.holding_id);
-    else emit('edit-loan', entry.holding_id);
+    if (entry.kind === 'escrow') emit('edit-escrow', entry.holding_id);
+    else emit('edit-record', entry);
 };
 
 const editLabel = (entry) => ({
@@ -71,7 +70,7 @@ const editLabel = (entry) => ({
                 </div>
                 <div class="whitespace-nowrap">
                     <button v-if="loan.has_escrow" type="button" class="fin-icon-btn" :aria-label="`Escrow history of ${loan.name}`" title="Escrow history" @click="emit('edit-escrow', loan.id)"><IconHistory :size="16" /></button>
-                    <button type="button" class="fin-icon-btn" :aria-label="`Refinance ${loan.name}`" title="Record a refinance" @click="emit('refinance', loan.id)"><IconRefresh :size="16" /></button>
+                    <button v-if="loan.has_loan_records" type="button" class="fin-icon-btn" :aria-label="`Refinance ${loan.name}`" title="Record a refinance" @click="emit('refinance', loan.id)"><IconRefresh :size="16" /></button>
                     <button type="button" class="fin-icon-btn" :aria-label="`Edit ${loan.name}`" title="Edit the loan" @click="emit('edit-loan', loan.id)"><IconPencil :size="16" /></button>
                 </div>
             </div>
@@ -101,12 +100,12 @@ const editLabel = (entry) => ({
                             </td>
                             <template v-else>
                                 <td v-if="entry.kind === 'refinance'" class="px-3 py-3 text-fin-grey-600">
-                                    Refinanced, {{ percent(entry.old_rate) }} → {{ percent(entry.new_rate) }}
-                                    <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_payment) }} → {{ moneyExact(entry.new_payment) }} principal and interest</span>
-                                    <span v-if="entry.old_escrow || entry.new_escrow" class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_escrow) }} → {{ moneyExact(entry.new_escrow) }} escrow</span>
+                                    Refinanced, {{ percent(entry.old_rate) }} → {{ percent(entry.annual_rate) }}
+                                    <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_payment) }} → {{ moneyExact(entry.payment) }} principal and interest</span>
+                                    <span v-if="entry.old_escrow || entry.escrow" class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_escrow) }} → {{ moneyExact(entry.escrow) }} escrow</span>
                                 </td>
                                 <td v-else class="px-3 py-3 text-fin-grey-600">
-                                    Original loan, {{ percent(entry.rate) }}
+                                    Original loan, {{ percent(entry.annual_rate) }}
                                     <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.payment) }} principal and interest</span>
                                     <span v-if="entry.escrow" class="block text-xs text-fin-grey-500">{{ moneyExact(entry.escrow) }} escrow</span>
                                 </td>

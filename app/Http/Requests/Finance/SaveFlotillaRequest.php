@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Finance;
 
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use App\Models\Finance\Armada;
 
@@ -45,7 +46,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'loan.monthly_contribution' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'loan.escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'loan.credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
-            ...$this->originalLoanRules('loan.'),
+            ...$this->loanRules('loan.'),
         ];
     }
 
@@ -96,7 +97,7 @@ class SaveFlotillaRequest extends FinanceRequest
     }
 
     /**
-     * The loan's columns and its escrow, or null with none. A blank rate or payment is 0,
+     * The loan's columns, with its escrow and its record's terms, or null with none. A blank rate or payment is 0,
      * as for any debt; a limit is kept only on a type that has one.
      *
      * @return array<string, mixed>|null
@@ -115,7 +116,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'annual_rate' => $loan['annual_rate'] ?? 0,
             'monthly_contribution' => $loan['monthly_contribution'] ?? 0,
             'escrow' => isset($loan['escrow']) ? (float) $loan['escrow'] : null,
-            ...$this->originalLoanAttributes($loan['type'], $loan),
+            'terms' => Arr::only($loan, ['closed_on', 'first_payment_on', 'amount', 'term_months']),
             'credit_limit' => config("finance.holding_types.{$loan['type']}.has_credit_limit", false) ? ($loan['credit_limit'] ?? null) : null,
         ];
     }

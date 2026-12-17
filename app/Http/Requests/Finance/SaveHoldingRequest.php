@@ -22,6 +22,9 @@ use App\Models\Finance\Holding;
  */
 class SaveHoldingRequest extends FinanceRequest
 {
+    /** What is a loan record's, not the holding's. */
+    private const LOAN_TERMS = ['closed_on', 'first_payment_on', 'amount', 'term_months'];
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -65,8 +68,9 @@ class SaveHoldingRequest extends FinanceRequest
             // The account a debt is paid from, if its payment should leave
             // one. Left out, it stays as it was.
             'payment_account_id' => ['sometimes', 'nullable', 'integer', $this->owned(Holding::class)->where('side', 'asset')],
-            // The loan as it was taken out; kept only on a type that has one.
-            ...$this->originalLoanRules(),
+            // Its latest loan record's, with the rate and payment above;
+            // kept only for a type that has records, and left out, as they were.
+            ...$this->loanRules(),
             /*
              * Only one of the user's own assets can stand behind a debt.
              * Without the user_id constraint this would accept any id in the
@@ -136,10 +140,19 @@ class SaveHoldingRequest extends FinanceRequest
                     $validator->errors()->add('payment_account_id', 'Pick one of the accounts inside it.');
                 }
 
-                $refinancedOn = $editing?->refinances()->min('closed_on');
+                // Only a loan borrowed once has records, and a card would lose them.
+                if ($editing?->currentLoan()?->previous() && ! config("finance.holding_types.{$type}.has_loan_records")) {
+                    $validator->errors()->add('type', 'Remove this loan\'s refinances before changing it to this type.');
+                } elseif ($record = $editing?->currentLoan()) {
+                    foreach ($record->previous() ? ['closed_on', 'first_payment_on', 'amount'] : [] as $field) {
+                        if ($this->has($field) && ! $this->filled($field)) {
+                            $validator->errors()->add($field, 'A refinance needs this.');
+                        }
+                    }
 
-                if ($refinancedOn && $this->filled('closed_on') && ! $validator->errors()->has('closed_on') && $this->date('closed_on')->gte($refinancedOn)) {
-                    $validator->errors()->add('closed_on', 'The loan closed before its first refinance did. This is the original loan\'s date.');
+                    if (! $validator->errors()->has('closed_on')) {
+                        $this->validateClosing($validator, $editing, $record);
+                    }
                 }
 
                 if ($this->filled('parent_id')) {
@@ -178,6 +191,16 @@ class SaveHoldingRequest extends FinanceRequest
         return $id ? Flotilla::query()->whereKey($id)->where('user_id', $this->user()->id)->first() : null;
     }
 
+    /**
+     * The loan terms sent, for its latest record.
+     *
+     * @return array<string, mixed>
+     */
+    public function loanTerms(): array
+    {
+        return Arr::only($this->validated(), self::LOAN_TERMS);
+    }
+
     /** The escrow sent, or null to leave it as it is. */
     public function escrow(): ?float
     {
@@ -199,8 +222,8 @@ class SaveHoldingRequest extends FinanceRequest
      */
     public function holdingAttributes(): array
     {
-        // The escrow is no column: Holding::syncEscrow() saves it.
-        $validated = Arr::except($this->validated(), ['escrow', 'escrow_from']);
+        // Neither is a column: Holding::saveDetails() puts them where they go.
+        $validated = Arr::except($this->validated(), ['escrow', 'escrow_from', ...self::LOAN_TERMS]);
         $isRetirement = $validated['type'] === 'retirement';
         $flotilla = $this->flotilla();
         $editing = $this->route('holding');
@@ -223,7 +246,6 @@ class SaveHoldingRequest extends FinanceRequest
 
         return [
             ...$validated,
-            ...$this->originalLoanAttributes($validated['type'], $validated, $editing),
             'side' => config("finance.holding_types.{$validated['type']}.side"),
             'plan_type' => $isRetirement ? $validated['plan_type'] : null,
             'tax_type' => $isRetirement ? $validated['tax_type'] : null,

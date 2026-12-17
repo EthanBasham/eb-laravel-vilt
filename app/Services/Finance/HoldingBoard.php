@@ -21,7 +21,7 @@ class HoldingBoard
      */
     public function for(User $user, Holding $holding): array
     {
-        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'refinances.account', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.refinances', 'securedDebts.positions', 'securedDebts.children.positions']);
+        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'loanRecords.account', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.loanRecords', 'securedDebts.positions', 'securedDebts.children.positions']);
         $holding->loadExists('paycheckLines as set_by_payroll');
 
         // As Fleet::holdings() does: each account inside is handed its parent

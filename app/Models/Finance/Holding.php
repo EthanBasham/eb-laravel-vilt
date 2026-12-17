@@ -25,9 +25,11 @@ use Database\Factories\Finance\HoldingFactory;
  * their contributions; its own balance, rate and contribution are ignored
  * while it has any. A child is taxed as its parent is.
  *
- * A loan's own columns are its terms today, except `closed_on`,
- * `first_payment_on`, `original_amount` and `term_months`, which are the loan
- * as it was taken out. What it was in between is its refinances'.
+ * A loan borrowed once and paid down (`has_loan_records`: not a card or a
+ * HELOC) keeps its balance here, and its terms in a LoanRecord for each time
+ * it was taken out: the original and each refinance. Its `annual_rate` and
+ * `monthly_contribution` are its latest record's, with nothing in the columns
+ * of those names. saveDetails() writes both.
  *
  * `value`, `expected_rate` and `contribution` read the children and the
  * positions, so load both before reading any of them across a list —
@@ -37,7 +39,9 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read bool $is_compound
  * @property-read float $contribution
  * @property-read bool $has_escrow
- * @property-read bool $has_original_loan
+ * @property-read bool $has_loan_records
+ * @property-read float $annual_rate
+ * @property-read float $monthly_contribution
  * @property-read bool $holds_cash
  * @property-read float $escrow
  * @property-read float $principal_and_interest
@@ -59,7 +63,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'payment_account_id', 'closed_on', 'first_payment_on', 'original_amount', 'term_months', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'payment_account_id', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -93,10 +97,6 @@ class Holding extends OwnedModel
             'follows_market' => 'boolean',
             'monthly_contribution' => 'float',
             'payment_day' => 'integer',
-            'closed_on' => 'date',
-            'first_payment_on' => 'date',
-            'original_amount' => 'float',
-            'term_months' => 'integer',
         ];
     }
 
@@ -122,6 +122,56 @@ class Holding extends OwnedModel
     protected function hasOwnName(): Attribute
     {
         return Attribute::get(fn (): bool => ($this->attributes['name'] ?? null) !== null);
+    }
+
+    /** Growth a year for an asset, interest for a debt: a loan's is its latest record's. */
+    protected function annualRate(): Attribute
+    {
+        return Attribute::get(fn (mixed $value): float => $this->currentLoan()?->annual_rate ?? (float) $value);
+    }
+
+    /** What is paid in or on it a month: for a loan its latest record's payment, principal and interest. */
+    protected function monthlyContribution(): Attribute
+    {
+        return Attribute::get(fn (mixed $value): float => $this->currentLoan()?->payment ?? (float) $value);
+    }
+
+    /** A loan as it stands: its latest record. Null for anything without one. */
+    public function currentLoan(): ?LoanRecord
+    {
+        return $this->is_asset ? null : $this->loanRecords->last();
+    }
+
+    /**
+     * Saves the holding as its form gives it. A loan's rate and payment, with
+     * the dates, amount and term given in `$terms`, go to its latest record,
+     * made here for a new one; a debt changed to a type with none loses
+     * any it had.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  array{closed_on?: string|null, first_payment_on?: string|null, amount?: float|null, term_months?: int|null}  $terms
+     */
+    public function saveDetails(array $attributes, array $terms = [], ?float $escrow = null, ?string $escrowFrom = null): void
+    {
+        DB::transaction(function () use ($attributes, $terms, $escrow, $escrowFrom): void {
+            // Read before anything moves: where a rate and payment left out stay.
+            $rate = $attributes['annual_rate'] ?? $this->annual_rate;
+            $payment = $attributes['monthly_contribution'] ?? $this->monthly_contribution;
+            $this->fill($attributes);
+
+            if ($this->has_loan_records) {
+                $this->fill(['annual_rate' => null, 'monthly_contribution' => null])->save();
+
+                ($this->currentLoan() ?? new LoanRecord(['user_id' => $this->user_id, 'holding_id' => $this->id]))
+                    ->fill([...$terms, 'annual_rate' => $rate, 'payment' => $payment])->save();
+            } else {
+                $this->fill(['annual_rate' => $rate, 'monthly_contribution' => $payment])->save();
+                $this->loanRecords()->delete();
+            }
+
+            $this->unsetRelation('loanRecords');
+            $this->syncEscrow($escrow, $escrowFrom);
+        });
     }
 
     protected function isAsset(): Attribute
@@ -446,7 +496,7 @@ class Holding extends OwnedModel
     /** The month the loan as it stands is first paid: after its latest refinance, or else its closing. Null when not recorded. */
     private function firstPaymentDue(): ?Carbon
     {
-        return ($this->refinances->last()?->first_payment_on ?? $this->first_payment_on)?->copy()->startOfMonth();
+        return $this->currentLoan()?->first_payment_on?->copy()->startOfMonth();
     }
 
     /** Whether this month's payment has a day, and it has yet to come. */
@@ -464,21 +514,22 @@ class Holding extends OwnedModel
      */
     private function refinancedPaymentIn(Carbon $month): ?float
     {
-        if ($this->first_payment_on !== null && $month->lt($this->first_payment_on->copy()->startOfMonth())) {
-            return 0.0;
-        }
+        $records = $this->loanRecords->values();
 
-        $previous = null;
+        foreach ($records as $index => $record) {
+            $next = $records[$index + 1] ?? null;
+            $isBeforeFirst = $record->first_payment_month !== null && $month->lt($record->first_payment_month);
 
-        foreach ($this->refinances as $refinance) {
-            if ($month->lte($refinance->closing_month)) {
-                return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $refinance->old_payment;
+            if ($next !== null && $month->lte($next->closing_month)) {
+                return $isBeforeFirst ? 0.0 : $record->payment;
             }
 
-            $previous = $refinance;
+            if ($next === null && $isBeforeFirst) {
+                return 0.0;
+            }
         }
 
-        return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : null;
+        return null;
     }
 
     /**
@@ -507,9 +558,9 @@ class Holding extends OwnedModel
     }
 
     /** Whether its type is borrowed once and paid down, so has a closing to record: not a card or a HELOC. */
-    protected function hasOriginalLoan(): Attribute
+    protected function hasLoanRecords(): Attribute
     {
-        return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_original_loan", false));
+        return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_loan_records", false));
     }
 
     /** Whether its type of loan is paid with escrow: a mortgage. */
@@ -685,7 +736,7 @@ class Holding extends OwnedModel
         }
 
         if ($amount !== null && abs($amount - $this->escrow) >= 0.005) {
-            $this->setEscrow($amount, $from ?? ($this->escrowEntries() === [] ? $this->first_payment_on?->format('Y-m') : now()->format('Y-m')));
+            $this->setEscrow($amount, $from ?? ($this->escrowEntries() === [] ? $this->loanRecords->first()?->first_payment_on?->format('Y-m') : now()->format('Y-m')));
 
             return;
         }
@@ -694,11 +745,11 @@ class Holding extends OwnedModel
     }
 
     /**
-     * The share of the loan that paid for the property after each refinance,
-     * keyed by its id. Money borrowed keeps the use it was put to: what a
+     * The share of each of its loans that paid for the property, keyed by
+     * the record's id. Money borrowed keeps the use it was put to: what a
      * refinance paid off carries the share it had, and cash taken out adds
-     * its own (Refinance::cash_out_rental_percent). Before any refinance the
-     * loan is taken to be the property's own.
+     * its own (LoanRecord::cash_out_rental_percent). The original is taken to
+     * be the property's own.
      *
      * @return array<int, float>
      */
@@ -707,10 +758,10 @@ class Holding extends OwnedModel
         $personal = 0.0;
         $shares = [];
 
-        foreach ($this->refinances as $refinance) {
-            $personalDollars = $personal * $refinance->payoff_amount + $refinance->personal_cash_out;
-            $personal = $refinance->new_amount > 0 ? min(1.0, $personalDollars / $refinance->new_amount) : 0.0;
-            $shares[$refinance->id] = 1 - $personal;
+        foreach ($this->loanRecords as $record) {
+            $personalDollars = $personal * ($record->payoff_amount ?? 0.0) + $record->personal_cash_out;
+            $personal = $record->amount > 0 ? min(1.0, $personalDollars / $record->amount) : 0.0;
+            $shares[$record->id] = 1 - $personal;
         }
 
         return $shares;
@@ -758,9 +809,9 @@ class Holding extends OwnedModel
             }
         }
 
-        $thisYear = $this->refinances->filter(fn (Refinance $refinance): bool => $refinance->closed_on->year === now()->year)->values();
+        $thisYear = $this->loanRecords->filter(fn (LoanRecord $record): bool => $record->closed_on?->year === now()->year)->values();
 
-        if (($thisYear->isNotEmpty() || $this->closed_on?->year === now()->year) && isset($years[now()->year])) {
+        if ($thisYear->isNotEmpty() && isset($years[now()->year])) {
             $years[now()->year] = $this->changedYear($thisYear, $shares);
         }
 
@@ -790,49 +841,51 @@ class Holding extends OwnedModel
      * This year's stretches for a loan taken out or refinanced in it
      * (interestSegments()).
      *
-     * @param  Collection<int, Refinance>  $thisYear  Its refinances closed this year, in order.
+     * @param  Collection<int, LoanRecord>  $thisYear  Its records closed this year, in order.
      * @param  array<int, float>  $shares
      * @return list<array{interest: float, rental_share: float}>
      */
     private function changedYear(Collection $thisYear, array $shares): array
     {
         $year = now()->year;
-        $before = $this->refinances->filter(fn (Refinance $refinance): bool => $refinance->closed_on->year < $year)->last();
-        $from = $this->closed_on?->year === $year ? $this->closed_on->month + 1 : 1;
-        $paidFrom = $before?->first_payment_month ?? $this->first_payment_on?->copy()->startOfMonth();
-        $share = $before ? $shares[$before->id] : 1.0;
+        // The loan the year opened with: none, for one taken out in it.
+        $before = $this->loanRecords->takeUntil(fn (LoanRecord $record): bool => $record->is($thisYear->first()))->last();
+        $from = 1;
         $segments = [];
 
-        foreach ($thisYear as $refinance) {
-            $closing = $refinance->closed_on->month;
-            $monthlyRate = $refinance->old_rate / 100 / 12;
-            $balance = $refinance->payoff_amount;
-            $interest = 0.0;
+        foreach ($thisYear as $record) {
+            $closing = $record->closed_on->month;
 
-            // Back from the payoff: each month's opening balance is what
-            // its interest and payment brought down to the next.
-            for ($month = $closing; $month >= $from; $month--) {
-                $paid = $paidFrom === null || Carbon::create($year, $month)->gte($paidFrom) ? $refinance->old_payment : 0.0;
-                $balance = ($balance + $paid) / (1 + $monthlyRate);
-                $interest += $balance * $monthlyRate;
+            if ($before !== null) {
+                $monthlyRate = $before->annual_rate / 100 / 12;
+                $balance = $record->payoff_amount ?? 0.0;
+                $interest = 0.0;
+
+                // Back from the payoff: each month's opening balance is what
+                // its interest and payment brought down to the next.
+                for ($month = $closing; $month >= $from; $month--) {
+                    $isPaid = $before->first_payment_month === null || Carbon::create($year, $month)->gte($before->first_payment_month);
+                    $balance = ($balance + ($isPaid ? $before->payment : 0.0)) / (1 + $monthlyRate);
+                    $interest += $balance * $monthlyRate;
+                }
+
+                $segments[] = ['interest' => $interest, 'rental_share' => $shares[$before->id]];
             }
 
-            $segments[] = ['interest' => $interest, 'rental_share' => $share];
             $from = $closing + 1;
-            $paidFrom = $refinance->first_payment_month;
-            $share = $shares[$refinance->id];
+            $before = $record;
         }
 
-        $latest = $thisYear->last();
-        $monthlyRate = (float) $this->annual_rate / 100 / 12;
-        $balance = $latest?->new_amount ?? $this->original_amount ?? $this->value;
+        $monthlyRate = $before->annual_rate / 100 / 12;
+        $balance = $before->amount ?? $this->value;
+        $share = $shares[$before->id];
         $interest = 0.0;
 
         for ($month = $from; $month <= 12 && $balance > 0; $month++) {
             $charged = $balance * $monthlyRate;
-            $paid = $paidFrom === null || Carbon::create($year, $month)->gte($paidFrom) ? (float) $this->contribution : 0.0;
+            $isPaid = $before->first_payment_month === null || Carbon::create($year, $month)->gte($before->first_payment_month);
             $interest += $charged;
-            $balance = max(0.0, $balance + $charged - $paid);
+            $balance = max(0.0, $balance + $charged - ($isPaid ? $before->payment : 0.0));
         }
 
         $segments[] = ['interest' => $interest, 'rental_share' => $share];
@@ -841,12 +894,12 @@ class Holding extends OwnedModel
     }
 
     /**
-     * Each refinance's points and loan costs, deducted a month at a time
-     * over its new loan's term from its first payment, from this year to
-     * `$lastYear`, at the property's share of that loan. When a later
-     * refinance pays the loan off, what is left is deducted in the year it
-     * closes. (A refinance with the same lender spreads what is left over
-     * the new loan instead; that case is not told apart.)
+     * Each loan's points and loan costs, deducted a month at a time over its
+     * term from its first payment, from this year to `$lastYear`, at the
+     * property's share of that loan. When a later refinance pays the loan
+     * off, what is left is deducted in the year it closes. (A refinance with
+     * the same lender spreads what is left over the new loan instead; that
+     * case is not told apart.)
      *
      * @return array<int, float>
      */
@@ -854,29 +907,29 @@ class Holding extends OwnedModel
     {
         $index = fn (Carbon $month): int => $month->year * 12 + $month->month - 1;
         $shares = $this->rentalShares();
-        $refinances = $this->refinances->values();
+        $records = $this->loanRecords->values();
         $years = [];
 
-        foreach ($refinances as $position => $refinance) {
-            if ($refinance->loan_costs <= 0 || ! $refinance->term_months) {
+        foreach ($records as $position => $record) {
+            if ($record->loan_costs <= 0 || ! $record->term_months || $record->first_payment_month === null) {
                 continue;
             }
 
-            $monthly = $refinance->loan_costs / $refinance->term_months;
-            $start = $index($refinance->first_payment_month);
-            $end = $start + $refinance->term_months - 1;
-            $next = $refinances[$position + 1] ?? null;
+            $monthly = $record->loan_costs / $record->term_months;
+            $start = $index($record->first_payment_month);
+            $end = $start + $record->term_months - 1;
+            $next = $records[$position + 1] ?? null;
             $writtenOff = 0.0;
 
             if ($next !== null && $index($next->closing_month) < $end) {
                 $end = $index($next->closing_month);
-                $writtenOff = $refinance->loan_costs - $monthly * max(0, $end - $start + 1);
+                $writtenOff = $record->loan_costs - $monthly * max(0, $end - $start + 1);
             }
 
             for ($year = now()->year; $year <= $lastYear; $year++) {
                 $months = max(0, min($end, $year * 12 + 11) - max($start, $year * 12) + 1);
                 $amount = $months * $monthly + ($next !== null && $next->closed_on->year === $year ? $writtenOff : 0.0);
-                $years[$year] = ($years[$year] ?? 0.0) + $amount * $shares[$refinance->id];
+                $years[$year] = ($years[$year] ?? 0.0) + $amount * $shares[$record->id];
             }
         }
 
@@ -1002,12 +1055,13 @@ class Holding extends OwnedModel
             'payment_day' => $this->payment_day,
             'payment_account_id' => $this->payment_account_id,
             'payment_account_name' => $this->payment_account_id ? $this->paymentAccount?->full_name : null,
-            // The loan as it was taken out.
-            'closed_on' => $this->closed_on?->toDateString(),
-            'first_payment_on' => $this->first_payment_on?->toDateString(),
-            'original_amount' => $this->original_amount,
-            'term_months' => $this->term_months,
-            'is_refinanced' => ! $this->is_asset && $this->refinances->isNotEmpty(),
+            // The rest of a loan's latest record, beside its rate and payment above.
+            'has_loan_records' => $this->has_loan_records,
+            'closed_on' => $this->currentLoan()?->closed_on?->toDateString(),
+            'first_payment_on' => $this->currentLoan()?->first_payment_on?->toDateString(),
+            'amount' => $this->currentLoan()?->amount,
+            'term_months' => $this->currentLoan()?->term_months,
+            'is_refinanced' => ! $this->is_asset && $this->loanRecords->count() > 1,
             'has_escrow' => $this->has_escrow,
             'escrow' => round($this->escrow, 2),
             'escrow_entries' => $this->escrowEntries(),
@@ -1128,13 +1182,13 @@ class Holding extends OwnedModel
     }
 
     /**
-     * A loan's refinances, oldest first: its history of terms.
+     * Each loan taken out, oldest first: the original, then each refinance.
      *
-     * @return HasMany<Refinance, $this>
+     * @return HasMany<LoanRecord, $this>
      */
-    public function refinances(): HasMany
+    public function loanRecords(): HasMany
     {
-        return $this->hasMany(Refinance::class)->orderBy('closed_on')->orderBy('id');
+        return $this->hasMany(LoanRecord::class)->inDefaultOrder()->chaperone('holding');
     }
 
     /**

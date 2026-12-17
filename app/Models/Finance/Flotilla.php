@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
 use Database\Factories\Finance\FlotillaFactory;
@@ -84,16 +85,13 @@ class Flotilla extends OwnedModel
             ]);
 
             if ($loan !== null) {
-                $escrow = $loan['escrow'] ?? null;
-                unset($loan['escrow']);
-
-                Holding::query()->create([
+                (new Holding)->saveDetails([
+                    ...Arr::except($loan, ['escrow', 'terms']),
                     'name' => trim($flotilla->name.' '.config("finance.holding_types.{$loan['type']}.label")),
                     'side' => 'liability',
-                    ...$loan,
                     ...$shared,
                     'secured_by_id' => $property->id,
-                ])->syncEscrow($escrow);
+                ], $loan['terms'] ?? [], $loan['escrow'] ?? null);
             }
 
             return $flotilla;

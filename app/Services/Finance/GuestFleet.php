@@ -57,7 +57,7 @@ class GuestFleet
             $this->copyPaycheckLines($source, $guest, $flows, $holdings);
             $this->copyIncomeShifts($source, $guest, $flows);
             $this->copyTransfers($source, $guest, $holdings);
-            $this->copyRefinances($source, $guest, $holdings);
+            $this->copyLoanRecords($source, $guest, $holdings);
 
             $outlooks = $this->copyOutlooks($source, $guest);
             $this->copyOutlookAdjustments($outlooks, $flows, $holdings);
@@ -173,7 +173,6 @@ class GuestFleet
                 'notes' => null,
                 'balance' => $this->money($row['balance']),
                 'credit_limit' => $this->money($row['credit_limit']),
-                'original_amount' => $this->money($row['original_amount']),
                 'monthly_contribution' => $this->money($row['monthly_contribution']),
             ]);
         }
@@ -319,21 +318,21 @@ class GuestFleet
     }
 
     /**
-     * A loan's refinances: every amount scaled, rates kept, notes dropped.
+     * A loan's records: every amount scaled, rates kept, notes dropped.
      *
      * @param  array<int, int>  $holdings
      */
-    private function copyRefinances(User $source, User $guest, array $holdings): void
+    private function copyLoanRecords(User $source, User $guest, array $holdings): void
     {
-        foreach ($this->rowsOf('fin_refinances', 'user_id', [$source->id]) as $row) {
-            $this->insert('fin_refinances', [
+        foreach ($this->rowsOf('fin_loan_records', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_loan_records', [
                 ...$row,
                 'user_id' => $guest->id,
                 'holding_id' => $holdings[$row['holding_id']],
                 'account_id' => $this->mapped($holdings, $row['account_id']),
-                'old_payment' => $this->money($row['old_payment']),
+                'amount' => $this->money($row['amount']),
+                'payment' => $this->money($row['payment']),
                 'payoff_amount' => $this->money($row['payoff_amount']),
-                'new_amount' => $this->money($row['new_amount']),
                 'cash_out' => $this->money($row['cash_out']),
                 'loan_costs' => $this->money($row['loan_costs']),
                 'notes' => null,

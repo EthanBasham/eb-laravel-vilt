@@ -4,14 +4,12 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Carbon;
 use App\Models\Finance\Holding;
-use App\Models\Finance\Refinance;
+use App\Models\Finance\LoanRecord;
 
 /**
- * A loan from today back to the day it closed, newest first: its refinances,
- * with the terms each replaced and brought in, the changes of escrow that
- * did not come with one, and the loan as it was taken out. That one is
- * always there, for a type that has one, with nulls for what was not
- * recorded.
+ * A loan from today back to the day it closed, newest first: each of its
+ * records, with the terms a refinance replaced, and the changes of escrow that
+ * did not come with one.
  */
 class LoanHistory
 {
@@ -20,28 +18,30 @@ class LoanHistory
      */
     public function for(Holding $loan): array
     {
-        $refinances = $loan->refinances->values();
+        $records = $loan->loanRecords->values();
 
-        $entries = $refinances->map(fn (Refinance $refinance, int $position): array => [
-            ...$refinance->props,
-            'kind' => 'refinance',
-            'on' => $refinance->closed_on->toDateString(),
-            'loan_name' => $loan->name,
-            'amount' => $refinance->new_amount,
-            // The next one's old terms, or the loan's own today.
-            'new_rate' => $refinances[$position + 1]->old_rate ?? $loan->annual_rate,
-            'new_payment' => round($loan->paymentIn($refinance->first_payment_month), 2),
-            'old_escrow' => round($loan->escrowIn($refinance->closing_month), 2),
-            'new_escrow' => round($loan->escrowIn($refinance->first_payment_month), 2),
-            'is_latest' => $position === $refinances->count() - 1,
-        ]);
+        $loans = $records->map(function (LoanRecord $record, int $position) use ($loan, $records): array {
+            $previous = $records[$position - 1] ?? null;
+
+            return [
+                ...$record->props,
+                'kind' => $previous ? 'refinance' : 'original',
+                'on' => $record->closed_on?->toDateString(),
+                'loan_name' => $loan->name,
+                'is_latest' => $position === $records->count() - 1,
+                'escrow' => $record->first_payment_month ? round($loan->escrowIn($record->first_payment_month), 2) : 0.0,
+                'old_rate' => $previous?->annual_rate,
+                'old_payment' => $previous?->payment,
+                'old_escrow' => $previous ? round($loan->escrowIn($record->closing_month), 2) : null,
+            ];
+        });
 
         // The escrow stopping and starting with a refinance is told with it,
-        // and one paid from the first payment with the loan itself.
-        $toldElsewhere = $refinances->flatMap(fn (Refinance $refinance): array => $refinance->escrowMonths())->push($loan->first_payment_on?->format('Y-m'));
+        // and one paid from the first payment with the original.
+        $toldWithLoans = $records->slice(1)->flatMap(fn (LoanRecord $record): array => $record->escrowMonths())->push($records->first()?->first_payment_on?->format('Y-m'));
 
         $escrow = collect($loan->escrowEntries())
-            ->reject(fn (array $entry): bool => $entry['from'] === null || $toldElsewhere->contains($entry['from']))
+            ->reject(fn (array $entry): bool => $entry['from'] === null || $toldWithLoans->contains($entry['from']))
             ->map(function (array $entry) use ($loan): array {
                 $from = Carbon::parse("{$entry['from']}-01");
 
@@ -56,33 +56,7 @@ class LoanHistory
                 ];
             });
 
-        // Undated, the original loan sorts after everything, as it should.
-        return $entries->concat($escrow)->sortByDesc('on')
-            ->concat($loan->has_original_loan ? [$this->original($loan)] : [])->values()->all();
-    }
-
-    /**
-     * The loan as it was taken out. Its rate and payment are what its first
-     * refinance replaced, or today's if it has had none.
-     *
-     * @return array<string, mixed>
-     */
-    private function original(Holding $loan): array
-    {
-        $first = $loan->refinances->first();
-
-        return [
-            'kind' => 'original',
-            'on' => $loan->closed_on?->toDateString(),
-            'first_payment_on' => $loan->first_payment_on?->toDateString(),
-            'holding_id' => $loan->id,
-            'loan_name' => $loan->name,
-            'amount' => $loan->original_amount,
-            'term_months' => $loan->term_months,
-            'rate' => $first->old_rate ?? $loan->annual_rate,
-            'payment' => round($first->old_payment ?? $loan->contribution, 2),
-            // What was paid with its first payment, where that is known.
-            'escrow' => $loan->first_payment_on ? round($loan->escrowIn($loan->first_payment_on), 2) : 0.0,
-        ];
+        // The original comes last, dated or not.
+        return $loans->slice(1)->concat($escrow)->sortByDesc('on')->concat($loans->take(1))->values()->all();
     }
 }

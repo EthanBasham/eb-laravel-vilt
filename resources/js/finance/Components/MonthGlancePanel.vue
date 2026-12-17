@@ -126,7 +126,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
             <ul v-if="refinances.length" class="flex flex-col gap-2">
                 <li v-for="refinance in refinances" :key="refinance.id" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">
                     <span class="font-medium text-fin-black">{{ refinance.loan_name }} refinanced {{ asDate(refinance.closed_on, { month: 'short', day: 'numeric' }) }}.</span>
-                    Payment {{ moneyExact(refinance.old_payment) }} → {{ moneyExact(refinance.new_payment) }} from {{ asDate(refinance.first_payment_on, { month: 'short', year: 'numeric' }) }}.
+                    Payment {{ moneyExact(refinance.old_payment) }} → {{ moneyExact(refinance.payment) }} from {{ asDate(refinance.first_payment_on, { month: 'short', year: 'numeric' }) }}.
                     <template v-if="refinance.cash_out > 0">{{ money(refinance.cash_out) }} cash out<template v-if="refinance.account_name"> into {{ refinance.account_name }}</template>: borrowed, so it isn't counted as income.</template>
                 </li>
             </ul>

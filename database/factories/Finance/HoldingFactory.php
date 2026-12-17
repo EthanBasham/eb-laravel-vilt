@@ -32,6 +32,16 @@ class HoldingFactory extends Factory
         ];
     }
 
+    /** A loan's rate and payment, given as the holding's own, go to its original record. */
+    public function configure(): static
+    {
+        return $this->afterCreating(function (Holding $holding): void {
+            if ($holding->has_loan_records) {
+                $holding->saveDetails(['annual_rate' => $holding->annual_rate, 'monthly_contribution' => $holding->monthly_contribution]);
+            }
+        });
+    }
+
     public function liability(string $type = 'mortgage'): static
     {
         return $this->state(['side' => 'liability', 'type' => $type]);

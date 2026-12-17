@@ -8,13 +8,13 @@ use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\IncomeShift;
+use App\Models\Finance\LoanRecord;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Refinance;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\User;
@@ -72,7 +72,7 @@ function ownerFleet(User $owner): array
     $strategy = ConversionStrategy::factory()->for($owner)->create(['name' => 'Convert at 60', 'kind' => 'fixed', 'conversion_amount' => 10000, 'overrides' => ['2030' => ['conversion' => 20000, 'withheld' => null]]]);
     ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'outlook_id' => $outlook->id]);
 
-    Refinance::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'new_amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
+    LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
 
     Transfer::factory()->for($owner)->create(['name' => 'Pay down Elm St', 'kind' => 'fixed', 'from_holding_id' => $inside->id, 'to_holding_id' => $mortgage->id, 'amount' => 300]);
 
@@ -131,7 +131,7 @@ it('scales every amount in the copied fleet', function () {
         ->conversion_amount->toEqual(15000)
         ->overrides->toEqual(['2030' => ['conversion' => 30000, 'withheld' => null]])
         ->and(Transfer::query()->onlyOwnedBy($guest)->value('amount'))->toEqual(450)
-        ->and(Refinance::query()->onlyOwnedBy($guest)->sole())
+        ->and(LoanRecord::query()->onlyOwnedBy($guest)->whereNotNull('payoff_amount')->sole())
         ->payoff_amount->toEqual(270000)
         ->cash_out->toEqual(30000)
         ->notes->toBeNull()

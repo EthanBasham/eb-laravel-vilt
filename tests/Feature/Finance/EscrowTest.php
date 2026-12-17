@@ -3,8 +3,8 @@
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\LoanRecord;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Refinance;
 use App\Models\User;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\TaxCalculator;
@@ -144,15 +144,15 @@ it('will not have an escrow changed, removed or recorded as an ordinary expense'
 it('starts a refinanced loan\'s escrow at its first payment, with none in the gap, and moves it when the dates are corrected', function () {
     ['user' => $user, 'loan' => $loan] = escrowedRental();
     $payload = [
-        'closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000,
-        'payoff_amount' => 100000, 'new_amount' => 100000, 'new_rate' => 7, 'new_payment' => 900, 'new_escrow' => 230,
+        'closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01',
+        'payoff_amount' => 100000, 'amount' => 100000, 'annual_rate' => 7, 'payment' => 900, 'escrow' => 230,
     ];
 
-    $this->actingAs($user)->post(route('finance.refinances.store', $loan), $payload)->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('finance.loan-records.store', $loan), $payload)->assertSessionHasNoErrors();
 
     expect($loan->fresh()->escrowEntries())->toEqual([['from' => null, 'amount' => 200.0], ['from' => '2026-04', 'amount' => 0.0], ['from' => '2026-05', 'amount' => 230.0]]);
 
-    $this->actingAs($user)->patch(route('finance.refinances.update', $loan->refinances()->sole()), [...$payload, 'closed_on' => '2026-05-20', 'first_payment_on' => '2026-07-01'])->assertSessionHasNoErrors();
+    $this->actingAs($user)->patch(route('finance.loan-records.update', $loan->fresh()->currentLoan()), [...$payload, 'closed_on' => '2026-05-20', 'first_payment_on' => '2026-07-01'])->assertSessionHasNoErrors();
 
     expect($loan->fresh()->escrowEntries())->toEqual([['from' => null, 'amount' => 200.0], ['from' => '2026-06', 'amount' => 0.0], ['from' => '2026-07', 'amount' => 230.0]]);
 });
@@ -160,9 +160,9 @@ it('starts a refinanced loan\'s escrow at its first payment, with none in the ga
 it('puts the old escrow back when the refinance is removed, and keeps the new one when there was none before', function (array $before, array $after) {
     ['user' => $user, 'loan' => $loan] = escrowedRental();
     $loan->saveEscrow($before);
-    Refinance::record($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000, 'payoff_amount' => 100000, 'new_amount' => 100000], 7, 900, newEscrow: 230);
+    LoanRecord::refinance($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'payoff_amount' => 100000, 'amount' => 100000, 'annual_rate' => 7, 'payment' => 900], escrow: 230);
 
-    $this->actingAs($user)->delete(route('finance.refinances.destroy', $loan->refinances()->sole()))->assertRedirect();
+    $this->actingAs($user)->delete(route('finance.loan-records.destroy', $loan->fresh()->currentLoan()))->assertRedirect();
 
     expect($loan->fresh()->escrowEntries())->toEqual($after);
 })->with([
@@ -173,11 +173,11 @@ it('puts the old escrow back when the refinance is removed, and keeps the new on
 it('tells a loan\'s refinances and escrow changes as one history, newest first', function () {
     ['user' => $user, 'loan' => $loan] = escrowedRental();
     $loan->saveEscrow([['from' => null, 'amount' => 180], ['from' => '2025-02', 'amount' => 200]]);
-    Refinance::record($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000, 'payoff_amount' => 100000, 'new_amount' => 100000], 7, 900, newEscrow: 230);
+    LoanRecord::refinance($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'payoff_amount' => 100000, 'amount' => 100000, 'annual_rate' => 7, 'payment' => 900], escrow: 230);
 
     $this->actingAs($user)->get(route('finance.fleet.show', $loan))->assertInertia(fn ($page) => $page
         ->has('history', 3)
-        ->where('history.0', fn ($entry) => collect($entry)->only(['kind', 'old_escrow', 'new_escrow'])->all() == ['kind' => 'refinance', 'old_escrow' => 200, 'new_escrow' => 230])
+        ->where('history.0', fn ($entry) => collect($entry)->only(['kind', 'old_escrow', 'escrow'])->all() == ['kind' => 'refinance', 'old_escrow' => 200, 'escrow' => 230])
         ->where('history.1', fn ($entry) => collect($entry)->only(['kind', 'on', 'old_escrow', 'new_escrow', 'payment'])->all() == ['kind' => 'escrow', 'on' => '2025-02-01', 'old_escrow' => 180, 'new_escrow' => 200, 'payment' => 1200])
         ->where('history.2.kind', 'original'));
 });

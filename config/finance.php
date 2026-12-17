@@ -73,13 +73,13 @@ return [
         'vehicle' => ['label' => 'Vehicle', 'side' => 'asset', 'group' => 'Property', 'rate' => -12.0, 'tax' => 'taxable', 'investable' => false],
         'other_asset' => ['label' => 'Other asset', 'side' => 'asset', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_liquidity_choice' => true],
 
-        'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false, 'has_escrow' => true, 'has_original_loan' => true],
+        'mortgage' => ['label' => 'Mortgage', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 6.5, 'tax' => 'taxable', 'investable' => false, 'has_escrow' => true, 'has_loan_records' => true],
         'heloc' => ['label' => 'HELOC', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 8.5, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
-        'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false, 'has_original_loan' => true],
-        'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false, 'has_original_loan' => true],
+        'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
+        'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
         'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
-        'personal_loan' => ['label' => 'Personal loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 11.0, 'tax' => 'taxable', 'investable' => false, 'has_original_loan' => true],
-        'other_liability' => ['label' => 'Other liability', 'side' => 'liability', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_original_loan' => true],
+        'personal_loan' => ['label' => 'Personal loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 11.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
+        'other_liability' => ['label' => 'Other liability', 'side' => 'liability', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
     ],
 
     /*

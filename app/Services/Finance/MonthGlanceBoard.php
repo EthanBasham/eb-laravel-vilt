@@ -10,9 +10,9 @@ use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\LoanRecord;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Refinance;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\User;
@@ -124,7 +124,8 @@ class MonthGlanceBoard
                 'is_loan' => true,
             ])->values();
 
-        $refinances = Refinance::query()->onlyOwnedBy($user)->whereBetween('closed_on', [$month->toDateString(), $end->toDateString()])->inDefaultOrder()->with(['holding', 'account'])->get();
+        $refinances = LoanRecord::query()->onlyOwnedBy($user)->whereBetween('closed_on', [$month->toDateString(), $end->toDateString()])->inDefaultOrder()->with(['holding.loanRecords', 'account'])->get()
+            ->filter(fn (LoanRecord $record): bool => $record->previous() !== null);
 
         $income = $rows->where('direction', 'income');
         $expenses = $rows->where('direction', 'expense')->concat($loanRows);
@@ -164,10 +165,10 @@ class MonthGlanceBoard
             'calendar' => $this->calendar($month, $rows->concat($loanRows)),
             // Loans refinanced this month: borrowed, so not income, but cash
             // taken out lands in its account.
-            'refinances' => $refinances->map(fn (Refinance $refinance): array => [
+            'refinances' => $refinances->map(fn (LoanRecord $refinance): array => [
                 ...$refinance->props,
                 'loan_name' => $refinance->holding->name,
-                'new_payment' => round($refinance->holding->paymentIn($refinance->first_payment_month), 2),
+                'old_payment' => $refinance->previous()->payment,
             ])->values()->all(),
             'cash' => [
                 'accounts' => $cash->all(),
@@ -365,9 +366,9 @@ class MonthGlanceBoard
         }
 
         // Cash taken out of a refinance, on the day it closed.
-        Refinance::query()->onlyOwnedBy($user)->where('account_id', $account->id)->where('cash_out', '>', 0)
+        LoanRecord::query()->onlyOwnedBy($user)->where('account_id', $account->id)->where('cash_out', '>', 0)
             ->whereBetween('closed_on', [$from->toDateString(), $to->toDateString()])->get()
-            ->each(fn (Refinance $refinance) => $add($refinance->closed_on->toDateString(), $refinance->cash_out));
+            ->each(fn (LoanRecord $refinance) => $add($refinance->closed_on->toDateString(), $refinance->cash_out));
 
         if ($profile->tax_payment_account_id === $account->id) {
             foreach ($this->taxPayments($user, $from, $to) as $date => $amount) {

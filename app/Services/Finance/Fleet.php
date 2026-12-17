@@ -38,7 +38,7 @@ class Fleet
 
         // Each loan's escrow and history, which what is paid on it in a month
         // reads, and the account it is paid from.
-        $holdings->where('side', 'liability')->loadMissing(['escrowFlows', 'refinances', 'paymentAccount.parent']);
+        $holdings->where('side', 'liability')->loadMissing(['escrowFlows', 'loanRecords', 'paymentAccount.parent']);
 
         // One profile for the lot: a holding that follows the market reads
         // its market return.

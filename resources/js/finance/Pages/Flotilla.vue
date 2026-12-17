@@ -11,7 +11,7 @@ import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
-import RefinanceForm from '../Components/RefinanceForm.vue';
+import LoanRecordForm from '../Components/LoanRecordForm.vue';
 import StatTile from '../Components/StatTile.vue';
 import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
@@ -47,10 +47,10 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
 const loanById = (id) => props.flotilla.loans.find((loan) => loan.id === id);
 
-// The loan being refinanced, or the refinance being edited with its loan.
-const refinanceForm = ref({ open: false, loan: null, refinance: null });
-const refinance = (loan) => { refinanceForm.value = { open: true, loan, refinance: null }; };
-const editRefinance = (entry) => { refinanceForm.value = { open: true, loan: loanById(entry.holding_id), refinance: entry }; };
+// The loan being refinanced, or the one of its records being edited.
+const recordForm = ref({ open: false, loan: null, record: null });
+const refinance = (loan) => { recordForm.value = { open: true, loan, record: null }; };
+const editRecord = (entry) => { recordForm.value = { open: true, loan: loanById(entry.holding_id), record: entry }; };
 
 // The loan whose escrow is being edited, amount by amount.
 const escrowLoan = ref(null);
@@ -113,7 +113,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
             <LoanHistory
                 :history="history" :loans="flotilla.loans"
                 @edit-loan="(id) => holdingForm = { holding: loanById(id) }" @refinance="(id) => refinance(loanById(id))"
-                @edit-refinance="editRefinance" @edit-escrow="(id) => escrowLoan = loanById(id)"
+                @edit-record="editRecord" @edit-escrow="(id) => escrowLoan = loanById(id)"
             >
                 <template #actions>
                     <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'liability' }"><IconPlus :size="16" /> Loan</button>
@@ -142,7 +142,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
         </div>
 
         <FlotillaForm :open="editing" :flotilla="flotilla" @close="editing = false" />
-        <RefinanceForm :open="refinanceForm.open" :loan="refinanceForm.loan" :refinance="refinanceForm.refinance" @close="refinanceForm.open = false" />
+        <LoanRecordForm :open="recordForm.open" :loan="recordForm.loan" :record="recordForm.record" @close="recordForm.open = false" />
         <EscrowForm :open="escrowLoan !== null" :loan="escrowLoan" @close="escrowLoan = null" />
         <HoldingForm :open="holdingForm !== null" :holding="holdingForm?.holding ?? null" :side="holdingForm?.side ?? 'liability'" :flotilla="asFlotilla" @close="holdingForm = null" />
 

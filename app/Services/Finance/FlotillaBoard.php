@@ -21,7 +21,7 @@ class FlotillaBoard
      */
     public function for(Flotilla $flotilla): array
     {
-        $flotilla->load(['holdings.refinances.account', 'holdings.escrowFlows', 'holdings.positions', 'holdings.children.positions', 'holdings.flows.holding', 'holdings.flows.account', 'holdings.flows.children', 'holdings.flows.percentOf']);
+        $flotilla->load(['holdings.loanRecords.account', 'holdings.escrowFlows', 'holdings.positions', 'holdings.children.positions', 'holdings.flows.holding', 'holdings.flows.account', 'holdings.flows.children', 'holdings.flows.percentOf']);
 
         // As Fleet::flows() does, so each flow's accessors do not go back to
         // the database for its parent.

@@ -6211,3 +6211,20 @@ Overview.
   the original loan. "What it is" is the property alone.
 - `OriginalLoanFields.vue` is shared by the holding and flotilla forms. The checks on a loan's
   figures moved from `RefinanceForm` to `lib/loan.js` so all three make the same ones.
+
+## 2026-12-17 — One record per loan
+
+Replaces the storage described in the entry above.
+
+- Each loan taken out is a row in `fin_loan_records` (migration `2026_12_17_130000`): the original
+  and every refinance, with the same fields. Before, the original was split between the mortgage and
+  its first refinance, and the current loan between the mortgage and its latest one, so a
+  correction could need two edits.
+- The mortgage keeps its balance, payment day and paying account. Its rate and payment are read from
+  its latest record, and its form saves there (`Holding::saveDetails()`). Cards and HELOCs have no
+  records and keep their own rate and payment.
+- What a refinance replaced is the record before it, not a copy.
+- `fin_refinances` and the four columns added to `fin_holdings` earlier the same day are gone. The
+  migration moves their data and reverses, losing only an original's costs and notes.
+- The refinance's routes are now `finance.loan-records.*`, and edit any record. Only refinances can be
+  removed. A refinanced loan can't be changed to a card or HELOC until its refinances are removed.

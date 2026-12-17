@@ -3,7 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
-import OriginalLoanFields from './OriginalLoanFields.vue';
+import LoanRecordFields from './LoanRecordFields.vue';
 import { moneyExact } from '../lib/format';
 
 /**
@@ -35,7 +35,7 @@ const form = useForm(() => ({
     armada_id: null,
     notes: '',
     asset: { balance: 0, annual_rate: 0, monthly_contribution: 0 },
-    loan: { type: 'mortgage', balance: 0, annual_rate: 0, monthly_contribution: 0, escrow: 0, credit_limit: null, closed_on: null, first_payment_on: null, original_amount: null, term_months: null },
+    loan: { type: 'mortgage', balance: 0, annual_rate: 0, monthly_contribution: 0, escrow: 0, credit_limit: null, closed_on: null, first_payment_on: null, amount: null, term_months: null },
 }));
 
 // Whether a new flotilla comes with a loan against its asset.
@@ -136,7 +136,7 @@ const save = () => {
                             <input v-model.number="form.loan.credit_limit" type="number" min="0" step="0.01">
                         </Field>
                     </div>
-                    <OriginalLoanFields v-if="types[form.loan.type]?.has_original_loan" :loan="form.loan" :errors="form.errors" prefix="loan." />
+                    <LoanRecordFields v-if="types[form.loan.type]?.has_loan_records" :loan="form.loan" :errors="form.errors" prefix="loan." />
                 </template>
             </template>
 

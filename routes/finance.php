@@ -15,6 +15,7 @@ use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
 use App\Http\Controllers\Finance\IncomeShiftController;
+use App\Http\Controllers\Finance\LoanRecordController;
 use App\Http\Controllers\Finance\MonteCarloController;
 use App\Http\Controllers\Finance\OutlookController;
 use App\Http\Controllers\Finance\OutlookFlowController;
@@ -25,7 +26,6 @@ use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RetirementController;
-use App\Http\Controllers\Finance\RefinanceController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
@@ -62,10 +62,10 @@ Route::delete('/flotillas/{flotilla}', [FlotillaController::class, 'destroy'])->
 // The escrow paid with a mortgage, amount by amount.
 Route::put('/fleet/{holding}/escrow', [EscrowController::class, 'update'])->name('escrow.update');
 
-// A loan's refinances: its history of terms.
-Route::post('/fleet/{holding}/refinances', [RefinanceController::class, 'store'])->name('refinances.store');
-Route::patch('/refinances/{refinance}', [RefinanceController::class, 'update'])->name('refinances.update');
-Route::delete('/refinances/{refinance}', [RefinanceController::class, 'destroy'])->name('refinances.destroy');
+// A debt's loan records: the original and each refinance, which is what is added.
+Route::post('/fleet/{holding}/loan-records', [LoanRecordController::class, 'store'])->name('loan-records.store');
+Route::patch('/loan-records/{loanRecord}', [LoanRecordController::class, 'update'])->name('loan-records.update');
+Route::delete('/loan-records/{loanRecord}', [LoanRecordController::class, 'destroy'])->name('loan-records.destroy');
 
 Route::post('/fleet/{holding}/positions', [PositionController::class, 'store'])->name('positions.store');
 Route::patch('/positions/{position}', [PositionController::class, 'update'])->name('positions.update');

@@ -7,6 +7,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\Holding;
+use App\Models\Finance\LoanRecord;
 use App\Models\Finance\OwnedModel;
 
 /**
@@ -29,39 +30,53 @@ abstract class FinanceRequest extends FormRequest
     }
 
     /**
-     * The rules for a loan as it was taken out: all optional, but a closing
-     * date and a first payment go together.
+     * The rules for a loan record's dates, amount and term: all optional, but
+     * a closing date and a first payment go together.
      *
      * @param  string  $prefix  What its fields are nested under: "loan.".
      * @return array<string, list<mixed>>
      */
-    protected function originalLoanRules(string $prefix = ''): array
+    protected function loanRules(string $prefix = ''): array
     {
         return [
             "{$prefix}closed_on" => ['nullable', "required_with:{$prefix}first_payment_on", 'date', 'before_or_equal:today'],
             "{$prefix}first_payment_on" => ['nullable', "required_with:{$prefix}closed_on", 'date', ...($this->filled("{$prefix}closed_on") ? ["after:{$prefix}closed_on"] : [])],
-            "{$prefix}original_amount" => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            "{$prefix}amount" => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
             "{$prefix}term_months" => ['nullable', 'integer', 'between:1,600'],
         ];
     }
 
     /**
-     * The same as columns to write: cleared on a type that has none, and one
-     * left out kept as it was.
+     * Checks that a loan record's closing fits among the loan's others: the
+     * original before every refinance, and one refinance a day.
      *
-     * @param  array<string, mixed>  $loan  The validated input.
-     * @return array<string, mixed>
+     * @param  LoanRecord|null  $record  The record being changed, or null for a new refinance.
      */
-    protected function originalLoanAttributes(string $type, array $loan, ?Holding $editing = null): array
+    protected function validateClosing(Validator $validator, Holding $loan, ?LoanRecord $record): void
     {
-        $has = config("finance.holding_types.{$type}.has_original_loan", false);
+        $closedOn = $this->date('closed_on');
+        $others = $loan->loanRecords->reject(fn (LoanRecord $other): bool => $record !== null && $other->is($record));
 
-        return collect(['closed_on', 'first_payment_on', 'original_amount', 'term_months'])
-            ->mapWithKeys(fn (string $column): array => [$column => match (true) {
-                ! $has => null,
-                array_key_exists($column, $loan) => $loan[$column],
-                default => $editing?->getAttribute($column),
-            }])->all();
+        // Another user's loan is the controller's to refuse, with nothing said of it here.
+        if ($closedOn === null || ! $loan->isOwnedBy($this->user())) {
+            return;
+        }
+
+        if ($record !== null && $record->previous() === null) {
+            if ($others->contains(fn (LoanRecord $refinance): bool => $refinance->closed_on->lte($closedOn))) {
+                $validator->errors()->add('closed_on', 'The original loan closed before its first refinance did.');
+            }
+
+            return;
+        }
+
+        $original = $loan->loanRecords->first();
+
+        if ($original?->closed_on?->gte($closedOn)) {
+            $validator->errors()->add('closed_on', 'A refinance closes after the original loan did, on '.$original->closed_on->format('M j, Y').'.');
+        } elseif ($others->contains(fn (LoanRecord $other): bool => $other->closed_on?->isSameDay($closedOn) ?? false)) {
+            $validator->errors()->add('closed_on', 'This loan already has a refinance closing that day.');
+        }
     }
 
     /**
