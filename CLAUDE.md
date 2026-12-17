@@ -193,159 +193,70 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 
 ## Project conventions (not managed by Boost)
 
-Everything in this section sits **outside** the `<laravel-boost-guidelines>` block above on
-purpose. `php artisan boost:install` / `boost:update` regenerates that block's contents and
-will silently discard anything written inside it.
+Keep this section outside the `<laravel-boost-guidelines>` block — `boost:install` /
+`boost:update` regenerates that block and discards anything inside it.
 
 ### Setup log
 
 Record significant scaffolding, configuration and tooling work in
-[`docs/setup-log.md`](docs/setup-log.md) as you do it — installs, env changes, and any
-decision whose rationale isn't obvious from the resulting code. **Append; don't rewrite
-retroactively.** If a later change reverses an earlier decision, add a new dated entry saying
-so rather than editing the old one.
-
-The log lives in `docs/` rather than `.claude/` (where the sibling `eb-portfolio` project
-keeps its own) specifically so it stays tracked in git — `/.claude/` is gitignored here.
+[`docs/setup-log.md`](docs/setup-log.md) as you go. **Append; don't rewrite.** A reversed
+decision gets a new dated entry, not an edit to the old one. (It lives in `docs/`, not
+`.claude/`, because `/.claude/` is gitignored here.)
 
 ### Stack constraints
 
-Blade + jQuery, deliberately. **No Livewire, Inertia, Vue, React, Alpine, or Bootstrap** in
-the base application. Those arrive only inside individual sub-projects, which is what this
-app exists to hold. Alpine in particular was removed from Breeze's scaffolding on purpose —
-don't reintroduce it to "fix" the dropdown or modal components, which are jQuery and native
-`<dialog>` respectively.
-
-**No domain model in the scaffold.** `users` is the only table beyond Laravel's own. An
-earlier version of this project carried `Project`/`Milestone` tables whose schema was copied
-almost column-for-column from `eb-portfolio` — which recreated that project's
-portfolio-showcase concept here, where it doesn't belong. They were removed deliberately.
-Don't reintroduce a generic "projects" table by mirroring `eb-portfolio` again; sub-projects
-bring their own tables, named for whatever they actually model.
-
-**Sub-projects bring their own stack, mounted as islands.** The World of Tanks dashboard at
-`/wot` is Inertia + Vue with its own Vite entrypoint (`resources/js/wot/app.js`) and its own
-root view (`resources/views/wot.blade.php`); `HandleInertiaRequests` is applied to that route
-group only. The two bundles never load on the same page. Follow the same pattern for the next
-sub-project rather than making the base app Inertia-wide.
-
-**Tailwind is v4, CSS-first.** There is no `tailwind.config.js` and there should not be one;
-design tokens go in the `@theme` block in `resources/css/app.css`. Don't add a `@config`
-compatibility bridge.
-
-Custom styles that a utility class can't express go in `resources/sass/_components.scss`.
-Tokens split the same way: values a Blade template would want as a class belong in `@theme`,
-values only SASS needs belong in `_variables.scss`.
+- **Base app is Blade + jQuery.** No Livewire, Inertia, Vue, React, Alpine or Bootstrap outside
+  sub-projects. Alpine was removed from Breeze on purpose — the dropdown is jQuery and the modal
+  is native `<dialog>`; don't reintroduce it.
+- **No domain model in the scaffold.** `users` is the only non-framework base table. Don't
+  recreate a generic "projects" table mirroring `eb-portfolio` (one was removed deliberately);
+  sub-projects bring their own tables, named for what they model.
+- **Sub-projects are islands.** `/wot` is Inertia + Vue with its own Vite entry
+  (`resources/js/wot/app.js`) and root view (`resources/views/wot.blade.php`);
+  `HandleInertiaRequests` applies to that route group only. Follow this pattern for the next one.
+- **Tailwind v4, CSS-first.** No `tailwind.config.js`, no `@config` bridge. Class-worthy tokens
+  go in `@theme` in `resources/css/app.css`; SASS-only values in `_variables.scss`; styles a
+  utility can't express in `resources/sass/_components.scss`.
 
 ### Code style
 
-These mirror `~/projects/eb-portfolio`; that project's `CLAUDE.md` carries the full rationale
-for each.
+(Mirrors `~/projects/eb-portfolio`, whose `CLAUDE.md` has the full rationale.)
 
-**Import ordering — `Illuminate\` first.** Within a file's `use` block, every `Illuminate\`
-import comes first, then everything else, alphabetical within each group:
-
-```php
-use Illuminate\Http\RedirectResponse;
-use Illuminate\View\View;
-use App\Http\Controllers\Controller;
-use App\Models\Project;
-```
-
-`pint.json` sets `"ordered_imports": {"sort_algorithm": "none"}` because the `laravel`
-preset's alphabetical sort would put `App\` above `Illuminate\` and undo this on every
-`pint --dirty`. Consequences: **Pint will not fix a misordered `use` block and will not
-complain about one** — get it right when writing the file. `no_unused_imports` still runs, so
-dead imports are still removed. Don't "fix" `pint.json` by restoring the default sort.
-
-**Model member ordering.** Traits and properties → accessors and helper methods → query
-scopes → **relationships last**, with `// Scopes` and `// Relationships` header comments
-marking the groups. Only add a header for a group that exists.
-
-**Blank lines between methods are the author's call.** `pint.json`'s
-`class_attributes_separation` deliberately omits the `method` key, so Pint neither adds nor
-strips blank lines between methods — use them to group related methods, and close up the ones
-that belong together. (Until 2026-09-23 it was `method: none`, which stripped every one.) The
-`elements` map replaces the fixer's defaults rather than merging, which is what makes omission
-mean "leave alone": keep `const`, `property` and `trait_import` listed so those stay enforced,
-and don't add `method` back to "complete" the map.
-
-**Scope naming.** Filtering scopes read as explicit inclusion or exclusion:
-`scopeOnlyPublished()` / `scopeNotArchived()`, so the call site is unambiguous about whether
-it filters or merely sorts. The model's default ordering is `scopeInDefaultOrder()`, sitting
-naturally beside Laravel's own `inRandomOrder()`. Other non-filtering scopes take a plain
-descriptive name.
-
-**Route model binding.** Don't define `getRouteKeyName()`. Declare the binding column in the
-route instead — `Route::get('/lessons/{lesson:slug}', ...)` — so the column is visible at
-the URL that uses it. Watch the silent-fallback trap: removing `getRouteKeyName()` from a
-model whose route has no explicit field doesn't error, it quietly starts binding on `id`.
-
-**Derived state: accessors, not no-arg helpers.** A parameterless helper deriving state from
-existing attributes is an accessor returning `Illuminate\Database\Eloquent\Casts\Attribute` —
-`protected function isPublished(): Attribute`, read as `$project->is_published`. **Always add
-a `@property-read` docblock on the class**: accessors are invisible to static analysis
-without one, and a typo evaluates to `null` rather than erroring, so a conditional silently
-takes the wrong branch. Helpers that take parameters stay methods.
-
-**Conditionals: special case in the branch, plain value as the fall-through.** Test the
-positive condition and let the untransformed value be the final return:
-
-```php
-if ($complete) {
-    return $this->update(['completed_at' => $this->completed_at ?? now()]);
-}
-
-return $this->update(['completed_at' => null]);
-```
-
-This doesn't replace guard clauses — `abort_unless(...)` and friends still belong at the top
-of the method. The distinction is that a guard rejects a case that shouldn't proceed, while
-this is about two legitimate return values.
+- **Imports: `Illuminate\` first**, then everything else, alphabetical within each group.
+  `pint.json` disables import sorting so the preset doesn't undo this — which means **Pint
+  won't fix or flag a misordered block**; get it right when writing. Don't restore the default sort.
+- **Blank lines between methods are the author's call.** `class_attributes_separation` omits
+  `method` on purpose (the `elements` map replaces defaults, so omission = "leave alone"). Keep
+  `const`/`property`/`trait_import` listed; don't add `method`.
+- **Model member order:** traits/properties → accessors/helpers → scopes → relationships last,
+  with `// Scopes` and `// Relationships` headers (only for groups that exist).
+- **Scope naming:** filters read as inclusion/exclusion (`scopeOnlyPublished()`,
+  `scopeNotArchived()`); default ordering is `scopeInDefaultOrder()`.
+- **Route model binding:** no `getRouteKeyName()`; declare the column in the route
+  (`{lesson:slug}`). Removing it from a model whose route lacks a field silently binds on `id`.
+- **Derived state is an accessor** (`protected function isPublished(): Attribute`), not a no-arg
+  helper — and **always add a `@property-read` docblock**, or a typo reads as `null` unnoticed.
+  Helpers that take parameters stay methods.
+- **Conditionals:** special case in the branch, plain value as the fall-through return. Guard
+  clauses (`abort_unless(...)`) still go at the top.
 
 ### Time and timezones
 
-**`APP_TIMEZONE=America/Chicago`**, set in `.env` on both local and production. `config/app.php`
-reads it via `env('APP_TIMEZONE', 'UTC')` — it was a hardcoded `'UTC'` until 2026-09-09, so an
-`APP_TIMEZONE` key in `.env` did nothing at all. If timezone changes ever appear not to take,
-check that the `env()` call is still there before looking anywhere else.
-
-**Anything persisted must be converted to app time first.** The datetime columns are `timestamp`
-— no zone — so a row stores a bare wall clock with no record of which zone produced it. Eloquent's
-two halves then disagree: a **write** formats a Carbon in whatever timezone that instance already
-carries (`HasAttributes::fromDateTime` → `asDateTime`, which returns a Carbon untouched), while a
-**read** parses the stored string with no `$tz` argument, so PHP applies `app.timezone`. Write
-preserves the source zone; read assumes app time.
-
-For most Laravel apps this never surfaces, because values come from `now()` and are already in app
-time. This app is the exception — its timestamps come from Wargaming, in UTC:
-
-- `FeedParser::date()` — an RSS `pubDate` carries its own `+0000`, so `Carbon::parse()` keeps that
-  offset rather than adopting app time.
-- `EventExtractor` — `createFromTimestampUTC()` and `createFromFormat(..., 'UTC')` are explicitly
-  UTC.
-
-Both now `->setTimezone(config('app.timezone'))` before returning. Drop that from a new source and
-nothing errors — the rows just read five hours late.
-
-**Assert instants in tests, not wall clocks.** `expect($event['starts_at']->utc()->toDateTimeString())`,
-not `->toDateTimeString()`. The bare form asserts `config('app.timezone')` as much as it asserts the
-parser, and moves the day the app timezone moves.
-
-**The frontend already localises.** Every date in `resources/js/wot/` renders through
-`toLocaleString(undefined, …)` / `toLocaleDateString(undefined, …)`, where `undefined` means the
-*viewer's* locale and timezone. The server's job is to serialise a correct instant; the browser
-places it. Don't add server-side timezone formatting for display.
-
-**Schedule times are pinned separately.** `routes/console.php` sets `->timezone('America/Chicago')`
-explicitly on `wot:sync-news` rather than inheriting `app.timezone`, so those wall-clock times stay
-put if the app timezone ever moves again. A non-UTC schedule carries the usual DST caveat: a task at
-02:00 would be skipped on spring-forward and repeated on fall-back, so keep scheduled times away
-from 02:00.
+- **`APP_TIMEZONE=America/Chicago`** in `.env` (local and production), read by `config/app.php`
+  via `env()`. If a timezone change doesn't take, check that `env()` call first.
+- **Convert to app time before persisting.** Columns are zoneless `timestamp`: Eloquent writes a
+  Carbon in whatever zone it carries but reads back assuming `app.timezone`. Wargaming data
+  arrives in UTC, so `FeedParser::date()` and `EventExtractor` both
+  `->setTimezone(config('app.timezone'))`. A new source that skips this reads five hours late,
+  with no error.
+- **Tests assert instants:** `->utc()->toDateTimeString()`, not the bare wall clock.
+- **Display is the browser's job.** `resources/js/wot/` formats with `toLocale*(undefined, …)`;
+  don't add server-side display formatting.
+- **Schedules pin their own zone** (`->timezone('America/Chicago')` in `routes/console.php`).
+  Keep scheduled times away from 02:00 (DST).
 
 ### Progressive enhancement
 
-Every jQuery behaviour has a working no-JS path, and that's a requirement rather than a nice
-to have. The pipeline check on the home page is the reference example: a real `<form>` that
-posts normally and re-renders server-side, which `app.js` intercepts to skip the reload. When
-adding interactivity, make the server-rendered version work first and layer jQuery on top.
+Every jQuery behaviour must have a working no-JS path: build the server-rendered version first,
+then layer jQuery on top. Reference: the home page pipeline check — a real `<form>` that
+`app.js` intercepts to skip the reload.
