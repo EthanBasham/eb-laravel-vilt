@@ -137,6 +137,21 @@ const edit = (flow) => { form.value = { open: true, flow }; };
                     />
                 </div>
 
+                <div class="mt-4 grid items-start gap-5 border-t border-fin-grey-100 pt-4 xl:grid-cols-2">
+                    <section>
+                        <h3 class="text-sm font-semibold text-fin-black">Net worth</h3>
+                        <p class="mb-3 text-xs text-fin-grey-500">Month-end. Actual is each month's last balance update.</p>
+                        <LineChart v-if="hasNetWorth" :series="netWorthSeries" :x-ticks="12" :from-zero="false" :format-x="(x) => labels[x - 1]" />
+                        <p v-else class="py-10 text-center text-sm text-fin-grey-500">Nothing to draw for {{ year }} yet. Update your balances to start the line.</p>
+                    </section>
+
+                    <section>
+                        <h3 class="text-sm font-semibold text-fin-black">Cash flow</h3>
+                        <p class="mb-3 text-xs text-fin-grey-500">What comes in and goes out each month, when it lands.</p>
+                        <MonthBarsChart :labels="labels" :series="cashflowSeries" />
+                    </section>
+                </div>
+
                 <nav class="mt-4 flex flex-wrap gap-1.5 border-t border-fin-grey-100 pt-4" aria-label="Months">
                     <Link
                         v-for="month in months" :key="month.month" :href="monthHref(month)"
@@ -145,17 +160,6 @@ const edit = (flow) => { form.value = { open: true, flow }; };
                     >{{ month.label }}</Link>
                 </nav>
             </Card>
-
-            <div class="grid items-start gap-5 xl:grid-cols-2">
-                <Card title="Net worth" subtitle="Month-end. Actual is each month's last balance update.">
-                    <LineChart v-if="hasNetWorth" :series="netWorthSeries" :x-ticks="12" :from-zero="false" :format-x="(x) => labels[x - 1]" />
-                    <p v-else class="py-10 text-center text-sm text-fin-grey-500">Nothing to draw for {{ year }} yet. Update your balances to start the line.</p>
-                </Card>
-
-                <Card title="Cash flow" subtitle="What comes in and goes out each month, when it lands.">
-                    <MonthBarsChart :labels="labels" :series="cashflowSeries" />
-                </Card>
-            </div>
 
             <Card title="Important dates" :subtitle="`Tax deadlines, yearly and quarterly bills, one-time amounts, and what starts or ends in ${year}.`" flush>
                 <p v-if="!datesByMonth.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">Nothing dated in {{ year }}.</p>
