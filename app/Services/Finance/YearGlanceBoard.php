@@ -10,6 +10,7 @@ use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Refinance;
 use App\Models\User;
 
 /**
@@ -20,7 +21,10 @@ use App\Models\User;
  *
  * - Income and expenses are when each flow lands (Flow::occurrencesIn), so
  *   an annual bill counts in its month; a flotilla's loan payments are
- *   expenses every month, as Income & expenses counts them.
+ *   expenses every month, as Income & expenses counts them, at what each
+ *   loan paid that month (a refinance changes it from its first payment).
+ *   Cash taken out of a refinance is borrowed, not income: it is listed
+ *   among the dates.
  * - Actual income and expenses are the figures recorded per flow per month.
  * - Actual net worth is the latest balance update in each month. The
  *   projection is FleetLedger's from today on; the "planned" line is the
@@ -46,7 +50,7 @@ class YearGlanceBoard
         $flows = $this->fleet->flows($user);
         $leaves = $this->fleet->flowLeaves($flows);
         $holdings = $this->fleet->holdings($user);
-        $loanPayments = (float) $this->fleet->flotillas($user, $holdings, $flows)->sum(fn (Flotilla $flotilla): float => $flotilla->loan_payments);
+        $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
         $inflationRate = $profile->inflation_rate;
         $retirementYear = $profile->retirement_year;
 
@@ -54,9 +58,10 @@ class YearGlanceBoard
 
         $months = collect(range(1, 12))->map(fn (int $month): Carbon => Carbon::create($year, $month, 1));
 
-        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loanPayments): array {
+        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $flotillas): array {
             $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)
                 ->sum(fn (Flow $flow): float => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount')));
+            $loanPayments = (float) $flotillas->sum(fn (Flotilla $flotilla): float => $flotilla->loanPaymentsIn($month));
 
             return [$month->format('Y-m') => ['income' => $sum('income'), 'expenses' => $sum('expense') + $loanPayments]];
         });
@@ -219,6 +224,18 @@ class YearGlanceBoard
         }
 
         $dates->push(['on' => Carbon::create($year, 4, 15)->toDateString(), 'kind' => 'filing', 'title' => 'Tax return due for '.($year - 1)]);
+
+        $refinances = Refinance::query()->onlyOwnedBy($user)->whereYear('closed_on', $year)->with('holding')->get();
+
+        foreach ($refinances as $refinance) {
+            $dates->push([
+                'on' => $refinance->closed_on->toDateString(),
+                'kind' => 'refinance',
+                'title' => $refinance->cash_out > 0 ? "{$refinance->holding->name} refinanced, cash out" : "{$refinance->holding->name} refinanced",
+                'amount' => $refinance->cash_out > 0 ? round($refinance->cash_out, 2) : null,
+                'direction' => 'income',
+            ]);
+        }
 
         $flat = $flows->flatMap(fn (Flow $flow): Collection => $flow->is_compound ? $flow->children : collect([$flow]));
 

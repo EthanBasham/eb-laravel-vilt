@@ -265,7 +265,7 @@ class TaxCalculator
             if ($flow->is_rental) {
                 $property = &$properties[$flow->property_key];
                 $property['taxed'][$flow->taxation] = ($property['taxed'][$flow->taxation] ?? 0.0) + $yearly($flow);
-                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->interestByYear(now()->year)[now()->year]);
+                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->rentalLoanDeductionsByYear(now()->year)[now()->year]);
                 unset($property);
             }
         }

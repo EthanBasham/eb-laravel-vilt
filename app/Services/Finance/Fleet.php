@@ -69,6 +69,8 @@ class Fleet
         $flowsByHolding = $flows->whereNotNull('holding_id')->groupBy('holding_id');
         $members = $holdings->whereNotNull('flotilla_id')->each(fn (Holding $holding) => $holding
             ->setRelation('flows', $holding->newCollection($flowsByHolding->get($holding->id)?->all() ?? [])));
+        // Their loans' history, for what they paid in a month gone by.
+        $members->where('side', 'liability')->loadMissing('refinances');
 
         return Flotilla::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
             ->each(fn (Flotilla $flotilla) => $flotilla->setRelation('holdings', $flotilla->newCollection($members->where('flotilla_id', $flotilla->id)->values()->all())));

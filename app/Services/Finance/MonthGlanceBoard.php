@@ -12,6 +12,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Refinance;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\User;
@@ -26,6 +27,10 @@ use App\Models\User;
  * flotilla's loan payments are expenses here too, as on Income & expenses,
  * but nothing can be recorded against them.
  *
+ * A loan's payment is the one it had that month (Holding::paymentIn()), so a
+ * refinance changes it from the new loan's first payment, and a loan
+ * refinanced in the month is listed with what it did.
+ *
  * Cash on hand walks an account a day at a time from a known balance — today's
  * for this month and later, the nearest balance update for a month gone by —
  * through what lands in it:
@@ -33,6 +38,7 @@ use App\Models\User;
  *  - flows paid into or out of it, an income with a paycheck by what is
  *    left after its taxes and deductions; money with no day is spread over
  *    its month;
+ *  - cash taken out of a refinance, on the day it closed;
  *  - estimated tax payments, when the profile says this account pays them:
  *    what was recorded on the day it was paid, and what is still due on its
  *    due date;
@@ -95,22 +101,26 @@ class MonthGlanceBoard
             ];
         })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
 
-        $loanRows = $flotillas->filter(fn (Flotilla $flotilla): bool => $flotilla->loan_payments > 0)->map(fn (Flotilla $flotilla): array => [
-            'id' => "loans-{$flotilla->id}",
-            'name' => "{$flotilla->name} loan payments",
-            'direction' => 'expense',
-            'category_label' => 'Loan payments',
-            'holding_name' => null,
-            'is_essential' => true,
-            'planned' => round($flotilla->loan_payments, 2),
-            'actual' => null,
-            'variance' => null,
-            'landings' => [],
-            'spread' => round($flotilla->loan_payments, 2),
-            'flow' => null,
-            // Paid on the loans, not recorded here.
-            'is_loan' => true,
-        ])->values();
+        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['flotilla' => $flotilla, 'paid' => round($flotilla->loanPaymentsIn($month), 2)])
+            ->filter(fn (array $loans): bool => $loans['paid'] > 0)
+            ->map(fn (array $loans): array => [
+                'id' => "loans-{$loans['flotilla']->id}",
+                'name' => "{$loans['flotilla']->name} loan payments",
+                'direction' => 'expense',
+                'category_label' => 'Loan payments',
+                'holding_name' => null,
+                'is_essential' => true,
+                'planned' => $loans['paid'],
+                'actual' => null,
+                'variance' => null,
+                'landings' => [],
+                'spread' => $loans['paid'],
+                'flow' => null,
+                // Paid on the loans, not recorded here.
+                'is_loan' => true,
+            ])->values();
+
+        $refinances = Refinance::query()->onlyOwnedBy($user)->whereBetween('closed_on', [$month->toDateString(), $end->toDateString()])->inDefaultOrder()->with(['holding', 'account'])->get();
 
         $income = $rows->where('direction', 'income');
         $expenses = $rows->where('direction', 'expense')->concat($loanRows);
@@ -150,6 +160,13 @@ class MonthGlanceBoard
                 'rows' => $rows->count(),
             ],
             'calendar' => $this->calendar($month, $rows->concat($loanRows)),
+            // Loans refinanced this month: borrowed, so not income, but cash
+            // taken out lands in its account.
+            'refinances' => $refinances->map(fn (Refinance $refinance): array => [
+                ...$refinance->props,
+                'loan_name' => $refinance->holding->name,
+                'new_payment' => round($refinance->holding->paymentIn($refinance->first_payment_month), 2),
+            ])->values()->all(),
             'cash' => [
                 'accounts' => $cash->all(),
                 'choices' => $leafAccounts->map(fn (Holding $account): array => ['id' => $account->id, 'name' => $account->full_name, 'type_label' => $account->type_label])->values()->all(),
@@ -332,6 +349,11 @@ class MonthGlanceBoard
                 }
             }
         }
+
+        // Cash taken out of a refinance, on the day it closed.
+        Refinance::query()->onlyOwnedBy($user)->where('account_id', $account->id)->where('cash_out', '>', 0)
+            ->whereBetween('closed_on', [$from->toDateString(), $to->toDateString()])->get()
+            ->each(fn (Refinance $refinance) => $add($refinance->closed_on->toDateString(), $refinance->cash_out));
 
         if ($profile->tax_payment_account_id === $account->id) {
             foreach ($this->taxPayments($user, $from, $to) as $date => $amount) {

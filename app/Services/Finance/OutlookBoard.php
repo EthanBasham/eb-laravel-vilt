@@ -393,7 +393,7 @@ class OutlookBoard
                 $lastYear = max($plan['years'] ?: [now()->year]);
 
                 return [...$rows[$flow->id], 'property_interest' => $flow->property_loans->reduce(function (array $years, Holding $loan) use ($lastYear): array {
-                    foreach ($loan->interestByYear($lastYear) as $year => $interest) {
+                    foreach ($loan->rentalLoanDeductionsByYear($lastYear) as $year => $interest) {
                         $years[$year] = ($years[$year] ?? 0.0) + $interest;
                     }
 

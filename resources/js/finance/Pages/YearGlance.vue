@@ -91,6 +91,7 @@ const kindLabels = {
     quarterly: 'Quarterly',
     starts: 'Starts',
     ends: 'Ends',
+    refinance: 'Refinance',
 };
 
 const isPast = (date) => date.on < new Date().toISOString().slice(0, 10);

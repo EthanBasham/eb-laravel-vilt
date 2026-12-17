@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
 use Database\Factories\Finance\FlotillaFactory;
@@ -202,6 +203,16 @@ class Flotilla extends OwnedModel
     protected function loanPayments(): Attribute
     {
         return Attribute::get(fn (): float => (float) $this->loans->sum->contribution);
+    }
+
+    /**
+     * What its loans were paid down by in a given month, by their history:
+     * a refinance changes the payment from its first, and a month between
+     * closing and that first payment has none (Holding::paymentIn()).
+     */
+    public function loanPaymentsIn(Carbon $month): float
+    {
+        return (float) $this->loans->sum(fn (Holding $loan): float => $loan->paymentIn($month));
     }
 
     protected function props(): Attribute

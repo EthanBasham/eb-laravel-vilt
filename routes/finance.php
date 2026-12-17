@@ -24,6 +24,7 @@ use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RetirementController;
+use App\Http\Controllers\Finance\RefinanceController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
@@ -56,6 +57,11 @@ Route::post('/flotillas', [FlotillaController::class, 'store'])->name('flotillas
 Route::get('/flotillas/{flotilla}', [FlotillaController::class, 'show'])->name('flotillas.show');
 Route::patch('/flotillas/{flotilla}', [FlotillaController::class, 'update'])->name('flotillas.update');
 Route::delete('/flotillas/{flotilla}', [FlotillaController::class, 'destroy'])->name('flotillas.destroy');
+
+// A loan's refinances: its history of terms.
+Route::post('/fleet/{holding}/refinances', [RefinanceController::class, 'store'])->name('refinances.store');
+Route::patch('/refinances/{refinance}', [RefinanceController::class, 'update'])->name('refinances.update');
+Route::delete('/refinances/{refinance}', [RefinanceController::class, 'destroy'])->name('refinances.destroy');
 
 Route::post('/fleet/{holding}/positions', [PositionController::class, 'store'])->name('positions.store');
 Route::patch('/positions/{position}', [PositionController::class, 'update'])->name('positions.update');

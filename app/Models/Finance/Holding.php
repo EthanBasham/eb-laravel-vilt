@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
 use Database\Factories\Finance\HoldingFactory;
@@ -290,29 +292,225 @@ class Holding extends OwnedModel
     /**
      * The interest a loan charges each calendar year from this one to
      * `$lastYear`, paid down month by month by its monthly payment from
-     * today's balance: what a rental's mortgage interest deduction comes to.
-     * This year counts all twelve months from today's balance, as the rest
-     * of a year's run rate does. Nothing once it is paid off.
+     * today's balance. This year counts all twelve months from today's
+     * balance, as the rest of a year's run rate does — unless the loan was
+     * refinanced this year, when this year follows its history instead
+     * (interestSegments()). Nothing once it is paid off.
      *
      * @return array<int, float>
      */
     public function interestByYear(int $lastYear): array
     {
+        return array_map(
+            fn (array $segments): float => round(array_sum(array_column($segments, 'interest')), 2),
+            $this->interestSegments($lastYear),
+        );
+    }
+
+    /**
+     * What a rental can set against its rent for this loan each year from
+     * this one to `$lastYear`: its interest, less the share of the loan that
+     * paid for something other than the property (cash taken out for
+     * personal use, rentalShares()), and the points and loan costs of its
+     * refinances spread over each new loan's term (loanCostsByYear()).
+     *
+     * @return array<int, float>
+     */
+    public function rentalLoanDeductionsByYear(int $lastYear): array
+    {
+        $years = array_map(
+            fn (array $segments): float => array_sum(array_map(fn (array $segment): float => $segment['interest'] * $segment['rental_share'], $segments)),
+            $this->interestSegments($lastYear),
+        );
+
+        foreach ($this->loanCostsByYear($lastYear) as $year => $costs) {
+            $years[$year] = ($years[$year] ?? 0.0) + $costs;
+        }
+
+        return array_map(fn (float $amount): float => round($amount, 2), $years);
+    }
+
+    /**
+     * What the loan was paid down by in a month, by its history: before a
+     * refinance, the payment it replaced, through the month it closed; a
+     * month after closing and before the new loan's first payment, nothing;
+     * after the latest, its own payment today.
+     */
+    public function paymentIn(Carbon $month): float
+    {
+        $month = $month->copy()->startOfMonth();
+        $previous = null;
+
+        foreach ($this->refinances as $refinance) {
+            if ($month->lte($refinance->closing_month)) {
+                return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $refinance->old_payment;
+            }
+
+            $previous = $refinance;
+        }
+
+        return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $this->contribution;
+    }
+
+    /**
+     * The share of the loan that paid for the property after each refinance,
+     * keyed by its id. Money borrowed keeps the use it was put to: what a
+     * refinance paid off carries the share it had, and cash taken out adds
+     * its own (Refinance::cash_out_rental_percent). Before any refinance the
+     * loan is taken to be the property's own.
+     *
+     * @return array<int, float>
+     */
+    public function rentalShares(): array
+    {
+        $personal = 0.0;
+        $shares = [];
+
+        foreach ($this->refinances as $refinance) {
+            $personalDollars = $personal * $refinance->payoff_amount + $refinance->personal_cash_out;
+            $personal = $refinance->new_amount > 0 ? min(1.0, $personalDollars / $refinance->new_amount) : 0.0;
+            $shares[$refinance->id] = 1 - $personal;
+        }
+
+        return $shares;
+    }
+
+    /**
+     * Each year's interest as the stretches it ran in, each with the share
+     * of the loan that was the property's then: from this year to
+     * `$lastYear`.
+     *
+     * Every year is one stretch, run from today's balance at today's terms
+     * as interestByYear() describes, except this year when the loan was
+     * refinanced in it. Then each loan this year is its own stretch: an old
+     * one worked back from what paid it off, at its old rate and payment,
+     * from January (or the previous closing) to its closing month; the
+     * latest worked forward from its new amount at today's terms, from the
+     * month after closing, paid from its first payment.
+     *
+     * @return array<int, list<array{interest: float, rental_share: float}>>
+     */
+    private function interestSegments(int $lastYear): array
+    {
+        $shares = $this->rentalShares();
+        $share = $shares === [] ? 1.0 : end($shares);
         $balance = abs((float) $this->balance);
         $monthlyRate = (float) $this->annual_rate / 100 / 12;
         $payment = (float) $this->contribution;
         $years = [];
 
         for ($year = now()->year; $year <= $lastYear; $year++) {
-            $years[$year] = 0.0;
+            $interest = 0.0;
 
             for ($month = 0; $month < 12 && $balance > 0; $month++) {
-                $interest = $balance * $monthlyRate;
-                $years[$year] += $interest;
-                $balance = max(0.0, $balance + $interest - $payment);
+                $charged = $balance * $monthlyRate;
+                $interest += $charged;
+                $balance = max(0.0, $balance + $charged - $payment);
             }
 
-            $years[$year] = round($years[$year], 2);
+            $years[$year] = [['interest' => $interest, 'rental_share' => $share]];
+        }
+
+        $thisYear = $this->refinances->filter(fn (Refinance $refinance): bool => $refinance->closed_on->year === now()->year)->values();
+
+        if ($thisYear->isNotEmpty() && isset($years[now()->year])) {
+            $years[now()->year] = $this->refinancedYear($thisYear, $shares);
+        }
+
+        return $years;
+    }
+
+    /**
+     * This year's stretches for a loan refinanced in it (interestSegments()).
+     *
+     * @param  Collection<int, Refinance>  $thisYear  Its refinances closed this year, in order.
+     * @param  array<int, float>  $shares
+     * @return list<array{interest: float, rental_share: float}>
+     */
+    private function refinancedYear(Collection $thisYear, array $shares): array
+    {
+        $year = now()->year;
+        $before = $this->refinances->filter(fn (Refinance $refinance): bool => $refinance->closed_on->year < $year)->last();
+        $from = 1;
+        $paidFrom = $before?->first_payment_month;
+        $share = $before ? $shares[$before->id] : 1.0;
+        $segments = [];
+
+        foreach ($thisYear as $refinance) {
+            $closing = $refinance->closed_on->month;
+            $monthlyRate = $refinance->old_rate / 100 / 12;
+            $balance = $refinance->payoff_amount;
+            $interest = 0.0;
+
+            // Back from the payoff: each month's opening balance is what
+            // its interest and payment brought down to the next.
+            for ($month = $closing; $month >= $from; $month--) {
+                $paid = $paidFrom === null || Carbon::create($year, $month)->gte($paidFrom) ? $refinance->old_payment : 0.0;
+                $balance = ($balance + $paid) / (1 + $monthlyRate);
+                $interest += $balance * $monthlyRate;
+            }
+
+            $segments[] = ['interest' => $interest, 'rental_share' => $share];
+            $from = $closing + 1;
+            $paidFrom = $refinance->first_payment_month;
+            $share = $shares[$refinance->id];
+        }
+
+        $latest = $thisYear->last();
+        $monthlyRate = (float) $this->annual_rate / 100 / 12;
+        $balance = $latest->new_amount;
+        $interest = 0.0;
+
+        for ($month = $from; $month <= 12 && $balance > 0; $month++) {
+            $charged = $balance * $monthlyRate;
+            $paid = Carbon::create($year, $month)->gte($paidFrom) ? (float) $this->contribution : 0.0;
+            $interest += $charged;
+            $balance = max(0.0, $balance + $charged - $paid);
+        }
+
+        $segments[] = ['interest' => $interest, 'rental_share' => $share];
+
+        return $segments;
+    }
+
+    /**
+     * Each refinance's points and loan costs, deducted a month at a time
+     * over its new loan's term from its first payment, from this year to
+     * `$lastYear`, at the property's share of that loan. When a later
+     * refinance pays the loan off, what is left is deducted in the year it
+     * closes. (A refinance with the same lender spreads what is left over
+     * the new loan instead; that case is not told apart.)
+     *
+     * @return array<int, float>
+     */
+    private function loanCostsByYear(int $lastYear): array
+    {
+        $index = fn (Carbon $month): int => $month->year * 12 + $month->month - 1;
+        $shares = $this->rentalShares();
+        $refinances = $this->refinances->values();
+        $years = [];
+
+        foreach ($refinances as $position => $refinance) {
+            if ($refinance->loan_costs <= 0 || ! $refinance->term_months) {
+                continue;
+            }
+
+            $monthly = $refinance->loan_costs / $refinance->term_months;
+            $start = $index($refinance->first_payment_month);
+            $end = $start + $refinance->term_months - 1;
+            $next = $refinances[$position + 1] ?? null;
+            $writtenOff = 0.0;
+
+            if ($next !== null && $index($next->closing_month) < $end) {
+                $end = $index($next->closing_month);
+                $writtenOff = $refinance->loan_costs - $monthly * max(0, $end - $start + 1);
+            }
+
+            for ($year = now()->year; $year <= $lastYear; $year++) {
+                $months = max(0, min($end, $year * 12 + 11) - max($start, $year * 12) + 1);
+                $amount = $months * $monthly + ($next !== null && $next->closed_on->year === $year ? $writtenOff : 0.0);
+                $years[$year] = ($years[$year] ?? 0.0) + $amount * $shares[$refinance->id];
+            }
         }
 
         return $years;
@@ -524,6 +722,16 @@ class Holding extends OwnedModel
     public function paycheckLines(): HasMany
     {
         return $this->hasMany(PaycheckLine::class, 'account_id');
+    }
+
+    /**
+     * A loan's refinances, oldest first: its history of terms.
+     *
+     * @return HasMany<Refinance, $this>
+     */
+    public function refinances(): HasMany
+    {
+        return $this->hasMany(Refinance::class)->orderBy('closed_on')->orderBy('id');
     }
 
     /** @return BelongsTo<Holding, $this> */

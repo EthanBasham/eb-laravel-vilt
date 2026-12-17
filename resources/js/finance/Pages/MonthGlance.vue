@@ -30,6 +30,8 @@ const props = defineProps({
     expenses: Array,
     totals: Object,
     calendar: Object,
+    // Loans refinanced this month.
+    refinances: { type: Array, default: () => [] },
     cash: Object,
     balance_updates: Array,
     balance_sides: Array,
@@ -122,6 +124,14 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                 <StatTile feature label="Planned to keep" :value="moneySigned(totals.planned_net)" />
                 <StatTile label="Recorded so far" :value="`${totals.tracked} of ${totals.rows}`" hint="Lines with an actual figure" />
             </div>
+
+            <ul v-if="refinances.length" class="flex flex-col gap-2">
+                <li v-for="refinance in refinances" :key="refinance.id" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">
+                    <span class="font-medium text-fin-black">{{ refinance.loan_name }} refinanced {{ asDate(refinance.closed_on, { month: 'short', day: 'numeric' }) }}.</span>
+                    Payment {{ moneyExact(refinance.old_payment) }} → {{ moneyExact(refinance.new_payment) }} from {{ asDate(refinance.first_payment_on, { month: 'short', year: 'numeric' }) }}.
+                    <template v-if="refinance.cash_out > 0">{{ money(refinance.cash_out) }} cash out<template v-if="refinance.account_name"> into {{ refinance.account_name }}</template>: borrowed, so it isn't counted as income.</template>
+                </li>
+            </ul>
 
             <Card title="Calendar" subtitle="When each amount lands. Anything without a day of its own is spread across the month, and counted in each day's total." flush>
                 <div class="grid gap-0 xl:grid-cols-[1fr_16rem]">
