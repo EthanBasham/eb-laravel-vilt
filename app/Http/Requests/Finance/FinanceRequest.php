@@ -6,6 +6,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Validator;
+use App\Models\Finance\Holding;
 use App\Models\Finance\OwnedModel;
 
 /**
@@ -25,6 +26,42 @@ abstract class FinanceRequest extends FormRequest
     protected function owned(string $model): Exists
     {
         return Rule::exists((new $model)->getTable(), 'id')->where('user_id', $this->user()->id);
+    }
+
+    /**
+     * The rules for a loan as it was taken out: all optional, but a closing
+     * date and a first payment go together.
+     *
+     * @param  string  $prefix  What its fields are nested under: "loan.".
+     * @return array<string, list<mixed>>
+     */
+    protected function originalLoanRules(string $prefix = ''): array
+    {
+        return [
+            "{$prefix}closed_on" => ['nullable', "required_with:{$prefix}first_payment_on", 'date', 'before_or_equal:today'],
+            "{$prefix}first_payment_on" => ['nullable', "required_with:{$prefix}closed_on", 'date', ...($this->filled("{$prefix}closed_on") ? ["after:{$prefix}closed_on"] : [])],
+            "{$prefix}original_amount" => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            "{$prefix}term_months" => ['nullable', 'integer', 'between:1,600'],
+        ];
+    }
+
+    /**
+     * The same as columns to write: cleared on a type that has none, and one
+     * left out kept as it was.
+     *
+     * @param  array<string, mixed>  $loan  The validated input.
+     * @return array<string, mixed>
+     */
+    protected function originalLoanAttributes(string $type, array $loan, ?Holding $editing = null): array
+    {
+        $has = config("finance.holding_types.{$type}.has_original_loan", false);
+
+        return collect(['closed_on', 'first_payment_on', 'original_amount', 'term_months'])
+            ->mapWithKeys(fn (string $column): array => [$column => match (true) {
+                ! $has => null,
+                array_key_exists($column, $loan) => $loan[$column],
+                default => $editing?->getAttribute($column),
+            }])->all();
     }
 
     /**

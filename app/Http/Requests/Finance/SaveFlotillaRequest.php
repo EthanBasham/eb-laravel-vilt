@@ -45,6 +45,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'loan.monthly_contribution' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'loan.escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'loan.credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            ...$this->originalLoanRules('loan.'),
         ];
     }
 
@@ -114,6 +115,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'annual_rate' => $loan['annual_rate'] ?? 0,
             'monthly_contribution' => $loan['monthly_contribution'] ?? 0,
             'escrow' => isset($loan['escrow']) ? (float) $loan['escrow'] : null,
+            ...$this->originalLoanAttributes($loan['type'], $loan),
             'credit_limit' => config("finance.holding_types.{$loan['type']}.has_credit_limit", false) ? ($loan['credit_limit'] ?? null) : null,
         ];
     }

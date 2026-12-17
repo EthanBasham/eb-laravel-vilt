@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from '../Components/Card.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
@@ -13,7 +13,7 @@ import HoldingForm from '../Components/HoldingForm.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
 import RefinanceForm from '../Components/RefinanceForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { asMonth, money, moneyExact, moneySigned, percent } from '../lib/format';
+import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
 /**
  * One flotilla: its asset, the loans against it, and what it earns and
@@ -24,7 +24,7 @@ const props = defineProps({
     flows: Array,
     // Every holding in it, as { id, name }.
     holdings: Array,
-    // What has changed about its loans, newest first.
+    // Each of its loans back to its closing, newest first.
     history: Array,
 });
 
@@ -45,10 +45,12 @@ const editFlow = (flow) => { flowForm.value = { open: true, flow, direction: flo
 const income = computed(() => props.flows.filter((flow) => flow.direction === 'income'));
 const expenses = computed(() => props.flows.filter((flow) => flow.direction === 'expense'));
 
+const loanById = (id) => props.flotilla.loans.find((loan) => loan.id === id);
+
 // The loan being refinanced, or the refinance being edited with its loan.
 const refinanceForm = ref({ open: false, loan: null, refinance: null });
 const refinance = (loan) => { refinanceForm.value = { open: true, loan, refinance: null }; };
-const editRefinance = (entry) => { refinanceForm.value = { open: true, loan: props.flotilla.loans.find((loan) => loan.id === entry.holding_id), refinance: entry }; };
+const editRefinance = (entry) => { refinanceForm.value = { open: true, loan: loanById(entry.holding_id), refinance: entry }; };
 
 // The loan whose escrow is being edited, amount by amount.
 const escrowLoan = ref(null);
@@ -81,50 +83,42 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
 
             <p v-if="flotilla.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ flotilla.notes }}</p>
 
-            <Card title="What it is" subtitle="The property and the loans secured against it. Each is a holding of its own in your fleet." flush>
-                <template #actions>
-                    <button v-if="!flotilla.asset" type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'asset' }"><IconPlus :size="16" /> Property</button>
-                    <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'liability' }"><IconPlus :size="16" /> Loan</button>
+            <Card title="What it is" subtitle="The property, a holding of its own in your fleet. What is borrowed against it is below." flush>
+                <template v-if="!flotilla.asset" #actions>
+                    <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'asset' }"><IconPlus :size="16" /> Property</button>
                 </template>
 
-                <table class="w-full text-sm">
-                    <thead>
-                        <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
-                            <th class="px-5 py-2 font-medium">Holding</th>
-                            <th class="px-3 py-2 text-right font-medium">Rate</th>
-                            <th class="px-3 py-2 text-right font-medium">Monthly</th>
-                            <th class="px-3 py-2 text-right font-medium">Value / owed</th>
-                            <th class="py-2 pr-3"><span class="sr-only">Actions</span></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="holding in [flotilla.asset, ...flotilla.loans].filter(Boolean)" :key="holding.id" class="border-b border-fin-grey-100 last:border-0 hover:bg-fin-cream-50">
-                            <td class="px-5 py-3">
-                                <Link :href="`/finance/fleet/${holding.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ holding.name }}</Link>
-                                <span class="block text-xs text-fin-grey-500">
-                                    {{ holding.type_label }}<template v-if="holding.institution"> · {{ holding.institution }}</template>
-                                    <template v-if="holding.credit_limit !== null"> · {{ money(holding.available_credit) }} available</template>
-                                    <template v-if="holding.payment_account_name"> · paid from {{ holding.payment_account_name }}</template>
-                                    <template v-if="holding.payoff"> · {{ holding.payoff.on ? `paid off ${asMonth(holding.payoff.on)}` : 'never paid off at this payment' }}</template>
-                                </span>
-                            </td>
-                            <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
-                            <td class="px-3 py-3 text-right text-fin-grey-600">
-                                {{ holding.payment ? moneyExact(holding.payment) : '—' }}
-                                <span v-if="holding.escrow" class="block text-xs text-fin-grey-500">{{ moneyExact(holding.contribution) }} + {{ moneyExact(holding.escrow) }} escrow</span>
-                            </td>
-                            <td class="px-3 py-3 text-right font-medium" :class="holding.side === 'asset' ? 'text-fin-black' : 'text-fin-red-600'">{{ money(holding.value) }}</td>
-                            <td class="whitespace-nowrap py-3 pr-3 text-right">
-                                <button v-if="holding.has_escrow" type="button" class="fin-icon-btn" :aria-label="`Escrow history of ${holding.name}`" title="Escrow history" @click="escrowLoan = holding"><IconHistory :size="16" /></button>
-                                <button v-if="holding.side === 'liability'" type="button" class="fin-icon-btn" :aria-label="`Refinance ${holding.name}`" title="Record a refinance" @click="refinance(holding)"><IconRefresh :size="16" /></button>
-                                <button type="button" class="fin-icon-btn" :aria-label="`Edit ${holding.name}`" @click="holdingForm = { holding }"><IconPencil :size="16" /></button>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <p v-if="!flotilla.asset" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">No property recorded.</p>
+                <div v-else class="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-fin-grey-200 px-5 py-4">
+                    <div class="min-w-[14rem] flex-1">
+                        <Link :href="`/finance/fleet/${flotilla.asset.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flotilla.asset.name }}</Link>
+                        <span class="block text-xs text-fin-grey-500">{{ [flotilla.asset.type_label, flotilla.asset.institution].filter(Boolean).join(' · ') }}</span>
+                    </div>
+                    <div class="text-right text-sm">
+                        <span class="text-fin-charcoal">{{ percent(flotilla.asset.expected_rate) }}</span>
+                        <span class="block text-xs text-fin-grey-500">growth a year</span>
+                    </div>
+                    <div v-if="flotilla.asset.contribution" class="text-right text-sm">
+                        <span class="text-fin-charcoal">{{ moneyExact(flotilla.asset.contribution) }}</span>
+                        <span class="block text-xs text-fin-grey-500">added a month</span>
+                    </div>
+                    <div class="text-right text-sm">
+                        <span class="font-medium text-fin-black">{{ money(flotilla.asset.value) }}</span>
+                        <span class="block text-xs text-fin-grey-500">value</span>
+                    </div>
+                    <button type="button" class="fin-icon-btn" :aria-label="`Edit ${flotilla.asset.name}`" @click="holdingForm = { holding: flotilla.asset }"><IconPencil :size="16" /></button>
+                </div>
             </Card>
 
-            <LoanHistory v-if="history.length" :history="history" :show-loan="flotilla.loans.length > 1" @edit-refinance="editRefinance" @edit-escrow="(entry) => escrowLoan = flotilla.loans.find((loan) => loan.id === entry.holding_id)" />
+            <LoanHistory
+                :history="history" :loans="flotilla.loans"
+                @edit-loan="(id) => holdingForm = { holding: loanById(id) }" @refinance="(id) => refinance(loanById(id))"
+                @edit-refinance="editRefinance" @edit-escrow="(id) => escrowLoan = loanById(id)"
+            >
+                <template #actions>
+                    <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'liability' }"><IconPlus :size="16" /> Loan</button>
+                </template>
+            </LoanHistory>
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(flotilla.monthly_income)} a month`" flush>

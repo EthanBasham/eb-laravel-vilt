@@ -23,7 +23,7 @@ const props = defineProps({
     children: Array,
     positions: Array,
     flows: Array,
-    // What has changed about a loan, newest first.
+    // A loan back to its closing, newest first.
     history: Array,
     secured_by: Object,
     secured_debts: Array,
@@ -304,7 +304,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 </div>
             </Card>
 
-            <LoanHistory v-if="history.length" :history="history" @edit-refinance="(entry) => refinanceForm = { open: true, refinance: entry }" @edit-escrow="editingEscrow = true" />
+            <LoanHistory v-if="history.length" :history="history" @edit-loan="editing = true" @edit-refinance="(entry) => refinanceForm = { open: true, refinance: entry }" @edit-escrow="editingEscrow = true" />
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>

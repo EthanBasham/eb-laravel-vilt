@@ -176,9 +176,10 @@ it('tells a loan\'s refinances and escrow changes as one history, newest first',
     Refinance::record($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000, 'payoff_amount' => 100000, 'new_amount' => 100000], 7, 900, newEscrow: 230);
 
     $this->actingAs($user)->get(route('finance.fleet.show', $loan))->assertInertia(fn ($page) => $page
-        ->has('history', 2)
+        ->has('history', 3)
         ->where('history.0', fn ($entry) => collect($entry)->only(['kind', 'old_escrow', 'new_escrow'])->all() == ['kind' => 'refinance', 'old_escrow' => 200, 'new_escrow' => 230])
-        ->where('history.1', fn ($entry) => collect($entry)->only(['kind', 'on', 'old_escrow', 'new_escrow', 'payment'])->all() == ['kind' => 'escrow', 'on' => '2025-02-01', 'old_escrow' => 180, 'new_escrow' => 200, 'payment' => 1200]));
+        ->where('history.1', fn ($entry) => collect($entry)->only(['kind', 'on', 'old_escrow', 'new_escrow', 'payment'])->all() == ['kind' => 'escrow', 'on' => '2025-02-01', 'old_escrow' => 180, 'new_escrow' => 200, 'payment' => 1200])
+        ->where('history.2.kind', 'original'));
 });
 
 // Counting it once

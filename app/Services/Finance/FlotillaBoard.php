@@ -37,8 +37,8 @@ class FlotillaBoard
                 'cash_yield' => $flotilla->value > 0 ? round(($summary['monthly_net'] - $summary['loan_payments']) * 12 / $flotilla->value * 100, 2) : null,
             ],
             'flows' => $flotilla->flows->sortBy([['direction', 'desc'], ['id', 'asc']])->map->props->values(),
-            // What has changed about its loans, newest first.
-            'history' => $flotilla->loans->flatMap(fn (Holding $loan): array => $this->history->for($loan))->sortByDesc('on')->values(),
+            // Each of its loans back to its closing, newest first.
+            'history' => $flotilla->loans->flatMap(fn (Holding $loan): array => $this->history->for($loan))->values(),
             // What a flow can be hung off: any holding in the flotilla.
             'holdings' => $flotilla->holdings->sortBy(fn (Holding $holding): int => $holding->is_asset ? 0 : 1)
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->name])->values(),

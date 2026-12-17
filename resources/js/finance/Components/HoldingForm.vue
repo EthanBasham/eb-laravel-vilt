@@ -3,6 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
+import OriginalLoanFields from './OriginalLoanFields.vue';
 import { moneyExact } from '../lib/format';
 
 /**
@@ -68,6 +69,11 @@ const form = useForm({
     payment_day: null,
     // The account a debt is paid from; none unless one is chosen.
     payment_account_id: null,
+    // The loan as it was taken out.
+    closed_on: null,
+    first_payment_on: null,
+    original_amount: null,
+    term_months: null,
     secured_by_id: null,
     notes: '',
 });
@@ -133,6 +139,11 @@ watch(() => props.open, (open) => {
         form.escrow_from = null;
         form.payment_day = props.holding.payment_day ?? null;
         form.payment_account_id = props.holding.payment_account_id ?? null;
+        // The first payment first, so the closing date does not suggest one over it.
+        form.first_payment_on = props.holding.first_payment_on ?? null;
+        form.closed_on = props.holding.closed_on ?? null;
+        form.original_amount = props.holding.original_amount ?? null;
+        form.term_months = props.holding.term_months ?? null;
         form.secured_by_id = props.holding.secured_by_id;
         form.notes = props.holding.notes ?? '';
 
@@ -170,6 +181,7 @@ const marketReturnRate = computed(() => usePage().props.market_return_rate);
 
 const payingAccounts = computed(() => (usePage().props.accounts ?? []).filter((account) => account.holds_cash));
 const hasEscrow = computed(() => Boolean(types.value[form.type]?.has_escrow));
+const hasOriginalLoan = computed(() => Boolean(types.value[form.type]?.has_original_loan));
 const totalPayment = computed(() => (Number(form.monthly_contribution) || 0) + (Number(form.escrow) || 0));
 // A change to an escrow already recorded leaves what was paid before it alone.
 const escrowChanges = computed(() => (props.holding?.escrow_entries?.length ?? 0) > 0 && Number(form.escrow) !== props.holding.escrow);
@@ -196,7 +208,7 @@ const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
     // An emptied escrow is none, not one left as it was.
-    form.transform((data) => ({ ...data, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
+    form.transform((data) => ({ ...data, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
 
     if (props.holding) {
         form.patch(`/finance/fleet/${props.holding.id}`, options);
@@ -307,6 +319,8 @@ const save = () => {
                     </select>
                 </Field>
             </div>
+
+            <OriginalLoanFields v-if="hasOriginalLoan" :loan="form" :errors="form.errors" :refinanced="Boolean(holding?.is_refinanced)" />
 
             <label v-if="hasLiquidityChoice" class="flex items-center gap-2 text-sm text-fin-charcoal">
                 <input v-model="form.is_liquid" type="checkbox">

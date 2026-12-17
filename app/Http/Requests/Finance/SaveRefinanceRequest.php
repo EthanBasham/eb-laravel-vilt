@@ -58,7 +58,12 @@ class SaveRefinanceRequest extends FinanceRequest
             }
 
             $refinance = $this->route('refinance');
-            $loanId = $refinance?->holding_id ?? $this->route('holding')?->id;
+            $loan = $refinance?->holding ?? $this->route('holding');
+            $loanId = $loan?->id;
+
+            if ($loan?->closed_on?->gte($this->date('closed_on'))) {
+                $validator->errors()->add('closed_on', 'A refinance closes after the loan itself did, on '.$loan->closed_on->format('M j, Y').'.');
+            }
 
             $taken = Refinance::query()->where('holding_id', $loanId)->whereDate('closed_on', $this->date('closed_on'))
                 ->when($refinance, fn ($query) => $query->whereKeyNot($refinance->id))->exists();

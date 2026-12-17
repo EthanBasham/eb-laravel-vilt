@@ -6198,3 +6198,16 @@ Overview.
 - Month and Year at a Glance read the same schedule, so a loan's payments stop once it is paid off.
   They used to go on for ever in later years.
 - Principal and interest don't rise with a Monte Carlo market's inflation (`fixed_expenses`).
+
+## 2026-12-17 — The loan as it was taken out
+
+- `fin_holdings` gains `closed_on`, `first_payment_on`, `original_amount` and `term_months`
+  (migration `2026_12_17_121115`), all optional, for loans borrowed once (config
+  `has_original_loan`: not cards or HELOCs). The original rate and payment are not stored twice:
+  they are what the first refinance replaced, or today's.
+- The dates count: nothing is paid before the first payment, and a loan closed this year charges no
+  interest before its closing. A first escrow starts with the first payment.
+- The flotilla page lists its loans under Loan history, each above its own entries, which end with
+  the original loan. "What it is" is the property alone.
+- `OriginalLoanFields.vue` is shared by the holding and flotilla forms. The checks on a loan's
+  figures moved from `RefinanceForm` to `lib/loan.js` so all three make the same ones.

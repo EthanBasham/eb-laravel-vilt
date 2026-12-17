@@ -3,6 +3,8 @@
  * annual percentage rate charged a twelfth a month.
  */
 
+import { moneyExact, percent } from './format';
+
 /** The level monthly payment that clears a loan over its term, to the cent. */
 export const levelPayment = (amount, annualRate, months) => {
     if (!(amount > 0) || !(months > 0)) return null;
@@ -34,4 +36,39 @@ export const balanceAfter = (amount, annualRate, payment, payments) => {
     }
 
     return Math.round(balance * 100) / 100;
+};
+
+const isoDate = (date) => date.toISOString().slice(0, 10);
+
+/** When a loan closing on a day ("YYYY-MM-DD") is usually first paid: the 1st of the second month after. */
+export const firstPaymentAfter = (closedOn) => {
+    const [year, month] = closedOn.split('-').map(Number);
+
+    return isoDate(new Date(Date.UTC(year, month + 1, 1)));
+};
+
+/*
+ * What is wrong with a loan's figures, or ''. The terms are { amount, rate,
+ * months, payment, firstPaymentOn, balance }, any of them blank.
+ */
+
+/** A payment that is not what the amount, rate and term come to. A few cents is rounding; a dollar is a figure that is wrong somewhere. */
+export const paymentWarning = ({ amount, rate, months, payment }) => {
+    const expected = levelPayment(Number(amount), rate, Number(months));
+
+    return expected && payment && Math.abs(payment - expected) > 1
+        ? `${moneyExact(amount)} at ${percent(rate, 3)} over ${months} months is ${moneyExact(expected)} a month, not ${moneyExact(payment)}. Check the amount, rate and term.`
+        : '';
+};
+
+/** More owed than the payments due so far would leave. Less is only money paid ahead. */
+export const balanceWarning = ({ amount, rate, payment, firstPaymentOn, balance }) => {
+    if (!amount || !firstPaymentOn || balance === null || balance === '') return '';
+
+    const made = paymentsDue(firstPaymentOn);
+    const expected = balanceAfter(amount, rate, payment, made);
+
+    return balance - expected > 100
+        ? `After ${made} ${made === 1 ? 'payment' : 'payments'} about ${moneyExact(expected)} should be owed, less than the ${moneyExact(balance)} here. Check the amount borrowed.`
+        : '';
 };

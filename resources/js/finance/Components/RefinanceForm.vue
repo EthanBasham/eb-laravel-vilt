@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 import { moneyExact, percent } from '../lib/format';
-import { balanceAfter, levelPayment, paymentsDue } from '../lib/loan';
+import { balanceAfter, balanceWarning, firstPaymentAfter, levelPayment, paymentWarning, paymentsDue } from '../lib/loan';
 
 /**
  * Record or edit a loan's refinance: what the loan was before it closed,
@@ -29,13 +29,6 @@ const dialog = ref(null);
 
 const isoDate = (date) => date.toISOString().slice(0, 10);
 const today = () => isoDate(new Date());
-// A first payment is usually due on the 1st of the second month after closing.
-const firstPaymentAfter = (closedOn) => {
-    const [year, month] = closedOn.split('-').map(Number);
-
-    return isoDate(new Date(Date.UTC(year, month + 1, 1)));
-};
-
 const form = useForm(() => ({
     closed_on: today(),
     first_payment_on: firstPaymentAfter(today()),
@@ -73,14 +66,13 @@ const typed = ref({ payment: false, balance: false });
 watch([expectedPayment, typed], () => { if (props.open && !typed.value.payment) form.new_payment = expectedPayment.value; });
 watch([expectedBalance, typed], () => { if (props.open && !typed.value.balance) form.new_balance = expectedBalance.value; });
 
-// A few cents is rounding; a dollar is a figure that is wrong somewhere.
-const paymentWarning = computed(() => (asksNewTerms.value && expectedPayment.value && form.new_payment && Math.abs(form.new_payment - expectedPayment.value) > 1
-    ? `${moneyExact(form.new_amount)} at ${percent(form.new_rate, 3)} over ${form.term_months} months is ${moneyExact(expectedPayment.value)} a month, not ${moneyExact(form.new_payment)}. Check the amount, rate and term.`
-    : ''));
-// Money paid ahead makes the balance lower, so only more owed is odd.
-const balanceWarning = computed(() => (asksNewTerms.value && expectedBalance.value !== null && form.new_balance !== null && form.new_balance - expectedBalance.value > 100
-    ? `After ${paymentsMade.value} payments about ${moneyExact(expectedBalance.value)} should be owed, less than the ${moneyExact(form.new_balance)} here. Check the new loan amount.`
-    : ''));
+const warnings = computed(() => {
+    if (!asksNewTerms.value) return [];
+
+    const terms = { amount: form.new_amount, rate: form.new_rate, months: form.term_months, payment: form.new_payment, firstPaymentOn: form.first_payment_on, balance: form.new_balance };
+
+    return [paymentWarning(terms), balanceWarning(terms)].filter(Boolean);
+});
 
 watch(() => props.open, (open) => {
     if (!open) return;
@@ -196,7 +188,7 @@ const remove = () => {
                         <input v-model.number="form.loan_costs" type="number" min="0" step="0.01">
                     </Field>
                 </div>
-                <p v-for="warning in [paymentWarning, balanceWarning].filter(Boolean)" :key="warning" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-xs text-fin-charcoal" role="status">{{ warning }}</p>
+                <p v-for="warning in warnings" :key="warning" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-xs text-fin-charcoal" role="status">{{ warning }}</p>
             </fieldset>
 
             <fieldset class="flex flex-col gap-3">

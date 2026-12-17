@@ -95,6 +95,14 @@ class SampleFleet
                 ...$more,
             ]);
 
+            // A loan as it was taken out, `$payments` of them made by now.
+            $takenOut = fn (int $payments, float $amount, int $term): array => [
+                'closed_on' => now()->startOfMonth()->subMonths($payments + 1)->addDays(14),
+                'first_payment_on' => now()->startOfMonth()->subMonths($payments - 1),
+                'original_amount' => $amount,
+                'term_months' => $term,
+            ];
+
             // Cash
             $checking = $holding('cash', 'Everyday checking', 8200, ['institution' => 'First Prairie Bank', 'armada_id' => $foundational]);
             $savings = $holding('savings', 'Emergency fund', 45000, ['institution' => 'Harbor Online', 'annual_rate' => 4.1, 'monthly_contribution' => 400, 'armada_id' => $foundational]);
@@ -126,13 +134,13 @@ class SampleFleet
 
             // Property, each with the debt secured against it
             $home = $holding('real_estate', 'Family home', 525000, ['armada_id' => $foundational]);
-            $holding('mortgage', 'Home mortgage', 284000, ['annual_rate' => 3.25, 'monthly_contribution' => 1680, 'payment_account_id' => $checking->id, 'secured_by_id' => $home->id, 'armada_id' => $foundational]);
+            $holding('mortgage', 'Home mortgage', 284000, ['annual_rate' => 3.25, 'monthly_contribution' => 1680, ...$takenOut(133, 386000, 360), 'payment_account_id' => $checking->id, 'secured_by_id' => $home->id, 'armada_id' => $foundational]);
 
             // The rental is a flotilla: the duplex, its mortgage, and what
             // it earns and costs, under one name.
             $duplex = Flotilla::query()->create(['user_id' => $user->id, 'name' => 'Maple St duplex', 'armada_id' => $realEstate]);
             $rental = $holding('real_estate', 'Maple St duplex', 345000, ['annual_rate' => 3.8, 'armada_id' => $realEstate, 'flotilla_id' => $duplex->id]);
-            $holding('mortgage', 'Maple St duplex mortgage', 212000, ['annual_rate' => 6.1, 'monthly_contribution' => 1495, 'payment_account_id' => $checking->id, 'secured_by_id' => $rental->id, 'armada_id' => $realEstate, 'flotilla_id' => $duplex->id]);
+            $holding('mortgage', 'Maple St duplex mortgage', 212000, ['annual_rate' => 6.1, 'monthly_contribution' => 1495, ...$takenOut(108, 246700, 360), 'payment_account_id' => $checking->id, 'secured_by_id' => $rental->id, 'armada_id' => $realEstate, 'flotilla_id' => $duplex->id]);
 
             $flow('income', 'rental', 'Duplex rent', 3150, 'monthly', ['holding_id' => $rental->id, 'annual_growth_rate' => 3, 'account_id' => $checking->id]);
             $flow('expense', 'management', 'Property manager', 252, 'monthly', ['holding_id' => $rental->id]);
@@ -142,7 +150,7 @@ class SampleFleet
             $flow('expense', 'maintenance', 'HVAC service contract', 480, 'annual', ['holding_id' => $rental->id]);
 
             $car = $holding('vehicle', 'Outback', 24500, ['armada_id' => $foundational]);
-            $holding('auto_loan', 'Car loan', 13800, ['annual_rate' => 6.9, 'monthly_contribution' => 410, 'payment_account_id' => $checking->id, 'secured_by_id' => $car->id, 'armada_id' => $foundational]);
+            $holding('auto_loan', 'Car loan', 13800, ['annual_rate' => 6.9, 'monthly_contribution' => 410, ...$takenOut(22, 20800, 60), 'payment_account_id' => $checking->id, 'secured_by_id' => $car->id, 'armada_id' => $foundational]);
             $card = $holding('credit_card', 'Rewards card', 3250, ['credit_limit' => 12000, 'annual_rate' => 23.9, 'monthly_contribution' => 250, 'payment_account_id' => $checking->id, 'armada_id' => $foundational]);
 
             // A side business, with its own money in and out

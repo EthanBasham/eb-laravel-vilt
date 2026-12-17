@@ -65,6 +65,8 @@ class SaveHoldingRequest extends FinanceRequest
             // The account a debt is paid from, if its payment should leave
             // one. Left out, it stays as it was.
             'payment_account_id' => ['sometimes', 'nullable', 'integer', $this->owned(Holding::class)->where('side', 'asset')],
+            // The loan as it was taken out; kept only on a type that has one.
+            ...$this->originalLoanRules(),
             /*
              * Only one of the user's own assets can stand behind a debt.
              * Without the user_id constraint this would accept any id in the
@@ -132,6 +134,12 @@ class SaveHoldingRequest extends FinanceRequest
                 // not one that is only the sum of others.
                 if ($this->filled('payment_account_id') && ! $validator->errors()->has('payment_account_id') && Holding::query()->where('parent_id', $this->input('payment_account_id'))->exists()) {
                     $validator->errors()->add('payment_account_id', 'Pick one of the accounts inside it.');
+                }
+
+                $refinancedOn = $editing?->refinances()->min('closed_on');
+
+                if ($refinancedOn && $this->filled('closed_on') && ! $validator->errors()->has('closed_on') && $this->date('closed_on')->gte($refinancedOn)) {
+                    $validator->errors()->add('closed_on', 'The loan closed before its first refinance did. This is the original loan\'s date.');
                 }
 
                 if ($this->filled('parent_id')) {
@@ -215,6 +223,7 @@ class SaveHoldingRequest extends FinanceRequest
 
         return [
             ...$validated,
+            ...$this->originalLoanAttributes($validated['type'], $validated, $editing),
             'side' => config("finance.holding_types.{$validated['type']}.side"),
             'plan_type' => $isRetirement ? $validated['plan_type'] : null,
             'tax_type' => $isRetirement ? $validated['tax_type'] : null,
