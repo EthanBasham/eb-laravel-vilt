@@ -8,8 +8,8 @@ use App\Models\Finance\Refinance;
 
 /**
  * A loan's refinance, recorded or changed: what the loan was before, what
- * the refinance did, and — for the loan's latest — the new rate and
- * payment, which become the loan's own.
+ * the refinance did, and — for the loan's latest — the new rate, payment,
+ * escrow and balance, which become the loan's own.
  */
 class SaveRefinanceRequest extends FinanceRequest
 {
@@ -39,6 +39,8 @@ class SaveRefinanceRequest extends FinanceRequest
             // Paid on top of it from the first payment; left out, the loan's
             // escrow stays as it is.
             'new_escrow' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            // What is owed on it today.
+            'new_balance' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
         ];
     }
 
@@ -79,7 +81,7 @@ class SaveRefinanceRequest extends FinanceRequest
     public function refinanceAttributes(): array
     {
         return [
-            ...collect($this->validated())->except(['new_rate', 'new_payment', 'new_escrow'])->all(),
+            ...collect($this->validated())->except(['new_rate', 'new_payment', 'new_escrow', 'new_balance'])->all(),
             'cash_out' => (float) ($this->validated('cash_out') ?? 0),
             'cash_out_rental_percent' => (float) ($this->validated('cash_out_rental_percent') ?? 100),
             'loan_costs' => (float) ($this->validated('loan_costs') ?? 0),

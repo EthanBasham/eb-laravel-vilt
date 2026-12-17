@@ -6151,3 +6151,19 @@ Overview.
 - **Data.** By hand, not by a migration: the owner's March 2026 refinance was corrected from $220,000
   to $222,000, and their "Escrow" expense became the mortgage's escrow from May 2026, its first
   payment.
+
+## 2026-12-17 — Loans, phase 2: refinances that check themselves, and one loan history
+
+- `RefinanceForm` works out the new payment (amount, rate, term) and what is owed today (payments
+  due since the first) until either is typed over, and warns, without blocking, when the figures
+  don't agree. The arithmetic is `resources/js/finance/lib/loan.js`, the form-side twin of
+  `Amortization`. Prompted by a $2,000 typo in the loan amount that nothing had caught.
+- Saving a loan's latest refinance writes its balance too (`new_balance`).
+- `Refinance::undo()`: removing the latest puts back the old rate, payment and escrow, and the
+  payoff amount less the old payments since. Before, the new terms stayed. The new escrow is kept
+  when there was none recorded before it, rather than lost.
+- `LoanHistory` tells refinances and escrow changes as one list, on the flotilla's and the loan's
+  own pages (prop `history`, replacing the flotilla page's `refinances`). Loans show a payoff date.
+- `Holding::holds_cash` (from MonthGlanceBoard's private list) marks the shared `accounts` prop. The
+  flotilla page's own `accounts` prop is gone: it hid the shared one, so its flow form offered no
+  accounts.

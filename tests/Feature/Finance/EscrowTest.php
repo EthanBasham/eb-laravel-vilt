@@ -4,6 +4,7 @@ use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Refinance;
 use App\Models\User;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\TaxCalculator;
@@ -154,6 +155,30 @@ it('starts a refinanced loan\'s escrow at its first payment, with none in the ga
     $this->actingAs($user)->patch(route('finance.refinances.update', $loan->refinances()->sole()), [...$payload, 'closed_on' => '2026-05-20', 'first_payment_on' => '2026-07-01'])->assertSessionHasNoErrors();
 
     expect($loan->fresh()->escrowEntries())->toEqual([['from' => null, 'amount' => 200.0], ['from' => '2026-06', 'amount' => 0.0], ['from' => '2026-07', 'amount' => 230.0]]);
+});
+
+it('puts the old escrow back when the refinance is removed, and keeps the new one when there was none before', function (array $before, array $after) {
+    ['user' => $user, 'loan' => $loan] = escrowedRental();
+    $loan->saveEscrow($before);
+    Refinance::record($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000, 'payoff_amount' => 100000, 'new_amount' => 100000], 7, 900, newEscrow: 230);
+
+    $this->actingAs($user)->delete(route('finance.refinances.destroy', $loan->refinances()->sole()))->assertRedirect();
+
+    expect($loan->fresh()->escrowEntries())->toEqual($after);
+})->with([
+    'some before' => [[['from' => null, 'amount' => 200]], [['from' => null, 'amount' => 200.0]]],
+    'none before' => [[], [['from' => '2026-05', 'amount' => 230.0]]],
+]);
+
+it('tells a loan\'s refinances and escrow changes as one history, newest first', function () {
+    ['user' => $user, 'loan' => $loan] = escrowedRental();
+    $loan->saveEscrow([['from' => null, 'amount' => 180], ['from' => '2025-02', 'amount' => 200]]);
+    Refinance::record($loan, ['closed_on' => '2026-03-24', 'first_payment_on' => '2026-05-01', 'old_rate' => 8, 'old_payment' => 1000, 'payoff_amount' => 100000, 'new_amount' => 100000], 7, 900, newEscrow: 230);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $loan))->assertInertia(fn ($page) => $page
+        ->has('history', 2)
+        ->where('history.0', fn ($entry) => collect($entry)->only(['kind', 'old_escrow', 'new_escrow'])->all() == ['kind' => 'refinance', 'old_escrow' => 200, 'new_escrow' => 230])
+        ->where('history.1', fn ($entry) => collect($entry)->only(['kind', 'on', 'old_escrow', 'new_escrow', 'payment'])->all() == ['kind' => 'escrow', 'on' => '2025-02-01', 'old_escrow' => 180, 'new_escrow' => 200, 'payment' => 1200]));
 });
 
 // Counting it once

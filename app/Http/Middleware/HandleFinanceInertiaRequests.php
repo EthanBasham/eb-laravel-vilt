@@ -66,7 +66,7 @@ class HandleFinanceInertiaRequests extends Middleware
              */
             'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'is_default'])->values() : [],
             'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
-                ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side])->values() : [],
+                ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side, 'holds_cash' => $holding->holds_cash])->values() : [],
             // The incomes an expense can be a percentage of.
             'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an

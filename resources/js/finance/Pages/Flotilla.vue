@@ -10,9 +10,10 @@ import FlotillaForm from '../Components/FlotillaForm.vue';
 import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
+import LoanHistory from '../Components/LoanHistory.vue';
 import RefinanceForm from '../Components/RefinanceForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { asDate, money, moneyExact, moneySigned, percent } from '../lib/format';
+import { asMonth, money, moneyExact, moneySigned, percent } from '../lib/format';
 
 /**
  * One flotilla: its asset, the loans against it, and what it earns and
@@ -23,10 +24,8 @@ const props = defineProps({
     flows: Array,
     // Every holding in it, as { id, name }.
     holdings: Array,
-    // Its loans' refinances, oldest first.
-    refinances: Array,
-    // Where cash taken out of a refinance can be paid in, as { id, name }.
-    accounts: Array,
+    // What has changed about its loans, newest first.
+    history: Array,
 });
 
 const armadaName = computed(() => (usePage().props.armadas ?? []).find((armada) => armada.id === props.flotilla.armada_id)?.name);
@@ -105,6 +104,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                                 <span class="block text-xs text-fin-grey-500">
                                     {{ holding.type_label }}<template v-if="holding.institution"> · {{ holding.institution }}</template>
                                     <template v-if="holding.credit_limit !== null"> · {{ money(holding.available_credit) }} available</template>
+                                    <template v-if="holding.payoff"> · {{ holding.payoff.on ? `paid off ${asMonth(holding.payoff.on)}` : 'never paid off at this payment' }}</template>
                                 </span>
                             </td>
                             <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(holding.expected_rate) }}</td>
@@ -123,42 +123,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                 </table>
             </Card>
 
-            <Card v-if="refinances.length" title="Refinances" subtitle="Each loan's history of terms. The payment, the rental interest deduction and the Glance pages follow it month by month." flush>
-                <table class="w-full text-sm">
-                    <thead>
-                        <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
-                            <th class="px-5 py-2 font-medium">Closed</th>
-                            <th class="px-3 py-2 font-medium">Terms</th>
-                            <th class="px-3 py-2 text-right font-medium">Paid off → new loan</th>
-                            <th class="px-3 py-2 text-right font-medium">Cash out</th>
-                            <th class="py-2 pr-3"><span class="sr-only">Actions</span></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="entry in refinances" :key="entry.id" class="border-b border-fin-grey-100 last:border-0 hover:bg-fin-cream-50">
-                            <td class="px-5 py-3">
-                                <span class="font-medium text-fin-black">{{ asDate(entry.closed_on, { month: 'short', day: 'numeric', year: 'numeric' }) }}</span>
-                                <span class="block text-xs text-fin-grey-500">{{ entry.loan_name }} · first payment {{ asDate(entry.first_payment_on, { month: 'short', year: 'numeric' }) }}</span>
-                            </td>
-                            <td class="px-3 py-3 text-fin-grey-600">
-                                {{ percent(entry.old_rate) }} → {{ percent(entry.new_rate) }}
-                                <span class="block text-xs text-fin-grey-500">{{ moneyExact(entry.old_payment) }} → {{ moneyExact(entry.new_payment) }} a month<template v-if="entry.new_escrow">, plus {{ moneyExact(entry.new_escrow) }} escrow</template></span>
-                            </td>
-                            <td class="px-3 py-3 text-right text-fin-grey-600">{{ money(entry.payoff_amount) }} → {{ money(entry.new_amount) }}</td>
-                            <td class="px-3 py-3 text-right">
-                                <template v-if="entry.cash_out > 0">
-                                    <span class="font-medium text-fin-black">{{ money(entry.cash_out) }}</span>
-                                    <span class="block text-xs text-fin-grey-500">{{ entry.cash_out_rental_percent }}% to the property<template v-if="entry.account_name"> · into {{ entry.account_name }}</template></span>
-                                </template>
-                                <span v-else class="text-fin-grey-400">—</span>
-                            </td>
-                            <td class="py-3 pr-3 text-right">
-                                <button type="button" class="fin-icon-btn" :aria-label="`Edit the refinance of ${entry.closed_on}`" @click="editRefinance(entry)"><IconPencil :size="16" /></button>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </Card>
+            <LoanHistory v-if="history.length" :history="history" :show-loan="flotilla.loans.length > 1" @edit-refinance="editRefinance" @edit-escrow="(entry) => escrowLoan = flotilla.loans.find((loan) => loan.id === entry.holding_id)" />
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(flotilla.monthly_income)} a month`" flush>
@@ -182,7 +147,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
         </div>
 
         <FlotillaForm :open="editing" :flotilla="flotilla" @close="editing = false" />
-        <RefinanceForm :open="refinanceForm.open" :loan="refinanceForm.loan" :refinance="refinanceForm.refinance" :accounts="accounts" @close="refinanceForm.open = false" />
+        <RefinanceForm :open="refinanceForm.open" :loan="refinanceForm.loan" :refinance="refinanceForm.refinance" @close="refinanceForm.open = false" />
         <EscrowForm :open="escrowLoan !== null" :loan="escrowLoan" @close="escrowLoan = null" />
         <HoldingForm :open="holdingForm !== null" :holding="holdingForm?.holding ?? null" :side="holdingForm?.side ?? 'liability'" :flotilla="asFlotilla" @close="holdingForm = null" />
 

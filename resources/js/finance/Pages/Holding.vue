@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
@@ -10,8 +10,10 @@ import FinShell from '../Components/FinShell.vue';
 import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
+import LoanHistory from '../Components/LoanHistory.vue';
+import RefinanceForm from '../Components/RefinanceForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { money, moneyExact, moneySigned, percent } from '../lib/format';
+import { asMonth, money, moneyExact, moneySigned, percent } from '../lib/format';
 
 const props = defineProps({
     holding: Object,
@@ -21,6 +23,8 @@ const props = defineProps({
     children: Array,
     positions: Array,
     flows: Array,
+    // What has changed about a loan, newest first.
+    history: Array,
     secured_by: Object,
     secured_debts: Array,
     // The paycheck lines paid into it, which set its contribution.
@@ -67,6 +71,8 @@ const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
 
 const editing = ref(false);
 const editingEscrow = ref(false);
+// The refinance form: `refinance` is the one being edited, or null to record one.
+const refinanceForm = ref({ open: false, refinance: null });
 
 // The flow form: `flowForm.flow` is the one being edited, or null with
 // `direction` set when adding.
@@ -141,6 +147,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             <Link v-if="parent" :href="`/finance/fleet/${parent.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ parent.name }}</Link>
             <Link v-else-if="flotilla" :href="`/finance/flotillas/${flotilla.id}`" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> {{ flotilla.name }}</Link>
             <Link v-else href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
+            <button v-if="!isAsset" type="button" class="fin-btn fin-btn-quiet" @click="refinanceForm = { open: true, refinance: null }"><IconRefresh :size="16" /> Refinance</button>
             <button v-if="holding.has_escrow" type="button" class="fin-btn fin-btn-quiet" @click="editingEscrow = true"><IconHistory :size="16" /> Escrow history</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="removeHolding"><IconTrash :size="16" /> Remove</button>
@@ -170,7 +177,12 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     :tone="holding.credit_utilization > 30 ? 'bad' : 'neutral'"
                 />
                 <StatTile
-                    label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
+                    v-if="!isAsset && holding.payoff" label="Paid off" :value="holding.payoff.on ? asMonth(holding.payoff.on) : 'Never'"
+                    :hint="holding.payoff.on ? `At today's payment, with ${money(holding.payoff.interest)} more in interest` : 'The payment does not cover its interest'"
+                    :tone="holding.payoff.on ? 'neutral' : 'bad'"
+                />
+                <StatTile
+                    v-else label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
                     :hint="summary.cash_yield !== null && flows.length ? `${percent(summary.cash_yield)} cash yield a year` : 'From the income and costs below'"
                     :tone="summary.monthly_net >= 0 ? 'good' : 'bad'"
                 />
@@ -288,6 +300,8 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 </div>
             </Card>
 
+            <LoanHistory v-if="history.length" :history="history" @edit-refinance="(entry) => refinanceForm = { open: true, refinance: entry }" @edit-escrow="editingEscrow = true" />
+
             <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>
                     <template #actions>
@@ -309,6 +323,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             </div>
         </div>
 
+        <RefinanceForm v-if="!isAsset" :open="refinanceForm.open" :loan="holding" :refinance="refinanceForm.refinance" @close="refinanceForm.open = false" />
         <EscrowForm :open="editingEscrow" :loan="holding" @close="editingEscrow = false" />
         <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" :flotilla="flotilla" @close="editing = false" />
         <HoldingForm :open="addingChild" :parent="holding" @close="addingChild = false" />

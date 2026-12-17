@@ -52,9 +52,6 @@ use App\Models\User;
  */
 class MonthGlanceBoard
 {
-    /** Assets no money is paid into or out of day to day. */
-    private const NOT_CASH_TYPES = ['real_estate', 'vehicle', 'business'];
-
     public function __construct(
         private Fleet $fleet,
         private TaxBoard $taxes,
@@ -137,7 +134,7 @@ class MonthGlanceBoard
 
         // Accounts money can land in: not a house, a car or a business.
         $leafAccounts = $this->fleet->leaves($holdings)->where('side', 'asset')
-            ->reject(fn (Holding $holding): bool => in_array($holding->type, self::NOT_CASH_TYPES, true))->values();
+            ->reject(fn (Holding $holding): bool => ! $holding->holds_cash)->values();
         $selected = collect($profile->glance_account_ids ?? [])->intersect($leafAccounts->pluck('id'))->values();
         // With nothing chosen yet, the cash accounts.
         $selected = $selected->isEmpty() ? $leafAccounts->where('type', 'cash')->pluck('id')->values() : $selected;

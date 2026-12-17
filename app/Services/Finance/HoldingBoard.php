@@ -12,12 +12,16 @@ use App\Models\User;
  */
 class HoldingBoard
 {
+    public function __construct(
+        private LoanHistory $history,
+    ) {}
+
     /**
      * @return array<string, mixed>
      */
     public function for(User $user, Holding $holding): array
     {
-        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.positions', 'securedDebts.children.positions']);
+        $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'refinances.account', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.positions', 'securedDebts.children.positions']);
         $holding->loadExists('paycheckLines as set_by_payroll');
 
         // As Fleet::holdings() does: each account inside is handed its parent
@@ -45,6 +49,8 @@ class HoldingBoard
             // The paycheck lines paid into it, which set its contribution.
             'payroll' => $holding->paycheckLines()->with('flow.paycheckLines')->get()
                 ->map(fn (PaycheckLine $line): array => [...$line->props, 'job' => $line->flow->name])->values(),
+            // What has changed about a loan, newest first.
+            'history' => $holding->is_asset ? [] : $this->history->for($holding),
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
             'secured_debts' => $holding->securedDebts->map->props->values(),
             'summary' => [

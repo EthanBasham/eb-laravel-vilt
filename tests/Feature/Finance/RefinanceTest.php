@@ -158,11 +158,11 @@ it('records a refinance and makes its new terms the loan\'s own', function () {
     $this->actingAs($user)->post(route('finance.refinances.store', $loan), [
         'closed_on' => '2026-04-10', 'first_payment_on' => '2026-06-01',
         'old_rate' => 7, 'old_payment' => 1700, 'payoff_amount' => 200000,
-        'new_amount' => 220000, 'new_rate' => 6.25, 'new_payment' => 1600, 'term_months' => 360,
+        'new_amount' => 220000, 'new_rate' => 6.25, 'new_payment' => 1600, 'new_balance' => 219500, 'term_months' => 360,
         'cash_out' => 20000, 'cash_out_rental_percent' => null, 'loan_costs' => 2500,
     ])->assertRedirect()->assertSessionHasNoErrors();
 
-    expect($loan->refresh())->annual_rate->toEqual(6.25)->monthly_contribution->toEqual(1600)
+    expect($loan->refresh())->annual_rate->toEqual(6.25)->monthly_contribution->toEqual(1600)->balance->toEqual(219500)
         ->and($loan->refinances()->sole())->new_amount->toEqual(220000)->cash_out_rental_percent->toEqual(100);
 });
 
@@ -172,10 +172,10 @@ it('leaves the loan\'s terms alone when an earlier refinance is recorded', funct
     $this->actingAs($user)->post(route('finance.refinances.store', $loan), [
         'closed_on' => '2024-04-10', 'first_payment_on' => '2024-06-01',
         'old_rate' => 15, 'old_payment' => 150, 'payoff_amount' => 12000, 'new_amount' => 12000,
-        'new_rate' => 1, 'new_payment' => 1,
+        'new_rate' => 1, 'new_payment' => 1, 'new_balance' => 1,
     ])->assertSessionHasNoErrors();
 
-    expect($loan->refresh())->annual_rate->toEqual(6)->monthly_contribution->toEqual(120)
+    expect($loan->refresh())->annual_rate->toEqual(6)->monthly_contribution->toEqual(120)->balance->toEqual(24000)
         ->and($loan->refinances()->count())->toBe(2);
 });
 
@@ -209,7 +209,7 @@ it('refuses another user\'s loan, account or refinance, and anything not a loan'
     expect(Refinance::query()->count())->toBe(1);
 });
 
-it('edits and removes a refinance, keeping the loan as it is today', function () {
+it('edits a refinance, and puts the loan back as it was when its latest is removed', function () {
     ['user' => $user, 'loan' => $loan, 'refinance' => $refinance] = refinancedRental();
 
     $this->actingAs($user)->patch(route('finance.refinances.update', $refinance), [
@@ -222,7 +222,8 @@ it('edits and removes a refinance, keeping the loan as it is today', function ()
     $this->actingAs($user)->delete(route('finance.refinances.destroy', $refinance))->assertRedirect();
 
     expect(Refinance::query()->count())->toBe(0)
-        ->and($loan->refresh()->monthly_contribution)->toEqual(120);
+        // $12,000 at 12% paid $120, its interest alone, ever since.
+        ->and($loan->refresh())->annual_rate->toEqual(12)->monthly_contribution->toEqual(120)->balance->toEqual(12000);
 });
 
 it('lists each loan\'s refinances on its flotilla with the terms each brought in', function () {
@@ -230,9 +231,32 @@ it('lists each loan\'s refinances on its flotilla with the terms each brought in
 
     $this->actingAs($user)->get(route('finance.flotillas.show', $flotilla))
         ->assertInertia(fn ($page) => $page
-            ->where('refinances.0.loan_name', 'Radiant mortgage')
-            ->where('refinances.0.new_rate', 6)
-            ->where('refinances.0.new_payment', 120)
-            ->where('refinances.0.is_latest', true)
-            ->where('accounts.0.name', 'Rental savings'));
+            ->where('history.0.kind', 'refinance')
+            ->where('history.0.loan_name', 'Radiant mortgage')
+            ->where('history.0.new_rate', 6)
+            ->where('history.0.new_payment', 120)
+            ->where('history.0.is_latest', true)
+            // Cash can be taken into the checking account, not the house.
+            ->where('accounts', fn ($accounts) => $accounts->where('holds_cash', true)->pluck('name')->all() === ['Rental savings']));
 });
+
+it('leaves the loan as it is when an earlier refinance is removed', function () {
+    ['user' => $user, 'loan' => $loan] = refinancedRental();
+    $earlier = Refinance::factory()->of($loan)->create(['closed_on' => '2024-04-10', 'first_payment_on' => '2024-06-01', 'old_rate' => 15, 'old_payment' => 150, 'payoff_amount' => 9000]);
+
+    $this->actingAs($user)->delete(route('finance.refinances.destroy', $earlier))->assertRedirect();
+
+    expect($loan->refresh())->annual_rate->toEqual(6)->monthly_contribution->toEqual(120)->balance->toEqual(24000);
+});
+
+it('says when a loan is paid off at today\'s payment, or that it never is', function (float $payment, ?array $payoff) {
+    $user = User::factory()->create();
+    $loan = Holding::factory()->liability()->create(['user_id' => $user->id, 'balance' => 12000, 'annual_rate' => 12, 'monthly_contribution' => $payment]);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $loan))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('holding.payoff', fn ($value) => collect($value)->get('on') === ($payoff['on'] ?? null) && ($value === null) === ($payoff === null)));
+})->with([
+    'paid off in a month' => [12120.0, ['on' => '2026-11-01']],
+    'interest only' => [120.0, ['on' => null]],
+    'nothing paid' => [0.0, null],
+]);

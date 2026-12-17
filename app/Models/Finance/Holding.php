@@ -12,6 +12,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
+use App\Services\Finance\Amortization;
 use Carbon\CarbonInterface;
 use Database\Factories\Finance\HoldingFactory;
 
@@ -32,8 +33,10 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read bool $is_compound
  * @property-read float $contribution
  * @property-read bool $has_escrow
+ * @property-read bool $holds_cash
  * @property-read float $escrow
  * @property-read float $payment
+ * @property-read array{on: string|null, interest: float}|null $payoff
  * @property-read string $full_name
  * @property-read bool $is_asset
  * @property-read float $value
@@ -56,6 +59,9 @@ class Holding extends OwnedModel
     use HasFactory;
 
     protected $table = 'fin_holdings';
+
+    /** The assets money is not paid into or out of. */
+    private const NOT_CASH_TYPES = ['real_estate', 'vehicle', 'business'];
 
     /**
      * The columns a holding's name is read from: a query that selects only
@@ -357,6 +363,12 @@ class Holding extends OwnedModel
         return $previous !== null && $month->lt($previous->first_payment_month) ? 0.0 : $this->contribution;
     }
 
+    /** Whether money can be paid into it or out of it: an asset that is not a house, a car or a business. */
+    protected function holdsCash(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->is_asset && ! in_array($this->type, self::NOT_CASH_TYPES, true));
+    }
+
     /** Whether its type of loan is paid with escrow: a mortgage. */
     protected function hasEscrow(): Attribute
     {
@@ -376,6 +388,27 @@ class Holding extends OwnedModel
     protected function payment(): Attribute
     {
         return Attribute::get(fn (): float => $this->contribution + $this->escrow);
+    }
+
+    /**
+     * When a debt is paid off at today's payment, and the interest it costs
+     * from here. `on` is null when the payment never clears it; null itself
+     * with nothing owed or nothing paid.
+     */
+    protected function payoff(): Attribute
+    {
+        return Attribute::get(function (): ?array {
+            if ($this->is_asset || $this->value <= 0 || $this->contribution <= 0) {
+                return null;
+            }
+
+            $schedule = Amortization::schedule($this->value, $this->annual_rate, $this->contribution);
+
+            return [
+                'on' => $schedule['paid_off'] ? now()->startOfMonth()->addMonths($schedule['months'])->toDateString() : null,
+                'interest' => $schedule['total_interest'],
+            ];
+        });
     }
 
     /**
@@ -788,6 +821,7 @@ class Holding extends OwnedModel
             'escrow_entries' => $this->escrowEntries(),
             // What is paid a month in all: principal, interest and escrow.
             'payment' => round($this->payment, 2),
+            'payoff' => $this->payoff,
             // Its contribution is what paycheck lines pay into it, kept in
             // step by them rather than typed (Fleet::holdings() asks).
             'set_by_payroll' => (bool) ($this->set_by_payroll ?? false),

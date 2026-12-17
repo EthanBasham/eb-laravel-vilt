@@ -61,8 +61,8 @@ class Refinance extends OwnedModel
 
     /**
      * Records a refinance of a loan, or saves changes to one. When it is the
-     * loan's latest, the new rate and payment given become the loan's own:
-     * they are its terms today. An earlier one's new terms are the next
+     * loan's latest, the new rate and payment given become the loan's own,
+     * and the balance given what is owed today: they are its terms today. An earlier one's new terms are the next
      * one's old terms, so nothing else is written for it.
      *
      * The new loan's escrow, when given, runs from its first payment, with
@@ -71,9 +71,9 @@ class Refinance extends OwnedModel
      *
      * @param  array<string, mixed>  $attributes
      */
-    public static function record(Holding $loan, array $attributes, ?float $newRate, ?float $newPayment, ?self $refinance = null, ?float $newEscrow = null): self
+    public static function record(Holding $loan, array $attributes, ?float $newRate, ?float $newPayment, ?self $refinance = null, ?float $newEscrow = null, ?float $newBalance = null): self
     {
-        return DB::transaction(function () use ($loan, $attributes, $newRate, $newPayment, $refinance, $newEscrow): self {
+        return DB::transaction(function () use ($loan, $attributes, $newRate, $newPayment, $refinance, $newEscrow, $newBalance): self {
             $refinance ??= new self(['user_id' => $loan->user_id, 'holding_id' => $loan->id]);
             // What it set the last time it was saved, in case its dates moved.
             $wasSet = $refinance->exists ? $refinance->escrowMonths() : [];
@@ -83,6 +83,10 @@ class Refinance extends OwnedModel
 
             if ($isLatest && $newRate !== null && $newPayment !== null) {
                 $loan->update(['annual_rate' => $newRate, 'monthly_contribution' => $newPayment]);
+            }
+
+            if ($isLatest && $newBalance !== null) {
+                $loan->update(['balance' => $newBalance]);
             }
 
             if ($isLatest && $newEscrow !== null && $loan->has_escrow) {
@@ -103,6 +107,40 @@ class Refinance extends OwnedModel
     }
 
     /**
+     * Removes the refinance as if it had not been done. When it is the
+     * loan's latest, the loan goes back to what it was: the old rate and
+     * payment, and what was paid off, less the old payments since. Its
+     * escrow goes back too, unless the new loan's is the first recorded.
+     */
+    public function undo(): void
+    {
+        DB::transaction(function (): void {
+            $loan = $this->holding;
+
+            if (! $loan->refinances()->where('closed_on', '>', $this->closed_on)->exists()) {
+                $balance = $this->payoff_amount;
+                $monthlyRate = $this->old_rate / 100 / 12;
+                $months = (int) $this->closed_on->copy()->startOfMonth()->diffInMonths(now()->startOfMonth());
+
+                for ($month = 0; $month < $months; $month++) {
+                    $balance = max(0.0, $balance * (1 + $monthlyRate) - $this->old_payment);
+                }
+
+                $loan->update(['annual_rate' => $this->old_rate, 'monthly_contribution' => $this->old_payment, 'balance' => round($balance, 2)]);
+
+                [$gapFrom, $paidFrom] = $this->escrowMonths();
+                $entries = $loan->escrowEntries();
+
+                if (collect($entries)->contains(fn (array $entry): bool => $entry['from'] === null || $entry['from'] < $gapFrom)) {
+                    $loan->saveEscrow(array_values(array_filter($entries, fn (array $entry): bool => ! in_array($entry['from'], [$gapFrom, $paidFrom], true))));
+                }
+            }
+
+            $this->delete();
+        });
+    }
+
+    /**
      * The month the old loan's escrow stops and the one the new loan's
      * starts ("Y-m"): the one after closing, which still pays the old loan,
      * and the first payment's. The same month when none is skipped.
@@ -112,7 +150,7 @@ class Refinance extends OwnedModel
      *
      * @return array{0: string, 1: string}
      */
-    private function escrowMonths(): array
+    public function escrowMonths(): array
     {
         $stops = $this->closed_on->copy()->startOfMonth()->addMonth()->format('Y-m');
 
