@@ -168,12 +168,12 @@ it('plans each flow in the month at what lands in it', function () {
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertOk()
         ->assertInertia(fn ($page) => $page
-            ->component('MonthGlance')
-            ->where('month', '2026-10')
-            ->has('income', 1)
-            ->where('totals.planned_income', 5000)
-            ->where('totals.planned_expenses', 2500)
-            ->where('totals.planned_net', 2500));
+            ->component('Glance')
+            ->where('month_glance.month', '2026-10')
+            ->has('month_glance.income', 1)
+            ->where('month_glance.totals.planned_income', 5000)
+            ->where('month_glance.totals.planned_expenses', 2500)
+            ->where('month_glance.totals.planned_net', 2500));
 });
 
 it('lists the month\'s expenses needs first, then wants, the largest of each first', function () {
@@ -185,10 +185,10 @@ it('lists the month\'s expenses needs first, then wants, the largest of each fir
 
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->where('expenses.0.name', 'Rent')
-            ->where('expenses.1.name', 'Insurance')
-            ->where('expenses.2.name', 'Travel')
-            ->where('expenses.3.name', 'Cinema'));
+            ->where('month_glance.expenses.0.name', 'Rent')
+            ->where('month_glance.expenses.1.name', 'Insurance')
+            ->where('month_glance.expenses.2.name', 'Travel')
+            ->where('month_glance.expenses.3.name', 'Cinema'));
 });
 
 it('refuses a month that is not one', function () {
@@ -209,9 +209,9 @@ it('records an actual, overwrites it, and reports the difference', function () {
     // Overspent by 50, and for an expense that is bad news: negative.
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->where('expenses.0.actual', 450)
-            ->where('expenses.0.variance', -50)
-            ->where('totals.tracked', 1));
+            ->where('month_glance.expenses.0.actual', 450)
+            ->where('month_glance.expenses.0.variance', -50)
+            ->where('month_glance.totals.tracked', 1));
 });
 
 /**
@@ -306,7 +306,7 @@ it('plans a later year\'s month of an inflation-adjusted flow at the profile\'s 
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 1000, 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
 
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2028, 'month' => 10]))
-        ->assertInertia(fn ($page) => $page->where('totals.planned_expenses', 1102.5));
+        ->assertInertia(fn ($page) => $page->where('month_glance.totals.planned_expenses', 1102.5));
 });
 
 it('plans a month in a later year at the amount the flow has grown to', function () {

@@ -45,7 +45,7 @@ it('records an exact expense\'s planned amount as this month\'s actual, and no m
     expect(recordedMonths(Flow::query()->onlyOwnedBy($user)->sole()))->toBe(['2026-10' => 2000.0]);
 
     $this->get(route('finance.glance.month', ['year' => 2026, 'month' => 11]))
-        ->assertInertia(fn ($page) => $page->where('expenses.0.actual', null));
+        ->assertInertia(fn ($page) => $page->where('month_glance.expenses.0.actual', null));
 });
 
 it('fills each month that has passed since an exact expense was last looked at', function () {
@@ -55,7 +55,7 @@ it('fills each month that has passed since an exact expense was last looked at',
     $this->travelTo('2026-12-15 09:00:00');
 
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 12]))
-        ->assertInertia(fn ($page) => $page->where('expenses.0.actual', 2000));
+        ->assertInertia(fn ($page) => $page->where('month_glance.expenses.0.actual', 2000));
 
     expect(recordedMonths($flow))->toBe(['2026-10' => 2000.0, '2026-11' => 2000.0, '2026-12' => 2000.0]);
 });

@@ -263,7 +263,7 @@ const save = () => {
                 </Field>
             </div>
 
-            <Field v-if="isLiability" label="Payment due on day" hint="Of each month. Puts the payment on its day on the Month at a Glance calendar; blank spreads it over the month." :error="form.errors.payment_day">
+            <Field v-if="isLiability" label="Payment due on day" hint="Of each month. Puts the payment on its day on the At a glance calendar; blank spreads it over the month." :error="form.errors.payment_day">
                 <input v-model.number="form.payment_day" type="number" min="1" max="31" step="1" placeholder="—">
             </Field>
 

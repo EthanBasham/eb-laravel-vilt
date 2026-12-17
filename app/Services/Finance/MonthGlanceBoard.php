@@ -146,8 +146,6 @@ class MonthGlanceBoard
             'month' => $month->format('Y-m'),
             'year' => $month->year,
             'label' => $month->format('F Y'),
-            'previous' => ['year' => $month->copy()->subMonth()->year, 'month' => $month->copy()->subMonth()->month],
-            'next' => ['year' => $month->copy()->addMonth()->year, 'month' => $month->copy()->addMonth()->month],
             'is_current' => $month->isSameMonth(now()),
             'today' => today()->toDateString(),
             'income' => $income->values()->all(),

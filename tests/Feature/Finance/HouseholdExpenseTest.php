@@ -169,12 +169,12 @@ it('lists a household expense\'s items among the month\'s expenses, with their a
 
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->has('expenses', 3)
-            ->where('expenses.0.name', 'Groceries')
-            ->where('expenses.0.variance', -100)
+            ->has('month_glance.expenses', 3)
+            ->where('month_glance.expenses.0.name', 'Groceries')
+            ->where('month_glance.expenses.0.variance', -100)
             // Every dollar once: the two items and the subscription.
-            ->where('totals.planned_expenses', 1120)
-            ->where('totals.rows', 3));
+            ->where('month_glance.totals.planned_expenses', 1120)
+            ->where('month_glance.totals.rows', 3));
 });
 
 it('adds an item inside a household expense, belonging to nothing else', function () {
@@ -281,10 +281,10 @@ it('leaves a figure recorded on the group out of the year\'s actuals once it has
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $household->id, 'month' => '2026-10-01', 'amount' => 2400]);
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $household->children->first()->id, 'month' => '2026-10-01', 'amount' => 700]);
 
-    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->where('months.9.expenses', 800)
-            ->where('months.9.actual_expenses', 700));
+            ->where('year_glance.months.9.expenses', 800)
+            ->where('year_glance.months.9.actual_expenses', 700));
 });
 
 it('counts a change made to an item as a change to the outlook', function () {

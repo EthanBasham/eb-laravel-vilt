@@ -116,7 +116,7 @@ it('measures the overview\'s net worth from the last balance update before this 
 // Year at a glance
 
 it('opens on this year', function () {
-    $this->actingAs(User::factory()->create())->get(route('finance.glance'))->assertRedirect(route('finance.glance.year', 2026));
+    $this->actingAs(User::factory()->create())->get(route('finance.glance'))->assertRedirect(route('finance.glance.month', ['year' => 2026, 'month' => 10]));
 });
 
 it('counts each month\'s income and expenses when they land, beside what was recorded', function () {
@@ -125,24 +125,24 @@ it('counts each month\'s income and expenses when they land, beside what was rec
     Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 1]]);
     Actual::query()->create(['user_id' => $user->id, 'flow_id' => $salary->id, 'month' => '2026-09-01', 'amount' => 3100]);
 
-    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertOk()
         ->assertInertia(fn ($page) => $page
-            ->component('YearGlance')
-            ->has('months', 12)
-            ->where('months.1.expenses', 0)
-            ->where('months.2.expenses', 1200)
-            ->where('months.8.income', 3000)
-            ->where('months.8.actual_income', 3100)
+            ->component('Glance')
+            ->has('year_glance.months', 12)
+            ->where('year_glance.months.1.expenses', 0)
+            ->where('year_glance.months.2.expenses', 1200)
+            ->where('year_glance.months.8.income', 3000)
+            ->where('year_glance.months.8.actual_income', 3100)
             // Nothing recorded against an expense that month.
-            ->where('months.8.actual_expenses', null)
-            ->where('summary.actual_expenses', null)
-            ->where('months.9.actual_income', null)
-            ->where('summary.income', 36000)
-            ->where('summary.expenses', 1200)
-            ->where('summary.actual_income', 3100)
-            ->where('summary.taxes', 0)
-            ->where('summary.net', 34800));
+            ->where('year_glance.months.8.actual_expenses', null)
+            ->where('year_glance.summary.actual_expenses', null)
+            ->where('year_glance.months.9.actual_income', null)
+            ->where('year_glance.summary.income', 36000)
+            ->where('year_glance.summary.expenses', 1200)
+            ->where('year_glance.summary.actual_income', 3100)
+            ->where('year_glance.summary.taxes', 0)
+            ->where('year_glance.summary.net', 34800));
 });
 
 it('draws net worth from each month\'s last balance update, against the projection kept before the year', function () {
@@ -152,19 +152,19 @@ it('draws net worth from each month\'s last balance update, against the projecti
     BalanceUpdate::factory()->for($user)->at('2026-09-02 10:00:00', 9000)->create();
     BalanceUpdate::factory()->for($user)->at('2026-09-28 10:00:00', 9600)->create();
 
-    $this->actingAs($user)->get(route('finance.glance.year', 2026))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
-            ->where('baseline.taken_on', '2025-12-20')
-            ->where('months.0.net_worth_planned', 5500)
-            ->where('months.8.net_worth', 9600)
-            ->where('months.8.net_worth_planned', 9500)
-            ->where('months.8.net_worth_projected', null)
+            ->where('year_glance.baseline.taken_on', '2025-12-20')
+            ->where('year_glance.months.0.net_worth_planned', 5500)
+            ->where('year_glance.months.8.net_worth', 9600)
+            ->where('year_glance.months.8.net_worth_planned', 9500)
+            ->where('year_glance.months.8.net_worth_projected', null)
             // This month on, the ledger from today's 10,000 and 500 a month.
-            ->where('months.9.net_worth_projected', 10500)
-            ->where('months.11.net_worth_projected', 11500)
-            ->where('summary.net_worth_start', 5000)
-            ->where('summary.net_worth_end', 11500)
-            ->where('summary.net_worth_now', 10000));
+            ->where('year_glance.months.9.net_worth_projected', 10500)
+            ->where('year_glance.months.11.net_worth_projected', 11500)
+            ->where('year_glance.summary.net_worth_start', 5000)
+            ->where('year_glance.summary.net_worth_end', 11500)
+            ->where('year_glance.summary.net_worth_now', 10000));
 });
 
 it('lays an outlook beside the plan, and ignores another user\'s', function () {
@@ -175,15 +175,35 @@ it('lays an outlook beside the plan, and ignores another user\'s', function () {
     $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Saving more']);
     OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $checking->id, 'monthly_contribution' => 1000]);
 
-    $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026, 'outlook' => $outlook->id]))
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10, 'outlook' => $outlook->id]))
         ->assertInertia(fn ($page) => $page
-            ->where('compare', ['id' => $outlook->id, 'name' => 'Saving more'])
-            ->where('months.0.compare_income', 1000)
-            ->where('months.11.net_worth_compare', 13000)
-            ->where('months.11.net_worth_projected', 10000));
+            ->where('year_glance.compare', ['id' => $outlook->id, 'name' => 'Saving more'])
+            ->where('year_glance.months.0.compare_income', 1000)
+            ->where('year_glance.months.11.net_worth_compare', 13000)
+            ->where('year_glance.months.11.net_worth_projected', 10000));
 
-    $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026, 'outlook' => Outlook::factory()->create()->id]))
-        ->assertInertia(fn ($page) => $page->where('compare', null)->where('months.0.compare_income', null));
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10, 'outlook' => Outlook::factory()->create()->id]))
+        ->assertInertia(fn ($page) => $page->where('year_glance.compare', null)->where('year_glance.months.0.compare_income', null));
+});
+
+it('opens a year on this month in this year, January in another, keeping the outlook compared', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->get(route('finance.glance.year', 2026))->assertRedirect(route('finance.glance.month', ['year' => 2026, 'month' => 10]));
+    $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2027, 'outlook' => 5]))->assertRedirect(route('finance.glance.month', ['year' => 2027, 'month' => 1, 'outlook' => 5]));
+});
+
+it('reloads only the month when a month tab is chosen', function () {
+    $user = User::factory()->create();
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 1]]);
+
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 3]))
+        ->assertInertia(fn ($page) => $page
+            ->where('year_glance.year', 2026)
+            ->where('month_glance.month', '2026-03')
+            ->reloadOnly('month_glance', fn ($reload) => $reload
+                ->missing('year_glance')
+                ->where('month_glance.totals.planned_expenses', 1200)));
 });
 
 it('refuses a year out of range', function () {
@@ -212,7 +232,7 @@ it('leaves past one-time amounts and ended flows off income & expenses', functio
  */
 function monthPage(User $user, int $year = 2026, int $month = 10): array
 {
-    return test()->actingAs($user)->get(route('finance.glance.month', ['year' => $year, 'month' => $month]))->assertOk()->inertiaProps();
+    return test()->actingAs($user)->get(route('finance.glance.month', ['year' => $year, 'month' => $month]))->assertOk()->inertiaProps()['month_glance'];
 }
 
 it('puts each amount on its day in the calendar and spreads the rest', function () {

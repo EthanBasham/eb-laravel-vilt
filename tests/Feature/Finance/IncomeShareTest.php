@@ -60,7 +60,7 @@ it('saves an expense as a percentage of an income and plans it at that share', f
 
     // Two years on, the rent has risen with the profile's 5% inflation, and the fee with it.
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2028, 'month' => 10]))
-        ->assertInertia(fn ($page) => $page->where('totals.planned_expenses', 176.4));
+        ->assertInertia(fn ($page) => $page->where('month_glance.totals.planned_expenses', 176.4));
 });
 
 it('drops the percentage when the expense is changed back to an amount', function () {

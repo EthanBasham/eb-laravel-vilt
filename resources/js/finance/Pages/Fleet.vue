@@ -158,7 +158,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                         </p>
                     </div>
 
-                    <Link :href="`/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`" class="fin-btn fin-btn-quiet shrink-0 self-start lg:ml-auto" title="The quick balance update is on Month at a Glance">
+                    <Link :href="`/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`" class="fin-btn fin-btn-quiet shrink-0 self-start lg:ml-auto" title="The quick balance update is on At a glance">
                         <IconRefresh :size="16" /> Update balances
                     </Link>
                 </div>

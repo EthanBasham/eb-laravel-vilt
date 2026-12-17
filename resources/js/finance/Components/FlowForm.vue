@@ -253,7 +253,7 @@ const save = () => {
                         <Field label="Percentage" suffix="%" :error="form.errors.percent || form.errors.is_exact">
                             <input v-model.number="form.percent" type="number" min="0.01" max="100" step="0.01" required>
                         </Field>
-                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="Month at a Glance records this amount as each month's actual, from this month on.">
+                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="At a glance records this amount as each month's actual, from this month on.">
                             <input v-model="form.is_exact" type="checkbox">
                             Exact
                         </label>
@@ -281,7 +281,7 @@ const save = () => {
                         <Field :label="amountLabel" prefix="$" :error="form.errors.amount || form.errors.is_exact">
                             <input v-model.number="form.amount" type="number" min="0" step="0.01" required>
                         </Field>
-                        <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="Month at a Glance records this amount as each month's actual, from this month on.">
+                        <label v-if="!isIncome" class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="At a glance records this amount as each month's actual, from this month on.">
                             <input v-model="form.is_exact" type="checkbox">
                             Exact
                         </label>

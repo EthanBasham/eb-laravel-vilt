@@ -382,7 +382,7 @@ it('updates the accounts inside a retirement account, and lists them for the for
     $account = Holding::factory()->inside($plan)->create(['balance' => 1000]);
 
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
-        ->assertInertia(fn ($page) => $page->where("accounts_inside.{$plan->id}.0.id", $account->id));
+        ->assertInertia(fn ($page) => $page->where("month_glance.accounts_inside.{$plan->id}.0.id", $account->id));
 
     $this->actingAs($user)
         ->post(route('finance.balance-updates.store'), ['balances' => [['id' => $account->id, 'balance' => 1800]]])

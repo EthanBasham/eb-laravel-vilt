@@ -54,7 +54,7 @@ function refinancedRental(array $refinance = []): array
  */
 function refinanceMonthPage(User $user, int $month): array
 {
-    return test()->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => $month]))->assertOk()->inertiaProps();
+    return test()->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => $month]))->assertOk()->inertiaProps()['month_glance'];
 }
 
 // The loan's history
@@ -141,7 +141,7 @@ it('lands the cash taken out in its account on closing day, without counting it 
 it('counts the year\'s loan payments month by month', function () {
     ['user' => $user] = refinancedRental(['old_payment' => 150, 'first_payment_on' => '2026-06-01']);
 
-    $page = $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026]))->assertOk()->inertiaProps();
+    $page = $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))->assertOk()->inertiaProps()['year_glance'];
     $expenses = collect($page['months'])->pluck('expenses', 'month');
 
     expect($expenses['2026-04'])->toEqual(150)

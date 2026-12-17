@@ -18,12 +18,11 @@ dataset('pages', [
     'fleet' => ['finance.fleet', 'Fleet'],
     'cashflow' => ['finance.cashflow', 'Cashflow'],
     'outlooks' => ['finance.outlooks', 'Outlooks'],
-    'month at a glance' => ['finance.glance.month', 'MonthGlance', ['year' => 2026, 'month' => 10]],
+    'at a glance' => ['finance.glance.month', 'Glance', ['year' => 2026, 'month' => 10]],
     'household expenses' => ['finance.household', 'Household'],
     'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstate'],
     'retirement' => ['finance.retirement', 'Retirement'],
-    'year at a glance' => ['finance.glance.year', 'YearGlance', ['year' => 2026]],
     'calculators' => ['finance.calculators', 'Calculators'],
     'settings' => ['finance.settings', 'Settings'],
 ]);

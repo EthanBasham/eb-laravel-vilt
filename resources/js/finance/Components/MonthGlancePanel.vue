@@ -1,29 +1,27 @@
 <script setup>
-import { Link, router } from '@inertiajs/vue3';
-import { IconCalendarStats, IconChevronDown, IconChevronLeft, IconChevronRight, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
+import { router } from '@inertiajs/vue3';
+import { IconChevronDown, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
-import ActualInput from '../Components/ActualInput.vue';
-import BalanceUpdateForm from '../Components/BalanceUpdateForm.vue';
-import Card from '../Components/Card.vue';
-import FinShell from '../Components/FinShell.vue';
-import FlowForm from '../Components/FlowForm.vue';
-import LineChart from '../Components/LineChart.vue';
-import NeedWantMark from '../Components/NeedWantMark.vue';
-import StatTile from '../Components/StatTile.vue';
+import ActualInput from './ActualInput.vue';
+import BalanceUpdateForm from './BalanceUpdateForm.vue';
+import Card from './Card.vue';
+import FlowForm from './FlowForm.vue';
+import LineChart from './LineChart.vue';
+import NeedWantMark from './NeedWantMark.vue';
+import StatTile from './StatTile.vue';
 import { asDate, colorOf, money, moneyExact, moneyShort, moneySigned } from '../lib/format';
 
 /**
- * Month at a Glance: the month's income and expenses planned against what
- * was recorded, a calendar of when each lands, the cash on hand in the
- * chosen accounts day by day, and the month's balance updates. Every figure
- * arrives finished from the server.
+ * The month half of the glance page, below the year's card: the month's
+ * income and expenses planned against what was recorded, a calendar of when
+ * each lands, the cash on hand in the chosen accounts day by day, and the
+ * month's balance updates. Every figure arrives finished from the server
+ * (MonthGlanceBoard), as the page's `month_glance`.
  */
 const props = defineProps({
     month: String,
     year: Number,
     label: String,
-    previous: Object,
-    next: Object,
     is_current: Boolean,
     today: String,
     income: Array,
@@ -38,8 +36,6 @@ const props = defineProps({
     accounts_inside: [Object, Array],
     holdings: Array,
 });
-
-const monthHref = (target) => `/finance/glance/${target.year}/${target.month}`;
 
 // The calendar, a week to a row from Sunday, the days before the 1st blank.
 const weeks = computed(() => {
@@ -103,17 +99,11 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
 </script>
 
 <template>
-    <FinShell title="Month at a glance">
-        <template #title-aside>
-            <Link :href="monthHref(previous)" class="fin-btn fin-btn-quiet printing:hidden" aria-label="Previous month"><IconChevronLeft :size="16" /></Link>
-            <span class="min-w-36 text-center text-sm font-semibold text-fin-black">{{ label }}</span>
-            <Link :href="monthHref(next)" class="fin-btn fin-btn-quiet printing:hidden" aria-label="Next month"><IconChevronRight :size="16" /></Link>
-        </template>
-
-        <template #actions>
-            <Link :href="`/finance/glance/${year}`" class="fin-btn fin-btn-quiet"><IconCalendarStats :size="16" /> {{ year }}</Link>
+    <section class="flex flex-col gap-5" :aria-label="label">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-lg font-semibold text-fin-black">{{ label }}</h2>
             <button type="button" class="fin-btn fin-btn-primary" @click="updating = !updating"><IconRefresh :size="16" /> Quick balance update</button>
-        </template>
+        </div>
 
         <div class="flex flex-col gap-5">
             <BalanceUpdateForm v-if="updating" :sides="balance_sides" :accounts-inside="accounts_inside" @close="updating = false" />
@@ -302,5 +292,5 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
             :frequency="form.flow ? null : 'once'" :starts-on="form.flow ? null : oneOffDate"
             @close="form.open = false"
         />
-    </FinShell>
+    </section>
 </template>

@@ -6,7 +6,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 | --- | --- |
 | app/Services/Wargaming/Blueprint*.php, resources/js/wot/Components/Blueprint*.vue, resources/js/wot/Components/Grinding/Blueprint*.vue, resources/js/wot/Pages/Grinding.vue | .ai/rules/blueprints.md |
 | app/Models/WotBookmark.php, app/Http/Controllers/Wot/BookmarkController.php, app/Http/Requests/Wot/SaveBookmarksRequest.php, config/wotbookmarks.php, resources/js/wot/Components/Bookmark*.vue | .ai/rules/components.md |
-| app/Http/Controllers/Finance/** | .ai/rules/controllers-finance.md |
+| app/Http/Controllers/Finance/**, app/Http/Controllers/Finance/GlanceController.php | .ai/rules/controllers-finance.md |
 | app/Models/Wot{Article,Event}.php,app/Http/Controllers/Wot/NewsController.php,app/Http/Controllers/Wot/CalendarController.php,app/Services/WotNews/CalendarBoard.php | .ai/rules/controllers-wot.md |
 | app/Http/Controllers/** | .ai/rules/controllers.md |
 | app/Models/Wot*Crew*.php, app/Services/Wargaming/Crew*.php, app/Http/Controllers/Wot/CrewController.php, resources/js/wot/Pages/Crews.vue, resources/js/wot/Components/Crew*.vue, resources/js/wot/Components/Crews/**, app/Models/Wot*.php | .ai/rules/crews.md |
