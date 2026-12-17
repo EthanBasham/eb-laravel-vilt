@@ -89,6 +89,14 @@ const edit = (flow) => { form.value = { open: true, flow, direction: flow.direct
 const updating = ref(false);
 const opened = ref(null);
 
+// Only a one-off is removed from here: a recurring flow would go from every
+// month, so that is done on Income & expenses.
+const removeOneOff = (flow) => {
+    if (window.confirm(`Remove ${flow.name}?`)) {
+        router.delete(`/finance/flows/${flow.id}`, { preserveScroll: true });
+    }
+};
+
 const removeUpdate = (update) => {
     if (window.confirm(`Remove the balance update of ${asDate(update.taken_at)}? The balances themselves stay as they are.`)) {
         router.delete(`/finance/glance/balance-updates/${update.id}`, { preserveScroll: true });
@@ -247,8 +255,9 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         <span v-else class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
                                     </td>
                                     <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
-                                    <td class="px-3 py-2.5 text-right">
+                                    <td class="whitespace-nowrap px-3 py-2.5 text-right">
                                         <button v-if="row.flow" type="button" class="fin-icon-btn" :aria-label="`Edit ${row.name}`" @click="edit(row.flow)"><IconPencil :size="16" /></button>
+                                        <button v-if="row.flow?.frequency === 'once'" type="button" class="fin-icon-btn" :aria-label="`Remove ${row.name}`" @click="removeOneOff(row.flow)"><IconTrash :size="16" /></button>
                                     </td>
                                 </tr>
                             </tbody>

@@ -235,6 +235,17 @@ function monthPage(User $user, int $year = 2026, int $month = 10): array
     return test()->actingAs($user)->get(route('finance.glance.month', ['year' => $year, 'month' => $month]))->assertOk()->inertiaProps()['month_glance'];
 }
 
+it('removes a one-off from the month along with what was recorded against it', function () {
+    $user = User::factory()->create();
+    $bonus = Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Bonus', 'amount' => 500, 'frequency' => 'once', 'starts_on' => '2026-10-03', 'taxation' => null]);
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $bonus->id, 'month' => '2026-10-01', 'amount' => 480]);
+
+    $this->actingAs($user)->delete(route('finance.flows.destroy', $bonus))->assertRedirect();
+
+    expect(monthPage($user)['income'])->toBe([])
+        ->and(Actual::query()->count())->toBe(0);
+});
+
 it('puts each amount on its day in the calendar and spreads the rest', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Pay', 'amount' => 2000, 'frequency' => 'semimonthly', 'schedule' => ['days' => [1, 15]], 'taxation' => null]);
