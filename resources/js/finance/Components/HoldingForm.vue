@@ -25,7 +25,8 @@ const props = defineProps({
     // that is already inside it. It narrows the type list to what the parent
     // can hold, and is sent back as `parent_id`.
     parent: { type: Object, default: null },
-    // The armada a new holding starts in — set when adding from an armada's page.
+    // The armada a new holding starts in — set when adding from an armada's
+    // page. Elsewhere it starts in the default armada, if there is one.
     armadaId: { type: Number, default: null },
     // The flotilla it is in or is being added to, as { id, name, kind }. It
     // narrows the types to the kind's, and takes the place of "secured
@@ -131,7 +132,7 @@ watch(() => props.open, (open) => {
     form.reset();
     form.type = firstTypeOn(props.side);
     form.parent_id = props.parent?.id ?? null;
-    form.armada_id = props.armadaId;
+    form.armada_id = props.armadaId ?? armadas.value.find((armada) => armada.is_default)?.id ?? null;
     form.flotilla_id = props.flotilla?.id ?? null;
     form.annual_rate = types.value[form.type].rate;
     fillRetirementFacts();

@@ -34,7 +34,8 @@ class ArmadaController extends Controller
 
     public function store(SaveArmadaRequest $request): RedirectResponse
     {
-        $armada = Armada::query()->create([...$request->validated(), 'user_id' => $request->user()->id]);
+        $armada = new Armada(['user_id' => $request->user()->id]);
+        $armada->revise($request->validated());
 
         // Straight into it: an armada is made in order to be filled.
         return to_route('finance.armadas.show', $armada)->with('success', "{$armada->name} launched. Add what belongs in it.");
@@ -44,7 +45,7 @@ class ArmadaController extends Controller
     {
         abort_unless($armada->isOwnedBy($request->user()), 404);
 
-        $armada->update($request->validated());
+        $armada->revise($request->validated());
 
         return back(fallback: route('finance.armadas'))->with('success', "{$armada->name} updated.");
     }

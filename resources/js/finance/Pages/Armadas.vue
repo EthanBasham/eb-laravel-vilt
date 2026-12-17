@@ -83,6 +83,7 @@ const assign = () => {
             <div class="grid items-start gap-5 lg:grid-cols-2 2xl:grid-cols-3">
                 <Card v-for="armada in armadas" :key="armada.id" :title="armada.name" :subtitle="armada.description ?? ''">
                     <template #actions>
+                        <span v-if="armada.is_default" class="rounded-full bg-fin-green-100 px-2 py-0.5 text-[11px] text-fin-green-700" title="New holdings, flotillas, income and expenses start here.">Default</span>
                         <Link :href="`/finance/armadas/${armada.id}`" class="fin-btn fin-btn-quiet">Open</Link>
                     </template>
 

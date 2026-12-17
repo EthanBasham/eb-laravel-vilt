@@ -3,7 +3,7 @@
 namespace App\Http\Requests\Finance;
 
 /**
- * An armada, created or renamed.
+ * An armada, created or edited: its name, description and whether it is the default.
  */
 class SaveArmadaRequest extends FinanceRequest
 {
@@ -17,6 +17,7 @@ class SaveArmadaRequest extends FinanceRequest
         return [
             'name' => ['required', 'string', 'max:80'],
             'description' => ['nullable', 'string', 'max:255'],
+            'is_default' => ['sometimes', 'boolean'],
         ];
     }
 }

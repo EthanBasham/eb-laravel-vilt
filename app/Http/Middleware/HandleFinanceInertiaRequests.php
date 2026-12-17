@@ -64,7 +64,7 @@ class HandleFinanceInertiaRequests extends Middleware
              * a balance of its own — and their incomes. Closures, so a partial reload
              * that does not ask for them does not pay for them.
              */
-            'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values() : [],
+            'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'is_default'])->values() : [],
             'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side])->values() : [],
             // The incomes an expense can be a percentage of.

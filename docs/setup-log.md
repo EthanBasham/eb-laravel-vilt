@@ -6093,3 +6093,16 @@ this is phase 1 + Year).
   not the monthly run rate — an exact yearly bill is recorded whole in its month. `plannedFor()`
   remains the run rate behind `current_monthly_amount`.
 - GuestFleet maps the profile's glance accounts and tax-payment account after copying holdings.
+
+## 2026-12-17 — A default armada; one-off income starts as contract work
+
+- `fin_armadas.is_default` (migration `2026_12_17_002307`). At most one per user:
+  `Armada::revise()` saves the armada and, if it is now the default, clears the flag on the
+  user's others in the same transaction. The store and update actions both go through it.
+  The shared `armadas` prop carries `is_default`.
+- FlowForm, HoldingForm and FlotillaForm start a new row in the default armada. An armada
+  page's own `armadaId` still wins, and a child account, an item or a flow hung off a holding
+  still follows its owner on the server, whatever the form sends. The Armada form has the
+  checkbox, and the Armadas page marks the default with a badge.
+- Month at a Glance's "One-off" income opens on the `contract` category, whose config
+  taxation is `self_employed`, so both come from the category. Expenses are unchanged.

@@ -103,6 +103,33 @@ it('renames an armada', function () {
     expect($armada->fresh()->name)->toBe('Business');
 });
 
+it('keeps one default armada, taking it from the old one and leaving other users\' alone', function () {
+    $user = User::factory()->create();
+    $old = Armada::factory()->create(['user_id' => $user->id, 'is_default' => true]);
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+    $theirs = Armada::factory()->create(['is_default' => true]);
+
+    $this->actingAs($user)->patch(route('finance.armadas.update', $armada), ['name' => 'Foundational', 'is_default' => true])->assertRedirect();
+
+    expect($armada->fresh()->is_default)->toBeTrue()
+        ->and($old->fresh()->is_default)->toBeFalse()
+        ->and($theirs->fresh()->is_default)->toBeTrue();
+
+    $this->actingAs($user)->post(route('finance.armadas.store'), ['name' => 'Business', 'is_default' => true]);
+
+    expect(Armada::query()->where('user_id', $user->id)->where('is_default', true)->pluck('name')->all())->toBe(['Business']);
+});
+
+it('tells the forms which armada is the default', function () {
+    $user = User::factory()->create();
+    $armada = Armada::factory()->create(['user_id' => $user->id, 'is_default' => true]);
+
+    $this->actingAs($user)->get(route('finance.armadas'))
+        ->assertInertia(fn ($page) => $page
+            ->where('armadas.0.is_default', true)
+            ->where('armadas.0.id', $armada->id));
+});
+
 it('leaves what was in a disbanded armada in the fleet, unassigned', function () {
     $user = User::factory()->create();
     $armada = Armada::factory()->create(['user_id' => $user->id]);

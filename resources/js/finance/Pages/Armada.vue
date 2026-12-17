@@ -33,7 +33,7 @@ const props = defineProps({
     holdings: Array,
 });
 
-const renaming = ref(false);
+const editing = ref(false);
 const addingHolding = ref(null);
 const flowForm = ref({ open: false, flow: null, direction: 'income' });
 
@@ -89,7 +89,7 @@ const last = computed(() => props.projection[props.projection.length - 1]);
     <FinShell :title="armada.name" :subtitle="armada.description || 'An armada: holdings, and the income and expenses that come with them.'">
         <template #actions>
             <Link href="/finance/armadas" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> All armadas</Link>
-            <button type="button" class="fin-btn fin-btn-quiet" @click="renaming = true"><IconPencil :size="16" /> Rename</button>
+            <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="disband"><IconTrash :size="16" /> Disband</button>
         </template>
 
@@ -186,7 +186,7 @@ const last = computed(() => props.projection[props.projection.length - 1]);
             </p>
         </div>
 
-        <ArmadaForm :open="renaming" :armada="armada" @close="renaming = false" />
+        <ArmadaForm :open="editing" :armada="armada" @close="editing = false" />
         <HoldingForm :open="addingHolding !== null" :side="addingHolding ?? 'asset'" :assets="assets" :armada-id="armada.id" @close="addingHolding = null" />
         <FlowForm :open="flowForm.open" :flow="flowForm.flow" :direction="flowForm.direction" :holdings="holdings" :armada-id="armada.id" @close="flowForm.open = false" />
     </FinShell>

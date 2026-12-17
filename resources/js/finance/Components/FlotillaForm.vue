@@ -54,6 +54,8 @@ watch(() => props.open, (open) => {
 
     form.reset();
     form.kind = props.kind;
+    // A new flotilla starts in the default armada, if there is one.
+    form.armada_id = armadas.value.find((armada) => armada.is_default)?.id ?? null;
     form.asset.annual_rate = types.value[assetType.value].rate;
     form.loan.type = kindConfig.value.loan_types[0];
     form.loan.annual_rate = types.value[form.loan.type].rate;

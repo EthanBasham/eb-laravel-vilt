@@ -26,7 +26,8 @@ const props = defineProps({
     // any category that cannot itself hold items, and follows the flow it
     // sits in for its armada and the account it is paid from.
     parent: { type: Object, default: null },
-    // The armada a new flow starts in — set when adding from an armada's page.
+    // The armada a new flow starts in — set when adding from an armada's
+    // page. Elsewhere it starts in the default armada, if there is one.
     armadaId: { type: Number, default: null },
     // The category a new flow starts on, when the page knows which it wants.
     category: { type: String, default: null },
@@ -152,7 +153,7 @@ watch(() => props.open, (open) => {
     costKind.value = 'amount';
     form.direction = props.parent ? 'expense' : props.direction;
     form.holding_id = props.holdingId;
-    form.armada_id = props.armadaId;
+    form.armada_id = props.armadaId ?? armadas.value.find((armada) => armada.is_default)?.id ?? null;
     form.parent_id = props.parent?.id ?? null;
     form.category = props.category ?? firstCategory();
     if (isItemized.value) form.name = categories.value[form.category].label;
