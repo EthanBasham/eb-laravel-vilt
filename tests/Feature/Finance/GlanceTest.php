@@ -186,25 +186,6 @@ it('lays an outlook beside the plan, and ignores another user\'s', function () {
         ->assertInertia(fn ($page) => $page->where('compare', null)->where('months.0.compare_income', null));
 });
 
-it('lists the year\'s dates: tax deadlines, one-time amounts, yearly bills and what ends', function () {
-    $user = User::factory()->create();
-    $bonus = Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Bonus', 'amount' => 5000, 'frequency' => 'once', 'starts_on' => '2026-03-10']);
-    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 6]]);
-    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Gym', 'amount' => 40, 'ends_on' => '2026-08-31']);
-
-    $this->actingAs($user)->get(route('finance.glance.year', 2026))
-        ->assertInertia(fn ($page) => $page->where('dates', fn ($dates) => collect($dates)->map(fn ($date) => [$date['on'], $date['kind'], $date['title']])->all() === [
-            ['2026-01-15', 'tax', 'Estimated tax, Q4 2025'],
-            ['2026-03-10', 'once', 'Bonus'],
-            ['2026-04-15', 'tax', 'Estimated tax, Q1 2026'],
-            ['2026-04-15', 'filing', 'Tax return due for 2025'],
-            ['2026-06-01', 'annual', 'Insurance'],
-            ['2026-06-15', 'tax', 'Estimated tax, Q2 2026'],
-            ['2026-08-31', 'ends', 'Gym'],
-            ['2026-09-15', 'tax', 'Estimated tax, Q3 2026'],
-        ] && collect($dates)->firstWhere('title', 'Bonus')['flow']['id'] === $bonus->id));
-});
-
 it('refuses a year out of range', function () {
     $this->actingAs(User::factory()->create())->get(route('finance.glance.year', 1200))->assertNotFound();
 });

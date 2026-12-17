@@ -10,21 +10,18 @@ use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
-use App\Models\Finance\Refinance;
 use App\Models\User;
 
 /**
  * Year at a Glance: one calendar year month by month — what comes in and
- * goes out, where net worth is heading, and the dates that matter — with
- * what has actually happened beside the plan, and optionally an outlook's
+ * goes out, and where net worth is heading — with what has actually happened beside the plan, and optionally an outlook's
  * figures beside both.
  *
  * - Income and expenses are when each flow lands (Flow::occurrencesIn), so
  *   an annual bill counts in its month; a flotilla's loan payments are
  *   expenses every month, as Income & expenses counts them, at what each
  *   loan paid that month (a refinance changes it from its first payment).
- *   Cash taken out of a refinance is borrowed, not income: it is listed
- *   among the dates.
+ *   Cash taken out of a refinance is borrowed, not income, so it is left out.
  * - Actual income and expenses are the figures recorded per flow per month.
  * - Actual net worth is the latest balance update in each month. The
  *   projection is FleetLedger's from today on; the "planned" line is the
@@ -38,7 +35,6 @@ class YearGlanceBoard
     public function __construct(
         private Fleet $fleet,
         private OutlookBoard $outlooks,
-        private TaxBoard $taxes,
     ) {}
 
     /**
@@ -139,9 +135,6 @@ class YearGlanceBoard
             ],
             'months' => $rows->values()->all(),
             'baseline' => $baseline ? ['taken_on' => $baseline->taken_at->toDateString()] : null,
-            'dates' => $this->dates($user, $flows, $year, $inflationRate, $retirementYear),
-            // What the flow form offers as "belongs to", for editing a date's flow.
-            'holdings' => $this->fleet->flowOwners($user),
         ];
     }
 
@@ -183,100 +176,5 @@ class YearGlanceBoard
         }
 
         return collect($this->outlooks->totals($this->outlooks->rows($flows, $settings, $profile), $profile))->firstWhere('year', $year);
-    }
-
-    /**
-     * The dates that matter in the year, in order:
-     *
-     * - estimated tax payments due in it (the last quarter of the year
-     *   before falls in January) and the filing deadline;
-     * - one-time income and expenses, which can be edited from here once
-     *   Income & expenses has stopped listing them;
-     * - annual and quarterly flows, in their months (on their day when they
-     *   have one);
-     * - flows that start or end in it.
-     *
-     * @param  Collection<int, Flow>  $flows
-     * @return list<array<string, mixed>>
-     */
-    private function dates(User $user, Collection $flows, int $year, float $inflationRate, int $retirementYear): array
-    {
-        $dates = collect();
-
-        // What each payment comes to is known for this tax year only, from
-        // the Taxes page's schedule; it is asked for only when one falls here.
-        $schedule = in_array($year, [now()->year, now()->year + 1], true)
-            ? collect($this->taxes->for($user)['schedule'])->keyBy('due_on')
-            : collect();
-
-        foreach (config('finance.estimated_tax_due') as $quarter => $due) {
-            $taxYear = $year - $due['year_offset'];
-            $on = Carbon::create($year, $due['month'], $due['day'])->toDateString();
-            $payment = $schedule->get($on);
-
-            $dates->push([
-                'on' => $on,
-                'kind' => 'tax',
-                'title' => "Estimated tax, Q{$quarter} {$taxYear}",
-                'amount' => $payment ? round($payment['federal']['due'] + $payment['state_local']['due'], 2) : null,
-                'direction' => 'expense',
-            ]);
-        }
-
-        $dates->push(['on' => Carbon::create($year, 4, 15)->toDateString(), 'kind' => 'filing', 'title' => 'Tax return due for '.($year - 1)]);
-
-        $refinances = Refinance::query()->onlyOwnedBy($user)->whereYear('closed_on', $year)->with('holding')->get();
-
-        foreach ($refinances as $refinance) {
-            $dates->push([
-                'on' => $refinance->closed_on->toDateString(),
-                'kind' => 'refinance',
-                'title' => $refinance->cash_out > 0 ? "{$refinance->holding->name} refinanced, cash out" : "{$refinance->holding->name} refinanced",
-                'amount' => $refinance->cash_out > 0 ? round($refinance->cash_out, 2) : null,
-                'direction' => 'income',
-            ]);
-        }
-
-        $flat = $flows->flatMap(fn (Flow $flow): Collection => $flow->is_compound ? $flow->children : collect([$flow]));
-
-        foreach ($flat as $flow) {
-            $line = ['direction' => $flow->direction, 'title' => $flow->name, 'flow' => $flow->props];
-
-            if ($flow->frequency === 'once') {
-                $on = $flow->starts_on ?? now();
-
-                if ($on->year === $year) {
-                    $dates->push([...$line, 'on' => $on->toDateString(), 'kind' => 'once', 'amount' => round($flow->amount, 2)]);
-                }
-
-                continue;
-            }
-
-            // An annual flow with no month has no date to show: it is a twelfth a month.
-            if ($flow->frequency === 'quarterly' || ($flow->frequency === 'annual' && isset($flow->schedule['month']))) {
-                foreach (range(1, 12) as $month) {
-                    foreach ($flow->occurrencesIn(Carbon::create($year, $month), $inflationRate, $retirementYear) as $occurrence) {
-                        $dates->push([
-                            ...$line,
-                            'on' => $occurrence['on'] ?? Carbon::create($year, $month)->toDateString(),
-                            // With no day of its own it lands some time in the month.
-                            'is_month' => $occurrence['on'] === null,
-                            'kind' => $flow->frequency,
-                            'amount' => round($occurrence['amount'], 2),
-                        ]);
-                    }
-                }
-            }
-
-            if ($flow->starts_on?->year === $year) {
-                $dates->push([...$line, 'on' => $flow->starts_on->toDateString(), 'kind' => 'starts']);
-            }
-
-            if ($flow->ends_on?->year === $year) {
-                $dates->push([...$line, 'on' => $flow->ends_on->toDateString(), 'kind' => 'ends']);
-            }
-        }
-
-        return $dates->sortBy([['on', 'asc'], ['title', 'asc']])->values()->all();
     }
 }

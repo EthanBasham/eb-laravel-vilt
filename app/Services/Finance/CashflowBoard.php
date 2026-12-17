@@ -21,7 +21,7 @@ use App\Models\User;
  * in no flotilla do not, as before.
  *
  * Only what is still to come is listed: a past one-time amount, or a flow
- * that has ended, is found on Year at a Glance.
+ * that has ended, is edited from a month it landed in on Month at a Glance.
  */
 class CashflowBoard
 {

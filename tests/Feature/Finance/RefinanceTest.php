@@ -138,7 +138,7 @@ it('lands the cash taken out in its account on closing day, without counting it 
         ->and($page['refinances'][0])->toMatchArray(['loan_name' => 'Radiant mortgage', 'cash_out' => 12000.0, 'account_name' => 'Rental savings', 'old_payment' => 120.0, 'new_payment' => 120.0]);
 });
 
-it('counts the year\'s loan payments month by month and dates the refinance', function () {
+it('counts the year\'s loan payments month by month', function () {
     ['user' => $user] = refinancedRental(['old_payment' => 150, 'first_payment_on' => '2026-06-01']);
 
     $page = $this->actingAs($user)->get(route('finance.glance.year', ['year' => 2026]))->assertOk()->inertiaProps();
@@ -146,9 +146,7 @@ it('counts the year\'s loan payments month by month and dates the refinance', fu
 
     expect($expenses['2026-04'])->toEqual(150)
         ->and($expenses['2026-05'])->toEqual(0)
-        ->and($expenses['2026-06'])->toEqual(120)
-        ->and(collect($page['dates'])->firstWhere('kind', 'refinance'))
-        ->toMatchArray(['on' => '2026-04-10', 'title' => 'Radiant mortgage refinanced, cash out', 'amount' => 12000.0]);
+        ->and($expenses['2026-06'])->toEqual(120);
 });
 
 // Recording one

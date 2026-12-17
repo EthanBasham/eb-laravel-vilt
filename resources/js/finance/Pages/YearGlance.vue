@@ -1,19 +1,18 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconCalendarDue, IconChevronLeft, IconChevronRight, IconPencil, IconReceiptTax } from '@tabler/icons-vue';
-import { computed, ref } from 'vue';
+import { IconChevronLeft, IconChevronRight } from '@tabler/icons-vue';
+import { computed } from 'vue';
 import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
-import FlowForm from '../Components/FlowForm.vue';
 import LineChart from '../Components/LineChart.vue';
 import MonthBarsChart from '../Components/MonthBarsChart.vue';
 import StatTile from '../Components/StatTile.vue';
-import { asDate, money, moneyExact, moneySigned, percent } from '../lib/format';
+import { asDate, money, moneySigned, percent } from '../lib/format';
 
 /**
- * Year at a Glance: the year's numbers on top, net worth and cash flow
- * month by month, and the dates that matter. An outlook can be laid over the
- * charts to compare against. Every figure arrives finished from the server.
+ * Year at a Glance: the year's numbers, with net worth and cash flow month
+ * by month beneath them. An outlook can be laid over the charts to compare
+ * against. Every figure arrives finished from the server.
  */
 const props = defineProps({
     year: Number,
@@ -26,8 +25,6 @@ const props = defineProps({
     summary: Object,
     months: Array,
     baseline: Object,
-    dates: Array,
-    holdings: Array,
 });
 
 const labels = computed(() => props.months.map((month) => month.label));
@@ -77,27 +74,6 @@ const cashflowSeries = computed(() => [
 const netWorthChange = computed(() => (props.summary.net_worth_start !== null && props.summary.net_worth_end !== null
     ? props.summary.net_worth_end - props.summary.net_worth_start
     : null));
-
-// The dates, month by month.
-const datesByMonth = computed(() => props.months
-    .map((month) => ({ ...month, dates: props.dates.filter((date) => date.on.startsWith(month.month)) }))
-    .filter((month) => month.dates.length));
-
-const kindLabels = {
-    tax: 'Estimated tax',
-    filing: 'Tax return',
-    once: 'One-time',
-    annual: 'Yearly',
-    quarterly: 'Quarterly',
-    starts: 'Starts',
-    ends: 'Ends',
-    refinance: 'Refinance',
-};
-
-const isPast = (date) => date.on < new Date().toISOString().slice(0, 10);
-
-const form = ref({ open: false, flow: null });
-const edit = (flow) => { form.value = { open: true, flow }; };
 </script>
 
 <template>
@@ -160,35 +136,6 @@ const edit = (flow) => { form.value = { open: true, flow }; };
                     >{{ month.label }}</Link>
                 </nav>
             </Card>
-
-            <Card title="Important dates" :subtitle="`Tax deadlines, yearly and quarterly bills, one-time amounts, and what starts or ends in ${year}.`" flush>
-                <p v-if="!datesByMonth.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">Nothing dated in {{ year }}.</p>
-
-                <div v-for="month in datesByMonth" :key="month.month" class="border-t border-fin-grey-100">
-                    <h3 class="bg-fin-cream-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-fin-grey-500" :class="{ 'text-fin-green-700': month.month === current_month }">
-                        <Link :href="monthHref(month)" class="hover:text-fin-green-600 hover:underline">{{ month.label }}</Link>
-                    </h3>
-                    <ul>
-                        <li v-for="(date, index) in month.dates" :key="`${date.on}-${index}`" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2 text-sm first:border-0" :class="{ 'opacity-60': isPast(date) }">
-                            <span class="w-20 shrink-0 text-xs tabular-nums text-fin-grey-500">{{ date.is_month ? 'In the month' : asDate(date.on, { month: 'short', day: 'numeric' }) }}</span>
-                            <component :is="date.kind === 'tax' || date.kind === 'filing' ? IconReceiptTax : IconCalendarDue" :size="16" class="shrink-0 text-fin-grey-400" aria-hidden="true" />
-                            <span class="min-w-0 flex-1">
-                                <span class="font-medium text-fin-black">{{ date.title }}</span>
-                                <span class="ml-2 whitespace-nowrap rounded-full bg-fin-grey-100 px-2 py-0.5 text-[11px] text-fin-grey-600">{{ kindLabels[date.kind] }}</span>
-                            </span>
-                            <span
-                                v-if="date.amount !== undefined && date.amount !== null"
-                                class="whitespace-nowrap font-medium tabular-nums"
-                                :class="date.direction === 'income' ? 'text-fin-green-600' : 'text-fin-charcoal'"
-                            >{{ date.direction === 'income' ? '+' : '−' }}{{ moneyExact(date.amount) }}</span>
-                            <button v-if="date.flow" type="button" class="fin-icon-btn" :aria-label="`Edit ${date.title}`" @click="edit(date.flow)"><IconPencil :size="16" /></button>
-                            <span v-else class="w-8" />
-                        </li>
-                    </ul>
-                </div>
-            </Card>
         </div>
-
-        <FlowForm :open="form.open" :flow="form.flow" :direction="form.flow?.direction ?? 'expense'" :holdings="holdings" @close="form.open = false" />
     </FinShell>
 </template>
