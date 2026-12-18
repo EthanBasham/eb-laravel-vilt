@@ -36,6 +36,14 @@ use Database\Factories\Finance\FlowFactory;
  * own amount, frequency, rate and dates are ignored. Load `percentOf` before
  * reading amounts across a list — Fleet::flows() does.
  *
+ * An expense can also be a percentage of its holding's value a year instead —
+ * upkeep at 1% of what the house is worth (`follows_value`, with `percent`
+ * the yearly percentage). Its amount is then a twelfth of that, monthly,
+ * worked out from the holding's value on each read, and it rises each year
+ * as the holding is expected to grow. Its stored amount is only kept for when
+ * it stops following. Load `holding` (with its positions and children)
+ * before reading amounts across a list — Fleet::flows() does.
+ *
  * An expense can be charged to a credit card (`card_id`) instead of paid from
  * an account. It then earns cashback: the card's base rate, the rate of one
  * of its bonus categories (`card_reward_id`), or a rate of its own
@@ -68,6 +76,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read ?string $cashback_source
  * @property-read bool $is_income
  * @property-read bool $is_share
+ * @property-read bool $is_value_share
  * @property-read bool $has_paycheck
  * @property-read int $paychecks_a_year
  * @property-read string|null $property_key
@@ -86,7 +95,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -137,6 +146,7 @@ class Flow extends OwnedModel
         return [
             'amount' => 'float',
             'percent' => 'float',
+            'follows_value' => 'boolean',
             'hours_per_week' => 'float',
             'schedule' => 'array',
             'annual_growth_rate' => 'float',
@@ -570,6 +580,10 @@ class Flow extends OwnedModel
      */
     public function growthRateFor(?float $inflationRate): float
     {
+        if ($this->is_value_share) {
+            return $this->holding->expected_rate;
+        }
+
         if ($this->is_inflation_adjusted && $inflationRate !== null) {
             return $inflationRate;
         }
@@ -897,6 +911,30 @@ class Flow extends OwnedModel
         });
     }
 
+    /**
+     * What it costs each time: for a percentage of its holding's value, a
+     * twelfth of that percentage of what the holding is worth today.
+     */
+    protected function amount(): Attribute
+    {
+        return Attribute::get(fn (mixed $value): float => $this->is_value_share
+            ? round($this->holding->value * $this->percent / 100 / 12, 2)
+            : (float) $value);
+    }
+
+    /**
+     * Whether it is a percentage of its holding's value a year rather than
+     * an amount of its own: only an expense, only of an asset.
+     */
+    protected function isValueShare(): Attribute
+    {
+        return Attribute::get(fn (): bool => (bool) $this->follows_value
+            && $this->direction === 'expense'
+            && $this->percent !== null
+            && $this->holding_id !== null
+            && $this->holding?->is_asset === true);
+    }
+
     /** Whether it is a percentage of an income rather than an amount of its own. */
     protected function isShare(): Attribute
     {
@@ -1212,6 +1250,7 @@ class Flow extends OwnedModel
             'amount' => $this->amount,
             'percent_of_id' => $this->percent_of_id,
             'percent' => $this->percent,
+            'follows_value' => $this->is_value_share,
             'percent_of_name' => $this->percentOf?->name,
             'frequency' => $this->frequency,
             'frequency_label' => $this->is_share

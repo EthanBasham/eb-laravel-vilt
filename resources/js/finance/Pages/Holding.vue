@@ -343,6 +343,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
         <FlowForm
             :open="flowForm.open" :flow="flowForm.flow" :direction="flowForm.direction" :holding-id="holding.id"
+            :value-of="holding.type === 'real_estate' ? { name: holding.name, value: holding.value, rate: holding.expected_rate } : null"
             @close="flowForm.open = false"
         />
 

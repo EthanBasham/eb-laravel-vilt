@@ -41,6 +41,10 @@ const props = defineProps({
     // Record a new one-time amount as what its month actually came to — set
     // on Month at a Glance, where it is entered because it happened.
     recordsActual: { type: Boolean, default: false },
+    // The asset a new expense hung off `holdingId` can be a yearly
+    // percentage of, as { name, value, rate } — upkeep at 1% of a house's
+    // worth. Null where it cannot.
+    valueOf: { type: Object, default: null },
 });
 
 const emit = defineEmits(['close']);
@@ -75,6 +79,8 @@ const form = useForm(() => ({
     // An expense that is a percentage of an income instead of an amount.
     percent_of_id: null,
     percent: null,
+    // Or a yearly percentage of the asset it belongs to's value.
+    follows_value: false,
     frequency: 'monthly',
     hours_per_week: null,
     schedule: blankSchedule(),
@@ -105,12 +111,19 @@ const form = useForm(() => ({
 const isItem = computed(() => form.parent_id !== null);
 
 /*
- * What an expense costs: an amount of its own, or a percentage of one of the
- * incomes — a manager's fee on the rent. A percentage follows the income's
- * timing, dates and yearly change, so those fields are not offered with it.
+ * What an expense costs: an amount of its own, a percentage of one of the
+ * incomes — a manager's fee on the rent — or a yearly percentage of the
+ * asset's value, paid monthly — upkeep. A percentage of an income follows
+ * the income's timing, dates and yearly change, and one of a value rises as
+ * the asset grows, so those fields are not offered with either.
  */
 const costKind = ref('amount');
 const isShare = computed(() => form.direction === 'expense' && costKind.value === 'percent');
+const isValueShare = computed(() => form.direction === 'expense' && costKind.value === 'value');
+// Editing one that follows a value keeps the choice, wherever it is edited from.
+const offersValue = computed(() => Boolean(props.valueOf) || Boolean(props.flow?.follows_value));
+const valueMonthly = computed(() => (props.valueOf ? (props.valueOf.value * (Number(form.percent) || 0)) / 100 / 12 : null));
+const maintenancePercent = computed(() => lists.value.real_estate?.maintenance_percent ?? 1);
 const shareOf = computed(() => incomes.value.find((income) => income.id === form.percent_of_id));
 
 /*
@@ -163,7 +176,7 @@ watch(() => props.open, (open) => {
         });
 
         growthMode.value = modeOf(props.flow);
-        costKind.value = props.flow.percent_of_id ? 'percent' : 'amount';
+        costKind.value = props.flow.follows_value ? 'value' : (props.flow.percent_of_id ? 'percent' : 'amount');
         cashbackChoice.value = choiceOf(props.flow);
 
         const saved = props.flow.schedule ?? {};
@@ -285,7 +298,9 @@ const save = () => {
         is_inflation_adjusted: growthMode.value === 'inflation',
         annual_growth_rate: growthMode.value === 'static' ? 0 : data.annual_growth_rate,
         percent_of_id: isShare.value ? data.percent_of_id : null,
-        percent: isShare.value ? data.percent : null,
+        percent: isShare.value || isValueShare.value ? data.percent : null,
+        follows_value: isValueShare.value,
+        ...(isValueShare.value ? { frequency: 'monthly' } : {}),
         card_id: isIncome.value ? null : data.card_id,
         // A bucket has no amount or timing of its own, and an item in one is one-time.
         ...(isBucket.value ? { amount: 0, frequency: 'monthly', taxation: null } : {}),
@@ -336,12 +351,37 @@ const save = () => {
                 Enter one estimate for everything the household spends, or leave it rough and itemise it on the Household expenses page — once it has items, it comes to their sum.
             </p>
 
-            <Field v-if="!isIncome && incomes.length" label="Costs">
-                <select v-model="costKind">
+            <Field v-if="!isIncome && !isItem && (incomes.length || offersValue)" label="Costs">
+                <select v-model="costKind" @change="costKind === 'value' && !form.percent && (form.percent = maintenancePercent)">
                     <option value="amount">A set amount</option>
-                    <option value="percent">A percentage of an income</option>
+                    <option v-if="incomes.length" value="percent">A percentage of an income</option>
+                    <option v-if="offersValue" value="value">A percentage of {{ valueOf?.name ?? 'its value' }}'s value a year</option>
                 </select>
             </Field>
+
+            <template v-if="isValueShare">
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <div>
+                        <Field label="Of its value" suffix="% / yr" :error="form.errors.percent || form.errors.follows_value || form.errors.is_exact">
+                            <input v-model.number="form.percent" type="number" min="0.01" max="100" step="0.01" required>
+                        </Field>
+                        <label class="mt-1.5 flex items-center gap-2 text-xs font-medium text-fin-charcoal" title="At a glance records this amount as each month's actual, from this month on.">
+                            <input v-model="form.is_exact" type="checkbox">
+                            Exact
+                        </label>
+                    </div>
+                    <Field label="Day of the month" hint="A short month uses its last day." :error="scheduleError" class="sm:col-span-2">
+                        <select v-model="form.schedule.day">
+                            <option :value="null">Not set</option>
+                            <option v-for="day in 31" :key="day" :value="day">{{ ordinal(day) }}</option>
+                        </select>
+                    </Field>
+                </div>
+                <p class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
+                    <template v-if="valueMonthly !== null">{{ moneyExact(valueMonthly) }} a month today, on {{ valueOf.name }}'s {{ moneyExact(valueOf.value) }}.</template>
+                    A twelfth each month, rising as {{ valueOf?.name ?? 'the property' }} is expected to grow<template v-if="valueOf?.rate !== undefined"> ({{ valueOf.rate }}% a year)</template>, and following its value when you update it.
+                </p>
+            </template>
 
             <template v-if="isShare">
                 <div class="grid gap-4 sm:grid-cols-3">
@@ -366,7 +406,7 @@ const save = () => {
                 </p>
             </template>
 
-            <template v-else-if="!isBucket">
+            <template v-else-if="!isBucket && !isValueShare">
                 <div class="grid gap-4 sm:grid-cols-3">
                     <Field label="How often" :hint="isInBucket ? 'A bucket holds one-time incomes.' : ''" :error="form.errors.frequency">
                         <select v-model="form.frequency" :disabled="isInBucket">

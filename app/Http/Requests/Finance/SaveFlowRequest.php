@@ -43,7 +43,14 @@ class SaveFlowRequest extends FinanceRequest
                 'prohibited_if:direction,income',
                 $this->owned(Flow::class)->where('direction', 'income'),
             ],
-            'percent' => ['nullable', 'required_with:percent_of_id', 'numeric', 'gt:0', 'max:100'],
+            'percent' => ['nullable', 'required_with:percent_of_id', 'required_if_accepted:follows_value', 'numeric', 'gt:0', 'max:100'],
+            /*
+             * Or a percentage of the asset it belongs to's value a year —
+             * upkeep at 1% of a house's worth. `percent` is then that yearly
+             * percentage, and it is paid monthly. Left out, as older callers
+             * do, it stays as it was.
+             */
+            'follows_value' => ['sometimes', 'boolean', 'declined_if:direction,income', 'prohibits:percent_of_id'],
             'frequency' => ['required', 'string', Rule::in(array_keys(config('finance.frequencies')))],
             'hours_per_week' => ['nullable', 'required_if:frequency,hourly', 'numeric', 'between:0,168'],
             // When in its period it lands. Every key may be sent whatever the
@@ -151,6 +158,11 @@ class SaveFlowRequest extends FinanceRequest
                     }
                 }
 
+                // A share of a value needs an asset of its own to have one.
+                if ($this->boolean('follows_value') && ! $this->filled('parent_id') && ! Holding::query()->whereKey($this->input('holding_id'))->where('side', 'asset')->exists()) {
+                    $validator->errors()->add('follows_value', 'Hang it off the property it is a share of.');
+                }
+
                 // Expenses that are a percentage of this income would be left
                 // a percentage of an expense.
                 if ($editing?->is_income && $this->input('direction') === 'expense' && $editing->shares()->exists()) {
@@ -216,7 +228,8 @@ class SaveFlowRequest extends FinanceRequest
      * given no date is dated today: left undated it would land in whatever
      * year and month it is looked at in, every time.
      *
-     * A percentage is kept only with the income it is a percentage of.
+     * A percentage is kept only with the income it is a percentage of, or
+     * for an expense following its asset's value.
      *
      * Only an expense can be exact. It is recorded from the month it was
      * first marked exact: an edit that keeps it exact keeps that month, and
@@ -231,6 +244,10 @@ class SaveFlowRequest extends FinanceRequest
         $holdingId = $parentId ? null : ($validated['holding_id'] ?? null);
         $editing = $this->route('flow');
         $isExact = $validated['direction'] === 'expense' && ($validated['is_exact'] ?? $editing?->is_exact ?? false);
+        $followsValue = $validated['direction'] === 'expense' && $holdingId !== null && ! isset($validated['percent_of_id'])
+            && ($validated['follows_value'] ?? $editing?->follows_value ?? false);
+        $percent = $validated['percent'] ?? $editing?->percent;
+        $followsValue = $followsValue && $percent !== null;
 
         // A bucket is a name over its items, with no amount or timing of its own.
         if ($validated['direction'] === 'income' && config("finance.flow_categories.income.{$validated['category']}.itemized", false)) {
@@ -245,6 +262,7 @@ class SaveFlowRequest extends FinanceRequest
                 'cashback_rate' => null,
                 'percent_of_id' => null,
                 'percent' => null,
+                'follows_value' => false,
                 'amount' => 0,
                 'frequency' => 'monthly',
                 'hours_per_week' => null,
@@ -268,7 +286,16 @@ class SaveFlowRequest extends FinanceRequest
             'account_id' => $validated['account_id'] ?? null,
             ...$this->cardAttributes($validated),
             'percent_of_id' => $validated['percent_of_id'] ?? null,
-            'percent' => isset($validated['percent_of_id']) ? $validated['percent'] : null,
+            'percent' => isset($validated['percent_of_id']) || $followsValue ? $percent : null,
+            'follows_value' => $followsValue,
+            // A share of a value is paid monthly; its amount today is kept
+            // for when it stops following.
+            ...($followsValue ? [
+                'frequency' => 'monthly',
+                'hours_per_week' => null,
+                'is_inflation_adjusted' => false,
+                'amount' => round((float) Holding::query()->with(['positions', 'children.positions'])->find($holdingId)?->value * $percent / 100 / 12, 2),
+            ] : []),
             'schedule' => $this->schedule($validated['frequency'], $validated['schedule'] ?? []),
             'starts_on' => $validated['starts_on'] ?? ($validated['frequency'] === 'once' ? now()->toDateString() : null),
             'earner' => $this->earner($validated),

@@ -340,6 +340,7 @@ return [
             'taxes' => ['label' => 'Taxes', 'essential' => true],
             'maintenance' => ['label' => 'Maintenance', 'essential' => true],
             'management' => ['label' => 'Management fees', 'essential' => true],
+            'hoa' => ['label' => 'HOA fees', 'essential' => true],
             'contractors' => ['label' => 'Contractors', 'essential' => true],
             'subscriptions' => ['label' => 'Subscriptions', 'essential' => false],
             'entertainment' => ['label' => 'Entertainment', 'essential' => false],

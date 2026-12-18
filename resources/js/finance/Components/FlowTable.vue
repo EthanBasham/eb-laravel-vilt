@@ -130,6 +130,11 @@ const remove = (flow) => {
                         <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ flow.percent }}%</span> of {{ flow.percent_of_name }}</span>
                         <span class="block text-xs text-fin-grey-500">{{ moneyExact(flow.monthly_amount) }} a month</span>
                     </td>
+                    <!-- A share of its property's value rises as the property grows. -->
+                    <td v-else-if="flow.follows_value" class="px-3 py-3 text-fin-grey-600">
+                        <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ flow.percent }}%</span> of {{ flow.holding_name }}'s value a year</span>
+                        <span class="block text-xs text-fin-grey-500">{{ moneyExact(flow.monthly_amount) }} a month</span>
+                    </td>
                     <td v-else class="px-3 py-3 text-fin-grey-600">
                         <span class="whitespace-nowrap">
                             <span class="text-fin-charcoal">{{ moneyExact(flow.amount) }}</span>

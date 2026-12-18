@@ -161,7 +161,7 @@ class Fleet
     public function flows(User $user): Collection
     {
         $flows = Flow::query()->onlyOwnedBy($user)->onlyTopLevel()
-            ->with(['holding.parent', 'account', 'card', 'cardReward', 'children.account', 'children.card', 'children.cardReward', 'children.incomeShifts', 'paycheckLines', 'incomeShifts', 'incomeDeferrals', 'incomeAdjustments'])
+            ->with(['holding.parent', 'holding.positions', 'holding.children', 'account', 'card', 'cardReward', 'children.account', 'children.card', 'children.cardReward', 'children.incomeShifts', 'paycheckLines', 'incomeShifts', 'incomeDeferrals', 'incomeAdjustments'])
             ->inDefaultOrder()->get();
 
         $flows->each(function (Flow $flow): void {
