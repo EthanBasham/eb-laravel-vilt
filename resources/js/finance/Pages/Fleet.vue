@@ -1,6 +1,6 @@
 <script setup>
 import { Link, usePage } from '@inertiajs/vue3';
-import { IconPencil, IconPlus, IconRefresh } from '@tabler/icons-vue';
+import { IconPencil, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
@@ -8,7 +8,7 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import FlotillaForm from '../Components/FlotillaForm.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
-import { money, moneyExact, moneySigned, percent } from '../lib/format';
+import { asDate, money, moneyExact, moneySigned, number, percent, signTone } from '../lib/format';
 
 const props = defineProps({
     assets: Array,
@@ -23,6 +23,11 @@ const props = defineProps({
     // Across every debt with a limit recorded, as { available, limit }; null
     // when none has one.
     credit: Object,
+    // When balances were last updated; how the totals have moved since the
+    // last update before this month (null with none); months of spending
+    // the liquid money covers; the debts' average rate and payments (null
+    // with none owed); and net worth's monthly gain, put in and grown.
+    summary: Object,
 });
 
 // `adding` is the side a new holding starts on, or null when the form is shut.
@@ -119,6 +124,17 @@ const parts = computed(() => [
     { label: 'Equity', value: props.breakdown.equity },
 ]);
 
+// The three totals in the equation, each with its change since the last
+// update. A debt going down is the good news, so its colour is turned round.
+const figures = computed(() => [
+    { key: 'assets', label: 'Total assets', value: props.totals.assets, tone: signTone },
+    { key: 'liabilities', label: 'Liabilities', value: props.totals.liabilities, tone: (change) => signTone(-change) },
+    { key: 'net_worth', label: 'Net worth', value: props.totals.net_worth, tone: signTone, lead: true },
+]);
+
+// This month on At a Glance, where the quick balance update lives.
+const glanceHref = `/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`;
+
 const isEmpty = computed(() => !props.assets.length && !props.liabilities.length && !props.flotillas.length);
 </script>
 
@@ -134,21 +150,17 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
         <div v-else class="flex flex-col gap-5">
             <Card>
                 <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:gap-20">
-                    <div class="flex shrink-0 flex-wrap items-end gap-x-5 gap-y-3">
-                        <div>
-                            <p class="text-xs font-medium text-fin-grey-500">Total assets</p>
-                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-black">{{ money(totals.assets) }}</p>
-                        </div>
-                        <span class="pb-1 text-xl text-fin-grey-400" aria-hidden="true">−</span>
-                        <div>
-                            <p class="text-xs font-medium text-fin-grey-500">Liabilities</p>
-                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-black">{{ money(totals.liabilities) }}</p>
-                        </div>
-                        <span class="pb-1 text-xl text-fin-grey-400" aria-hidden="true">=</span>
-                        <div>
-                            <p class="text-xs font-medium text-fin-grey-500">Net worth</p>
-                            <p class="mt-1 text-2xl font-semibold tracking-tight text-fin-green-600">{{ money(totals.net_worth) }}</p>
-                        </div>
+                    <div class="flex shrink-0 flex-wrap items-start gap-x-5 gap-y-3">
+                        <template v-for="(figure, index) in figures" :key="figure.key">
+                            <span v-if="index" class="pt-5 text-xl text-fin-grey-400" aria-hidden="true">{{ index === 1 ? '−' : '=' }}</span>
+                            <div>
+                                <p class="text-xs font-medium text-fin-grey-500">{{ figure.label }}</p>
+                                <p class="mt-1 text-2xl font-semibold tracking-tight" :class="figure.lead ? 'text-fin-green-600' : 'text-fin-black'">{{ money(figure.value) }}</p>
+                                <p v-if="summary.since" class="mt-0.5 text-xs" :class="summary.since[figure.key] ? figure.tone(summary.since[figure.key]) : 'text-fin-grey-500'">
+                                    {{ moneySigned(summary.since[figure.key]) }} <span class="text-fin-grey-500">since {{ asDate(summary.since.taken_on, { month: 'short', day: 'numeric' }) }}</span>
+                                </p>
+                            </div>
+                        </template>
                     </div>
 
                     <div class="w-full min-w-0 max-w-[500px]">
@@ -157,11 +169,46 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                             Less {{ money(breakdown.unsecured_debt) }} of unsecured debt, which belongs to none of these.
                         </p>
                     </div>
-
-                    <Link :href="`/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`" class="fin-btn fin-btn-quiet shrink-0 self-start lg:ml-auto" title="The quick balance update is on At a glance">
-                        <IconRefresh :size="16" /> Update balances
-                    </Link>
                 </div>
+
+                <dl class="mt-6 grid gap-x-8 gap-y-5 border-t border-fin-grey-100 pt-5 sm:grid-cols-2 xl:grid-cols-4">
+                    <div>
+                        <dt class="text-xs font-medium text-fin-grey-500">Cash runway</dt>
+                        <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">
+                            {{ summary.runway.months === null ? '—' : `${number(summary.runway.months)} months` }}
+                        </dd>
+                        <dd class="mt-0.5 text-xs text-fin-grey-500">
+                            <template v-if="summary.runway.months === null">No spending recorded to measure against</template>
+                            <template v-else>{{ money(summary.runway.liquid) }} liquid against {{ money(summary.runway.expenses) }}/mo of spending</template>
+                        </dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-xs font-medium text-fin-grey-500">Debt</dt>
+                        <template v-if="summary.debt">
+                            <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">{{ percent(summary.debt.average_rate) }} <span class="text-sm font-medium text-fin-grey-500">average APR</span></dd>
+                            <dd class="mt-0.5 text-xs text-fin-grey-500">{{ money(summary.debt.payments) }}/mo in payments</dd>
+                        </template>
+                        <dd v-else class="mt-1 text-lg font-semibold tracking-tight text-fin-green-600">Debt-free</dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-xs font-medium text-fin-grey-500">Added by you</dt>
+                        <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">{{ money(summary.momentum.controlled) }}<span class="text-sm font-medium text-fin-grey-500">/mo</span></dd>
+                        <dd class="mt-0.5 text-xs text-fin-grey-500">{{ money(summary.momentum.contributed) }} saved + {{ money(summary.momentum.principal) }} of debt paid down</dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-xs font-medium text-fin-grey-500">Market growth</dt>
+                        <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">≈ {{ money(summary.momentum.growth) }}<span class="text-sm font-medium text-fin-grey-500">/mo</span></dd>
+                        <dd class="mt-0.5 text-xs text-fin-grey-500">Each asset at its expected rate; market accounts at {{ percent(summary.momentum.market_rate, 1) }}</dd>
+                    </div>
+                </dl>
+
+                <p class="mt-5 text-xs text-fin-grey-500">
+                    {{ summary.updated_on ? `Balances last updated ${asDate(summary.updated_on)}.` : 'No balance updates recorded yet.' }}
+                    <Link :href="glanceHref" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>
+                </p>
             </Card>
 
             <Card

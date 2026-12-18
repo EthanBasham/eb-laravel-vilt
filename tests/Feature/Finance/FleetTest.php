@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Position;
@@ -463,4 +464,52 @@ it('refuses a market return out of range', function () {
         'birth_date' => null, 'filing_status' => 'single', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 2.5, 'market_return_rate' => 45,
         'state_deduction' => 0, 'state_brackets' => [], 'local_deduction' => 0, 'local_brackets' => [],
     ])->assertSessionHasErrors('market_return_rate');
+});
+
+it('sums up the balance sheet: change since the last update, cash runway, debt and monthly momentum', function () {
+    $user = User::factory()->create();
+    Holding::factory()->for($user)->ofType('savings')->create(['balance' => 12000, 'annual_rate' => 0, 'monthly_contribution' => 500]);
+    Holding::factory()->for($user)->ofType('brokerage')->create(['balance' => 120000, 'annual_rate' => 3, 'follows_market' => true]);
+    Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 1000, 'annual_rate' => 24, 'monthly_contribution' => 100]);
+    Holding::factory()->for($user)->liability('mortgage')->create(['balance' => 200000, 'annual_rate' => 6, 'monthly_contribution' => 1500]);
+    Flow::factory()->for($user)->create(['amount' => 400]);
+    // The baseline is the last update before this month; one made this month only dates the balances.
+    BalanceUpdate::factory()->for($user)->create(['taken_at' => now()->subMonthNoOverflow()->setDay(15), 'assets' => 130000, 'liabilities' => 202000, 'net_worth' => -72000]);
+    BalanceUpdate::factory()->for($user)->create(['taken_at' => now()->subMonthsNoOverflow(2), 'assets' => 1, 'liabilities' => 1, 'net_worth' => 0]);
+    BalanceUpdate::factory()->for($user)->create(['taken_at' => now()->startOfMonth()]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.updated_on', now()->startOfMonth()->toDateString())
+            ->where('summary.since', [
+                'taken_on' => now()->subMonthNoOverflow()->setDay(15)->toDateString(),
+                'assets' => 2000,
+                'liabilities' => -1000,
+                'net_worth' => 3000,
+            ])
+            // $400 of expenses plus $1,600 of loan payments.
+            ->where('summary.runway', ['liquid' => 12000, 'expenses' => 2000, 'months' => 6])
+            // (1,000 × 24% + 200,000 × 6%) / 201,000.
+            ->where('summary.debt', ['average_rate' => 6.09, 'payments' => 1600])
+            // Principal is each payment less a month's interest: 100 − 20 and 1,500 − 1,000.
+            // The brokerage grows at the market's 8%, not its own 3%: 120,000 × (1.08^(1/12) − 1).
+            ->where('summary.momentum', [
+                'contributed' => 500,
+                'principal' => 580,
+                'controlled' => 1080,
+                'growth' => 772.08,
+                'market_rate' => 8,
+            ]));
+});
+
+it('leaves out what it cannot measure: no updates, no debt, no spending', function () {
+    $user = User::factory()->create();
+    Holding::factory()->for($user)->ofType('savings')->create(['balance' => 5000]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.updated_on', null)
+            ->where('summary.since', null)
+            ->where('summary.runway.months', null)
+            ->where('summary.debt', null));
 });

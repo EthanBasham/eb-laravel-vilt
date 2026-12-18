@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveHoldingRequest;
 use App\Models\Finance\Holding;
-use App\Services\Finance\Fleet;
+use App\Services\Finance\FleetBoard;
 use App\Services\Finance\HoldingBoard;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,20 +17,9 @@ use Inertia\Response;
  */
 class FleetController extends Controller
 {
-    public function index(Request $request, Fleet $fleet): Response
+    public function index(Request $request, FleetBoard $board): Response
     {
-        $holdings = $fleet->holdings($request->user());
-        // A flotilla's holdings are listed with it, not on their own.
-        $standalone = $holdings->whereNull('flotilla_id');
-
-        return Inertia::render('Fleet', [
-            'assets' => $standalone->where('side', 'asset')->map->props->values(),
-            'liabilities' => $standalone->where('side', 'liability')->map->props->values(),
-            'flotillas' => $fleet->flotillas($request->user(), $holdings, $fleet->flows($request->user()))->map->props->values(),
-            'totals' => $fleet->totals($holdings),
-            'breakdown' => $fleet->netWorthBreakdown($holdings),
-            'credit' => $fleet->credit($holdings),
-        ]);
+        return Inertia::render('Fleet', $board->for($request->user()));
     }
 
     public function show(Request $request, Holding $holding, HoldingBoard $board): Response
