@@ -85,6 +85,16 @@ it('summarises the fleet on the overview', function () {
             ->where('insights.2.title', '$120 a month in high-rate interest'));
 });
 
+it('counts runway on the liquid money the Fleet page counts', function () {
+    $user = User::factory()->create();
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0]);
+    Holding::factory()->ofType('other_asset')->create(['user_id' => $user->id, 'balance' => 5000, 'annual_rate' => 0, 'is_liquid' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'amount' => 5000]);
+
+    $this->actingAs($user)->get(route('finance.overview'))
+        ->assertInertia(fn ($page) => $page->where('insights.0.title', '3.0 months of runway'));
+});
+
 // Projector
 
 it('projects only the investable accounts, across three outlooks', function () {

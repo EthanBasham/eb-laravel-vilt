@@ -93,7 +93,8 @@ class OverviewBoard
     {
         $insights = [];
 
-        $liquid = (float) $holdings->whereIn('type', ['cash', 'savings'])->sum->value;
+        // Liquid as the Fleet page's breakdown and runway count it.
+        $liquid = $this->fleet->netWorthBreakdown($holdings)['liquid'];
 
         if ($cashflow['expenses'] > 0) {
             $months = $liquid / $cashflow['expenses'];
