@@ -3,9 +3,11 @@
 use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\IncomeShift;
 use App\Models\Finance\Profile;
 use App\Models\User;
 use App\Services\Finance\Fleet;
+use App\Services\Finance\TaxCalculator;
 
 beforeEach(fn () => test()->travelTo('2026-10-15 09:00:00'));
 
@@ -138,4 +140,15 @@ it('lands a bucket item in its bucket\'s account on Month at a Glance when it na
     $balances = collect($cash['series'])->pluck('balance', 'date');
 
     expect($balances['2026-11-07'])->toEqual(1000)->and($balances['2026-11-08'])->toEqual(1600);
+});
+
+it('moves the tax on an item\'s pay when the item is shifted', function () {
+    ['user' => $user, 'bucket' => $bucket] = preachingBucket();
+    $item = gig($user, '2026-11-08', 5000, ['parent_id' => $bucket->id, 'taxation' => 'self_employed']);
+    IncomeShift::factory()->of($item)->create(['from_year' => 2026, 'to_year' => 2027, 'amount' => 5000]);
+
+    $fleet = app(Fleet::class);
+
+    expect(TaxCalculator::yearAmounts($fleet->flowLeaves($fleet->flows($user)), 2026)['amounts']['self_employed'])->toEqual(0.0)
+        ->and(TaxCalculator::yearAmounts($fleet->flowLeaves($fleet->flows($user)), 2027)['amounts']['self_employed'])->toEqualWithDelta(5000, 0.01);
 });
