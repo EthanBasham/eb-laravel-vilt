@@ -4,6 +4,7 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Carbon;
 use App\Models\Finance\Flow;
+use App\Models\Finance\IncomeAdjustment;
 use App\Models\Finance\IncomeDeferral;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -11,7 +12,8 @@ use App\Models\User;
 /**
  * A recurring income's page: when it lands in a year, month by month, with
  * what its deferrals hold back and when that is paid; the year's total as it
- * lands beside the run rate; the next payment; and the deferrals themselves.
+ * lands beside the run rate; the next payment; the deferrals themselves; and
+ * its changes in pay, with how far the lasting ones have moved it.
  */
 class IncomeBoard
 {
@@ -59,12 +61,44 @@ class IncomeBoard
                 'run_rate' => round($income->current_monthly_amount * 12, 2),
                 'next' => $this->nextLanding($income, $inflationRate, $retirementYear),
             ],
+            'adjustments' => $income->incomeAdjustments->map(fn (IncomeAdjustment $adjustment): array => $adjustment->props)->values()->all(),
+            'history' => $this->history($income),
             'deferrals' => $income->incomeDeferrals->map(fn (IncomeDeferral $deferral): array => [
                 ...$deferral->setRelation('flow', $income)->props,
                 'held' => round(array_sum($held[$deferral->id]), 2),
             ])->values()->all(),
             // What it can belong to, for editing it here.
             'holdings' => $this->fleet->flowOwners($user),
+        ];
+    }
+
+    /**
+     * How far the lasting changes in effect have moved its pay: from what it
+     * paid before the first to what it pays today, in all and a year.
+     * Null with none.
+     *
+     * @return array{since: string, from: float, to: float, change_percent: float, yearly_percent: float|null, count: int}|null
+     */
+    private function history(Flow $income): ?array
+    {
+        $applied = $income->incomeAdjustments->filter(fn (IncomeAdjustment $adjustment): bool => ! $adjustment->is_temporary && $adjustment->applied_at !== null);
+
+        if ($applied->isEmpty()) {
+            return null;
+        }
+
+        $first = $applied->sortBy('starts_on')->first();
+        $total = $applied->reduce(fn (float $product, IncomeAdjustment $adjustment): float => $product * $adjustment->ratio, 1.0);
+        $years = $first->starts_on->floatDiffInYears(today());
+
+        return [
+            'since' => $first->starts_on->toDateString(),
+            'from' => round($income->amount / $total, 2),
+            'to' => $income->amount,
+            'change_percent' => round(($total - 1) * 100, 2),
+            // Over less than a year, a yearly rate says more than happened.
+            'yearly_percent' => $years >= 1 ? round(($total ** (1 / $years) - 1) * 100, 2) : null,
+            'count' => $applied->count(),
         ];
     }
 

@@ -7,6 +7,7 @@ paths:
   - app/Models/Finance/Flotilla.php
   - 'app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php'
   - app/Models/Finance/Profile.php
+  - 'app/Models/Finance/{Flow,IncomeAdjustment}.php'
 ---
 
 # Models Finance
@@ -67,3 +68,6 @@ Since 2026-12-18 an IncomeDeferral (fin_income_deferrals: flow_id, from_month, t
 
 ## An item inherits the outer flow's card only when it names no account
 Since 2026-12-18 a household item can be paid from an account of its own (FlowForm's item "Paid from": same as the parent / an account / a card). Flow::charged_card_id is card_id, else the parent's card only while the item's account_id is null, so an item naming checking under a card-charged household leaves checking and earns nothing. SaveFlowRequest (cardAttributes, card_reward_id check) applies the same rule. Keep all three in step.
+
+## Income adjustments scale landings; the income's amount stays what it pays today
+Since 2026-12-18 an IncomeAdjustment (fin_income_adjustments: starts_on, ends_on null = lasting, previous_amount, amount, applied_at) records a raise/rent increase/temporary cut on a recurring income. It is a ratio (amount / previous_amount) applied per landing in Flow::scheduledIn() (spread pay on the month's 1st) and per month in amountInYear(), so Glance, deferrals, the Taxes estimate and outlooks follow; plannedFor/current_monthly_amount (run rate) ignore it on purpose. A lasting change that has started is folded into fin_flows.amount (applied_at set): payments before it are amount × previous/new. A future one scales from its day and is folded in by Fleet::flows() → applyDueAdjustments() once due. Write only through IncomeAdjustment::saveFor() (takes back what the old version set first); deleting never changes the amount. Fleet::flows eager-loads incomeAdjustments; GuestFleet copies them scaled.

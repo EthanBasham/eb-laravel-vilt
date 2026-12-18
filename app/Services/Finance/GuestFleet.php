@@ -58,6 +58,7 @@ class GuestFleet
             $this->copyPaycheckLines($source, $guest, $flows, $holdings);
             $this->copyIncomeShifts($source, $guest, $flows);
             $this->copyIncomeDeferrals($source, $guest, $flows);
+            $this->copyIncomeAdjustments($source, $guest, $flows);
             $this->copyTransfers($source, $guest, $holdings);
             $this->copyLoanRecords($source, $guest, $holdings);
 
@@ -333,6 +334,25 @@ class GuestFleet
     {
         foreach ($this->rowsOf('fin_income_deferrals', 'user_id', [$source->id]) as $row) {
             $this->insert('fin_income_deferrals', [...$row, 'user_id' => $guest->id, 'flow_id' => $flows[$row['flow_id']], 'notes' => null]);
+        }
+    }
+
+    /**
+     * Pay before and after scaled, so each change keeps its share.
+     *
+     * @param  array<int, int>  $flows
+     */
+    private function copyIncomeAdjustments(User $source, User $guest, array $flows): void
+    {
+        foreach ($this->rowsOf('fin_income_adjustments', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_income_adjustments', [
+                ...$row,
+                'user_id' => $guest->id,
+                'flow_id' => $flows[$row['flow_id']],
+                'previous_amount' => $this->money($row['previous_amount']),
+                'amount' => $this->money($row['amount']),
+                'notes' => null,
+            ]);
         }
     }
 

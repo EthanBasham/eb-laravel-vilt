@@ -161,11 +161,15 @@ class Fleet
     public function flows(User $user): Collection
     {
         $flows = Flow::query()->onlyOwnedBy($user)->onlyTopLevel()
-            ->with(['holding.parent', 'account', 'card', 'cardReward', 'children.account', 'children.card', 'children.cardReward', 'paycheckLines', 'incomeShifts', 'incomeDeferrals'])
+            ->with(['holding.parent', 'account', 'card', 'cardReward', 'children.account', 'children.card', 'children.cardReward', 'paycheckLines', 'incomeShifts', 'incomeDeferrals', 'incomeAdjustments'])
             ->inDefaultOrder()->get();
 
         $flows->each(function (Flow $flow): void {
             $flow->setRelation('parent', null);
+
+            // A raise recorded ahead of its day becomes the income's amount
+            // once the day comes.
+            $flow->applyDueAdjustments();
 
             $flow->children->each(fn (Flow $item) => $item
                 ->setRelation('parent', $flow)

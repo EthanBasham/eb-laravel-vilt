@@ -164,6 +164,8 @@ class Flow extends OwnedModel
      *
      * Pay a deferral holds in one year and pays in another (IncomeDeferral)
      * leaves the first and is added to the second, at the flow's own growth.
+     * An income's adjustments (IncomeAdjustment) scale each month they touch,
+     * read on its first day.
      *
      * `$growthRate` stands in for the flow's own rate when an outlook has
      * given it a different one. Without one, the flow grows at its own rate,
@@ -216,6 +218,7 @@ class Flow extends OwnedModel
         };
 
         $monthsActive = max(0, $lastMonth - $firstMonth + 1);
+        $adjustedMonths = $this->adjustedMonthsIn($year, $firstMonth, $lastMonth);
         $growth = 1 + ($growthRate ?? $this->growthRateFor($inflationRate)) / 100;
 
         if ($restart !== null && $year > $restart['year']) {
@@ -224,7 +227,7 @@ class Flow extends OwnedModel
 
         $yearsOut = $this->yearsOfGrowth($year);
 
-        return $this->annual_amount * $growth ** $yearsOut * $monthsActive / 12 + $deferred;
+        return $this->annual_amount * $growth ** $yearsOut * $adjustedMonths / 12 + $deferred;
     }
 
     /**
@@ -281,8 +284,9 @@ class Flow extends OwnedModel
      * start and end dates, and earned income with no end date stops at
      * `$retirementYear`, as amountInYear() stops it.
      *
-     * An income's deferrals (IncomeDeferral) hold back every payment landing
-     * in their months, and pay the lot on their `paid_on` instead.
+     * An income's adjustments (IncomeAdjustment) scale each payment on the
+     * day it lands. Its deferrals (IncomeDeferral) hold back every payment
+     * landing in their months, and pay the lot on their `paid_on` instead.
      *
      * @return list<array{on: string|null, amount: float}>
      */
@@ -323,12 +327,33 @@ class Flow extends OwnedModel
     }
 
     /**
-     * When it lands in a month by its schedule alone, before any deferral
-     * holds a payment back: see occurrencesIn().
+     * When it lands in a month by its schedule, each payment as its
+     * adjustments make it on its day (pay spread over the month, on the
+     * month's first), before any deferral holds a payment back: see
+     * occurrencesIn().
      *
      * @return list<array{on: string|null, amount: float}>
      */
     private function scheduledIn(CarbonInterface $month, ?float $inflationRate, ?int $retirementYear): array
+    {
+        $landings = $this->landingsBySchedule($month, $inflationRate, $retirementYear);
+
+        if ($this->adjustments()->isEmpty()) {
+            return $landings;
+        }
+
+        $first = Carbon::instance($month)->startOfMonth()->toDateString();
+
+        return array_map(fn (array $landing): array => [...$landing, 'amount' => $landing['amount'] * $this->adjustmentFactorOn($landing['on'] ?? $first)], $landings);
+    }
+
+    /**
+     * When it lands in a month by its schedule alone, at the income's own
+     * amount: see scheduledIn().
+     *
+     * @return list<array{on: string|null, amount: float}>
+     */
+    private function landingsBySchedule(CarbonInterface $month, ?float $inflationRate, ?int $retirementYear): array
     {
         $start = Carbon::instance($month)->startOfMonth();
         $end = $start->copy()->endOfMonth();
@@ -427,6 +452,65 @@ class Flow extends OwnedModel
         }
 
         return $this->incomeDeferrals;
+    }
+
+    /**
+     * The changes in what it pays: a recurring income's, read from the
+     * relation (Fleet::flows() loads it). Nothing for anything else.
+     *
+     * @return Collection<int, IncomeAdjustment>
+     */
+    private function adjustments(): Collection
+    {
+        if (! $this->is_income || $this->frequency === 'once' || (! $this->exists && ! $this->relationLoaded('incomeAdjustments'))) {
+            return collect();
+        }
+
+        return $this->incomeAdjustments;
+    }
+
+    /**
+     * What a payment on a day ("Y-m-d") is, as a share of its own amount:
+     * every adjustment's share, together. 1 with none.
+     */
+    public function adjustmentFactorOn(string $on): float
+    {
+        return $this->adjustments()->reduce(fn (float $factor, IncomeAdjustment $adjustment): float => $factor * $adjustment->factorOn($on), 1.0);
+    }
+
+    /**
+     * Its active months in a year, each counted at its adjustments' share on
+     * its first day: plainly the months, with no adjustments.
+     */
+    private function adjustedMonthsIn(int $year, int $firstMonth, int $lastMonth): float
+    {
+        if ($firstMonth > $lastMonth) {
+            return 0.0;
+        }
+
+        if ($this->adjustments()->isEmpty()) {
+            return (float) ($lastMonth - $firstMonth + 1);
+        }
+
+        $months = 0.0;
+
+        foreach (range($firstMonth, $lastMonth) as $month) {
+            $months += $this->adjustmentFactorOn(sprintf('%04d-%02d-01', $year, $month));
+        }
+
+        return $months;
+    }
+
+    /**
+     * Folds the lasting changes that have taken effect since they were
+     * recorded into its amount, in the order they took effect, so its amount
+     * stays what it pays today.
+     */
+    public function applyDueAdjustments(): void
+    {
+        $due = $this->adjustments()->filter(fn (IncomeAdjustment $adjustment): bool => ! $adjustment->is_temporary && $adjustment->applied_at === null && ! $adjustment->starts_on->isAfter(today()));
+
+        $due->sortBy('starts_on')->each(fn (IncomeAdjustment $adjustment) => $adjustment->setRelation('flow', $this)->applyIfDue());
     }
 
     /** What a deferral holds back of its pay: every payment in its months. */
@@ -1255,6 +1339,12 @@ class Flow extends OwnedModel
     public function incomeDeferrals(): HasMany
     {
         return $this->hasMany(IncomeDeferral::class)->orderBy('from_month');
+    }
+
+    /** @return HasMany<IncomeAdjustment, $this> */
+    public function incomeAdjustments(): HasMany
+    {
+        return $this->hasMany(IncomeAdjustment::class)->orderBy('starts_on');
     }
 
     /** @return HasMany<PaycheckLine, $this> */

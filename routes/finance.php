@@ -15,6 +15,7 @@ use App\Http\Controllers\Finance\FlowController;
 use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
+use App\Http\Controllers\Finance\IncomeAdjustmentController;
 use App\Http\Controllers\Finance\IncomeBucketController;
 use App\Http\Controllers\Finance\IncomeController;
 use App\Http\Controllers\Finance\IncomeDeferralController;
@@ -96,7 +97,8 @@ Route::get('/cashflow/household', [HouseholdController::class, 'index'])->name('
 // Income buckets: one-time incomes under one name.
 Route::get('/cashflow/buckets/{flow}', [IncomeBucketController::class, 'show'])->name('buckets.show');
 Route::post('/cashflow/buckets/{flow}/items', [IncomeBucketController::class, 'gather'])->name('buckets.gather');
-// A recurring income's own page, where its payments can be deferred.
+// A recurring income's own page, where its payments can be deferred and
+// its changes in pay (raises, rent increases, hours cut) recorded.
 Route::get('/cashflow/incomes/{flow}', [IncomeController::class, 'show'])->name('incomes.show');
 Route::post('/flows', [FlowController::class, 'store'])->name('flows.store');
 Route::patch('/flows/{flow}', [FlowController::class, 'update'])->name('flows.update');
@@ -104,6 +106,9 @@ Route::delete('/flows/{flow}', [FlowController::class, 'destroy'])->name('flows.
 Route::post('/income-deferrals', [IncomeDeferralController::class, 'store'])->name('income-deferrals.store');
 Route::patch('/income-deferrals/{deferral}', [IncomeDeferralController::class, 'update'])->name('income-deferrals.update');
 Route::delete('/income-deferrals/{deferral}', [IncomeDeferralController::class, 'destroy'])->name('income-deferrals.destroy');
+Route::post('/income-adjustments', [IncomeAdjustmentController::class, 'store'])->name('income-adjustments.store');
+Route::patch('/income-adjustments/{adjustment}', [IncomeAdjustmentController::class, 'update'])->name('income-adjustments.update');
+Route::delete('/income-adjustments/{adjustment}', [IncomeAdjustmentController::class, 'destroy'])->name('income-adjustments.destroy');
 
 // A job's paycheck: deductions, taxes withheld, and benefits on top.
 Route::get('/paychecks/{flow}', [PaycheckController::class, 'show'])->name('paychecks.show');

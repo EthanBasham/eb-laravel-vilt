@@ -1,19 +1,21 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconArrowLeft, IconChevronLeft, IconChevronRight, IconClockPause, IconPencil, IconTrash } from '@tabler/icons-vue';
-import { ref } from 'vue';
+import { IconArrowLeft, IconChevronLeft, IconChevronRight, IconClockPause, IconPencil, IconTrash, IconTrendingUp } from '@tabler/icons-vue';
+import { computed, ref } from 'vue';
 import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
 import FlowForm from '../Components/FlowForm.vue';
+import IncomeAdjustmentForm from '../Components/IncomeAdjustmentForm.vue';
 import IncomeDeferralForm from '../Components/IncomeDeferralForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { asDate, asMonth, heldMonths, money, moneyExact } from '../lib/format';
+import { asDate, asMonth, heldMonths, money, moneyExact, percent, percentSigned } from '../lib/format';
 
 /**
- * A recurring income's own page: when it lands in a year, month by month,
- * and its deferrals — payments held back and paid together later, such as
- * quarterly contract pay taken in December. Month and Year at a Glance and
- * the year's tax follow what lands here.
+ * A recurring income's own page: when it lands in a year, month by month;
+ * its changes in pay — raises, rent increases, hours cut for a while — and
+ * how far they have moved it; and its deferrals — payments held back and
+ * paid together later, such as quarterly contract pay taken in December.
+ * Month and Year at a Glance and the year's tax follow what lands here.
  */
 const props = defineProps({
     income: Object,
@@ -22,6 +24,10 @@ const props = defineProps({
     // Each month of the year: its landings, what a deferral holds of it and until when.
     months: Array,
     summary: Object,
+    // Its changes in pay, oldest first.
+    adjustments: Array,
+    // How far the lasting changes in effect have moved its pay, or null.
+    history: Object,
     // Its deferrals, each with what it holds in all.
     deferrals: Array,
     // What it can belong to, for editing it here.
@@ -30,6 +36,23 @@ const props = defineProps({
 
 const editing = ref(false);
 const deferralForm = ref({ open: false, deferral: null });
+const adjustmentForm = ref({ open: false, adjustment: null });
+
+const removeAdjustment = (adjustment) => {
+    if (window.confirm(`Remove the change from ${asDate(adjustment.starts_on)}? The income's amount stays as it is.`)) {
+        router.delete(`/finance/income-adjustments/${adjustment.id}`, { preserveScroll: true });
+    }
+};
+
+// The newest first: the change most often looked for is the latest.
+const newestAdjustments = computed(() => [...props.adjustments].reverse());
+const startingIn = (month) => props.adjustments.filter((adjustment) => adjustment.starts_on.startsWith(month));
+const changeLabel = (adjustment) => {
+    if (adjustment.is_temporary) return `${moneyExact(adjustment.amount)} through ${asDate(adjustment.ends_on)}`;
+
+    return `${adjustment.change > 0 ? 'Up' : 'Down'} to ${moneyExact(adjustment.amount)}`;
+};
+const isUpcoming = (adjustment) => !adjustment.is_temporary && !adjustment.is_applied;
 
 const removeIncome = () => {
     if (window.confirm(`Remove ${props.income.name}?`)) {
@@ -91,6 +114,9 @@ const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
                                         </span>
                                         <span v-else-if="!month.held">—</span>
                                         <span v-if="month.held" class="block text-xs text-fin-gold-600">{{ moneyExact(month.held) }} held until {{ asDate(month.held_until) }}</span>
+                                        <span v-for="adjustment in startingIn(month.month)" :key="adjustment.id" class="block text-xs text-fin-grey-500">
+                                            {{ changeLabel(adjustment) }} from {{ dayOf(adjustment.starts_on) }}
+                                        </span>
                                     </td>
                                     <td class="px-5 py-2.5 text-right font-medium" :class="month.landed ? 'text-fin-black' : ''">{{ month.landed ? moneyExact(month.landed) : '—' }}</td>
                                 </tr>
@@ -105,28 +131,61 @@ const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
                     </div>
                 </Card>
 
-                <Card title="Deferrals" subtitle="Payments held back and paid together later. The cash moves, and the tax on it: pay held into January is taxed next year." flush>
-                    <template #actions>
-                        <button type="button" class="fin-btn fin-btn-quiet" @click="deferralForm = { open: true, deferral: null }"><IconClockPause :size="16" /> Defer payments</button>
-                    </template>
-                    <p v-if="!deferrals.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Every payment lands on its schedule.</p>
-                    <ul v-else>
-                        <li v-for="deferral in deferrals" :key="deferral.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
-                            <span class="min-w-0 flex-1">
-                                <span class="block font-medium text-fin-black">Due {{ heldMonths(deferral) }}</span>
-                                <span class="block text-xs text-fin-grey-500">{{ moneyExact(deferral.held) }} paid {{ asDate(deferral.paid_on) }}<template v-if="deferral.notes"> · {{ deferral.notes }}</template></span>
-                            </span>
-                            <span class="whitespace-nowrap">
-                                <button type="button" class="fin-icon-btn" :aria-label="`Edit the deferral of payments due ${heldMonths(deferral)}`" @click="deferralForm = { open: true, deferral }"><IconPencil :size="16" /></button>
-                                <button type="button" class="fin-icon-btn" :aria-label="`Remove the deferral of payments due ${heldMonths(deferral)}`" @click="removeDeferral(deferral)"><IconTrash :size="16" /></button>
-                            </span>
-                        </li>
-                    </ul>
-                </Card>
+                <div class="flex flex-col gap-5">
+                    <Card title="Changes in pay" subtitle="Raises, rent increases, hours cut for a while. Payments before a change land at what it paid then, so the glance pages plan what was really due." flush>
+                        <template #actions>
+                            <button type="button" class="fin-btn fin-btn-quiet" @click="adjustmentForm = { open: true, adjustment: null }"><IconTrendingUp :size="16" /> Record a change</button>
+                        </template>
+                        <p v-if="history" class="border-t border-fin-grey-100 px-5 py-3 text-sm text-fin-charcoal">
+                            <span class="font-medium" :class="history.change_percent >= 0 ? 'text-fin-green-700' : 'text-fin-red-600'">{{ percentSigned(history.change_percent) }}</span>
+                            since {{ asDate(history.since) }}: {{ moneyExact(history.from) }} to {{ moneyExact(history.to) }}<template v-if="history.yearly_percent !== null">, {{ percent(history.yearly_percent) }} a year</template>
+                        </p>
+                        <p v-if="!adjustments.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None recorded. Every payment is {{ moneyExact(income.amount) }}.</p>
+                        <ul v-else>
+                            <li v-for="adjustment in newestAdjustments" :key="adjustment.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                                <span class="min-w-0 flex-1">
+                                    <span class="block font-medium text-fin-black">
+                                        {{ asDate(adjustment.starts_on) }}
+                                        <span class="ml-1 font-normal" :class="adjustment.change >= 0 ? 'text-fin-green-700' : 'text-fin-red-600'">{{ percentSigned(adjustment.change_percent) }}</span>
+                                        <span v-if="adjustment.is_temporary" class="ml-1 text-xs font-normal text-fin-gold-600">Temporary</span>
+                                        <span v-else-if="isUpcoming(adjustment)" class="ml-1 text-xs font-normal text-fin-grey-500">Upcoming</span>
+                                    </span>
+                                    <span class="block text-xs text-fin-grey-500">
+                                        {{ moneyExact(adjustment.previous_amount) }} to {{ moneyExact(adjustment.amount) }}<template v-if="adjustment.is_temporary"> through {{ asDate(adjustment.ends_on) }}</template><template v-if="adjustment.notes"> · {{ adjustment.notes }}</template>
+                                    </span>
+                                </span>
+                                <span class="whitespace-nowrap">
+                                    <button type="button" class="fin-icon-btn" :aria-label="`Edit the change from ${asDate(adjustment.starts_on)}`" @click="adjustmentForm = { open: true, adjustment }"><IconPencil :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :aria-label="`Remove the change from ${asDate(adjustment.starts_on)}`" @click="removeAdjustment(adjustment)"><IconTrash :size="16" /></button>
+                                </span>
+                            </li>
+                        </ul>
+                    </Card>
+
+                    <Card title="Deferrals" subtitle="Payments held back and paid together later. The cash moves, and the tax on it: pay held into January is taxed next year." flush>
+                        <template #actions>
+                            <button type="button" class="fin-btn fin-btn-quiet" @click="deferralForm = { open: true, deferral: null }"><IconClockPause :size="16" /> Defer payments</button>
+                        </template>
+                        <p v-if="!deferrals.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Every payment lands on its schedule.</p>
+                        <ul v-else>
+                            <li v-for="deferral in deferrals" :key="deferral.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                                <span class="min-w-0 flex-1">
+                                    <span class="block font-medium text-fin-black">Due {{ heldMonths(deferral) }}</span>
+                                    <span class="block text-xs text-fin-grey-500">{{ moneyExact(deferral.held) }} paid {{ asDate(deferral.paid_on) }}<template v-if="deferral.notes"> · {{ deferral.notes }}</template></span>
+                                </span>
+                                <span class="whitespace-nowrap">
+                                    <button type="button" class="fin-icon-btn" :aria-label="`Edit the deferral of payments due ${heldMonths(deferral)}`" @click="deferralForm = { open: true, deferral }"><IconPencil :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :aria-label="`Remove the deferral of payments due ${heldMonths(deferral)}`" @click="removeDeferral(deferral)"><IconTrash :size="16" /></button>
+                                </span>
+                            </li>
+                        </ul>
+                    </Card>
+                </div>
             </div>
         </div>
 
         <FlowForm :open="editing" :flow="income" direction="income" :holdings="holdings" @close="editing = false" />
+        <IncomeAdjustmentForm :open="adjustmentForm.open" :adjustment="adjustmentForm.adjustment" :income="income" @close="adjustmentForm.open = false" />
         <IncomeDeferralForm :open="deferralForm.open" :deferral="deferralForm.deferral" :income="income" @close="deferralForm.open = false" />
     </FinShell>
 </template>
