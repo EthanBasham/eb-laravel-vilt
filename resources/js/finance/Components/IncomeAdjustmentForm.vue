@@ -1,7 +1,7 @@
 <script setup>
 import { useForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
-import { percentSigned } from '../lib/format';
+import { percentSigned, today } from '../lib/format';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 
@@ -23,7 +23,6 @@ const props = defineProps({
 const emit = defineEmits(['close']);
 const dialog = ref(null);
 
-const today = () => new Date().toLocaleDateString('en-CA');
 const blank = () => ({ flow_id: props.income.id, starts_on: today(), ends_on: '', previous_amount: props.income.amount, amount: null, notes: '' });
 
 const form = useForm(blank());

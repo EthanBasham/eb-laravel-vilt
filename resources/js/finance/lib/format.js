@@ -43,8 +43,16 @@ export const moneySigned = (value) => {
     return `${value < 0 ? '−' : '+'}${whole.format(Math.abs(value))}`;
 };
 
-/** A rate as it is stored: 4.25 reads "4.25%". */
-export const percent = (value, digits = 2) => (missing(value) ? '—' : `${plain.format(Number(value).toFixed(digits))}%`);
+const upTo = {};
+
+/** A rate as it is stored: 4.25 reads "4.25%". At most `digits` decimals: a 6.125% mortgage needs 3. */
+export const percent = (value, digits = 2) => {
+    if (missing(value)) return '—';
+
+    upTo[digits] ??= new Intl.NumberFormat(undefined, { maximumFractionDigits: digits });
+
+    return `${upTo[digits].format(Number(value))}%`;
+};
 
 /**
  * The pill colours for a yearly rate: green when it moves the plan in your
@@ -89,6 +97,9 @@ export const asDate = (value, options = { month: 'short', day: 'numeric', year: 
 };
 
 export const asMonth = (value) => asDate(value, { month: 'short', year: 'numeric' });
+
+/** Today as a stored date (YYYY-MM-DD), in the viewer's own zone: toISOString() would be tomorrow's after 6pm Central. */
+export const today = () => new Date().toLocaleDateString('en-CA');
 
 /** The months a deferral holds, from its "Y-m" ends: "Jan 2026 – Nov 2026", or one month alone. */
 export const heldMonths = ({ from_month: from, through_month: through }) => (from === through

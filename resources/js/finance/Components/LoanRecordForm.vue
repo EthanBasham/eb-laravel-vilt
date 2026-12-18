@@ -3,7 +3,7 @@ import { router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
-import { moneyExact, percent } from '../lib/format';
+import { moneyExact, percent, today } from '../lib/format';
 import { balanceAfter, balanceWarning, firstPaymentAfter, levelPayment, paymentWarning, paymentsDue } from '../lib/loan';
 
 /**
@@ -27,8 +27,6 @@ const props = defineProps({
 const emit = defineEmits(['close']);
 const dialog = ref(null);
 
-const isoDate = (date) => date.toISOString().slice(0, 10);
-const today = () => isoDate(new Date());
 const form = useForm(() => ({
     closed_on: today(),
     first_payment_on: firstPaymentAfter(today()),

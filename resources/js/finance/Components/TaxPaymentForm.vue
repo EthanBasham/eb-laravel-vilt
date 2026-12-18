@@ -1,6 +1,7 @@
 <script setup>
 import { useForm } from '@inertiajs/vue3';
 import { ref, watch } from 'vue';
+import { today } from '../lib/format';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 
@@ -19,8 +20,6 @@ const props = defineProps({
 
 const emit = defineEmits(['close']);
 const dialog = ref(null);
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 const form = useForm(() => ({ tax_year: props.year, quarter: null, jurisdiction: 'federal', paid_on: today(), amount: null, notes: '' }));
 
