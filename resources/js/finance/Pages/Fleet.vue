@@ -40,6 +40,9 @@ const adding = ref(null);
 // Whether the form to add a flotilla is open.
 const launching = ref(false);
 
+// The equity across every property, for the Real Estate card's subtitle.
+const realEstateEquity = computed(() => props.flotillas.reduce((sum, flotilla) => sum + flotilla.equity, 0));
+
 // The holding being edited from its row, or null.
 const editing = ref(null);
 
@@ -53,7 +56,8 @@ const LAST_GROUPS = ['Retirement'];
 
 // The holding types in the order config lists them — retirement accounts
 // before HSAs, checking before savings.
-const typeOrder = computed(() => Object.keys(usePage().props.lists.holding_types));
+const page = usePage();
+const typeOrder = computed(() => Object.keys(page.props.lists.holding_types));
 
 /*
  * Within a group, like sits with like: every Roth IRA together, every HSA
@@ -98,17 +102,29 @@ const grouped = (holdings) => {
 };
 
 const sides = computed(() => [
-    { key: 'asset', title: 'Assets', add: 'Asset', total: props.totals.assets, groups: grouped(props.assets), rate: 'Growth', monthly: 'Adding', empty: 'No assets yet.' },
+    {
+        key: 'asset',
+        title: 'Assets',
+        add: 'Asset',
+        subtitle: money(props.totals.assets),
+        groups: grouped(props.assets),
+        rate: 'Growth',
+        monthly: 'Adding',
+        amount: 'Value',
+        empty: 'No assets yet.',
+    },
     {
         key: 'liability',
         title: 'Liabilities',
         add: 'Liability',
-        total: props.totals.liabilities,
         // The credit left on cards with a limit, beside what is owed.
-        note: props.credit ? `${money(props.credit.available)} of ${money(props.credit.limit)} credit available` : null,
+        subtitle: props.credit
+            ? `${money(props.totals.liabilities)} · ${money(props.credit.available)} of ${money(props.credit.limit)} credit available`
+            : money(props.totals.liabilities),
         groups: grouped(props.liabilities),
         rate: 'APR',
         monthly: 'Paying',
+        amount: 'Owed',
         empty: 'No debts recorded.',
     },
 ]);
@@ -132,19 +148,17 @@ const parts = computed(() => [
  */
 const trendParts = computed(() => partsBySize(parts.value).map((part, index) => ({ key: part.key, label: part.label, color: chartColors[index] })));
 
+// Whether any past month has a balance update to chart.
+const hasRecordedMonths = computed(() => props.trend.some((point) => point.kind === 'recorded'));
+
 // The three totals in the equation, each with its change since the last
-// update. A debt going down is the good news, so its colour is turned round.
+// update and the operator before it. A debt going down is the good news, so
+// its colour is turned round.
 const figures = computed(() => [
     { key: 'assets', label: 'Total assets', value: props.totals.assets, tone: signTone },
-    { key: 'liabilities', label: 'Liabilities', value: props.totals.liabilities, tone: (change) => signTone(-change) },
-    { key: 'net_worth', label: 'Net worth', value: props.totals.net_worth, tone: signTone, lead: true },
+    { key: 'liabilities', label: 'Liabilities', value: props.totals.liabilities, tone: (change) => signTone(-change), operator: '−' },
+    { key: 'net_worth', label: 'Net worth', value: props.totals.net_worth, tone: signTone, operator: '=', lead: true },
 ]);
-
-// What stands before each figure in the formula.
-const operators = ['', '−', '='];
-
-// This month on At a Glance, where the quick balance update lives.
-const glanceHref = `/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`;
 
 const isEmpty = computed(() => !props.assets.length && !props.liabilities.length && !props.flotillas.length);
 </script>
@@ -164,8 +178,8 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                     <!-- The formula with its breakdown under it, and the timeline beside both. -->
                     <div class="flex shrink-0 flex-col gap-6">
                         <div class="flex flex-wrap items-start gap-x-5 gap-y-3 xl:flex-nowrap">
-                            <template v-for="(figure, index) in figures" :key="figure.key">
-                                <span v-if="index" class="pt-5 text-xl text-fin-grey-400" aria-hidden="true">{{ operators[index] }}</span>
+                            <template v-for="figure in figures" :key="figure.key">
+                                <span v-if="figure.operator" class="pt-5 text-xl text-fin-grey-400" aria-hidden="true">{{ figure.operator }}</span>
                                 <div>
                                     <p class="text-xs font-medium whitespace-nowrap text-fin-grey-500">{{ figure.label }}</p>
                                     <p class="mt-0.5 text-2xl font-semibold tracking-tight whitespace-nowrap" :class="figure.lead ? 'text-fin-green-600' : 'text-fin-black'">{{ money(figure.value) }}</p>
@@ -192,9 +206,10 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                         />
                         <p class="mt-2 text-xs text-fin-grey-500">
                             <template v-if="!summary.updated_on">No balance updates recorded yet.</template>
-                            <template v-else-if="trend[0].offset === 0">Balances last updated {{ asDate(summary.updated_on) }}; none in the past three months to look back on.</template>
+                            <template v-else-if="!hasRecordedMonths">Balances last updated {{ asDate(summary.updated_on) }}; none in the past three months to look back on.</template>
                             <template v-else>Balances last updated {{ asDate(summary.updated_on) }}.</template>
-                            <Link :href="glanceHref" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>
+                            <!-- At a Glance opens on this month, where the quick balance update lives. -->
+                            <Link href="/finance/glance" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>
                         </p>
                     </div>
                 </div>
@@ -236,7 +251,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
 
             <Card
                 title="Real Estate" flush
-                :subtitle="flotillas.length ? `${money(flotillas.reduce((sum, flotilla) => sum + flotilla.equity, 0))} of equity` : ''"
+                :subtitle="flotillas.length ? `${money(realEstateEquity)} of equity` : ''"
             >
                 <template #actions>
                     <button type="button" class="fin-btn fin-btn-primary" @click="launching = true"><IconPlus :size="16" /> Real estate</button>
@@ -278,7 +293,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
             </Card>
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
-                <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.note ? `${money(side.total)} · ${side.note}` : money(side.total)" flush>
+                <Card v-for="side in sides" :key="side.key" :title="side.title" :subtitle="side.subtitle" flush>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-primary" @click="adding = side.key"><IconPlus :size="16" /> {{ side.add }}</button>
                     </template>
@@ -292,7 +307,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                     <th class="px-5 py-2 font-medium">{{ group }}</th>
                                     <th class="px-3 py-2 text-right font-medium">{{ side.rate }}</th>
                                     <th class="px-3 py-2 text-right font-medium">{{ side.monthly }}</th>
-                                    <th class="px-3 py-2 text-right font-medium">{{ side.key === 'asset' ? 'Value' : 'Owed' }}</th>
+                                    <th class="px-3 py-2 text-right font-medium">{{ side.amount }}</th>
                                     <th class="py-2 pr-3"><span class="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
