@@ -9,7 +9,7 @@ import FinShell from '../Components/FinShell.vue';
 import FlotillaForm from '../Components/FlotillaForm.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
 import StackedAreaChart from '../Components/StackedAreaChart.vue';
-import { asDate, chartColors, money, moneyExact, moneySigned, number, percent, signTone } from '../lib/format';
+import { asDate, chartColors, money, moneyExact, moneySigned, number, partsBySize, percent, signTone } from '../lib/format';
 
 const props = defineProps({
     assets: Array,
@@ -119,26 +119,18 @@ const sides = computed(() => [
  * ring's total is these parts, which is net worth before unsecured debt.
  */
 const parts = computed(() => [
-    { label: 'Retirement', value: props.breakdown.retirement },
-    { label: 'Non-retirement · liquid', value: props.breakdown.liquid },
-    { label: 'Non-retirement · invested', value: props.breakdown.invested },
-    { label: 'Equity', value: props.breakdown.equity },
+    { key: 'retirement', label: 'Retirement', value: props.breakdown.retirement },
+    { key: 'liquid', label: 'Non-retirement · liquid', value: props.breakdown.liquid },
+    { key: 'invested', label: 'Non-retirement · invested', value: props.breakdown.invested },
+    { key: 'equity', label: 'Equity', value: props.breakdown.equity },
 ]);
 
 /*
- * The trend chart's areas, in the ring's colours. The ring colours its parts
- * by size, largest first, so the same order is followed here; a part with
- * nothing in it today takes the next colour along. Largest at the bottom.
+ * The trend chart's areas, in the ring's colours: both rank the parts with
+ * partsBySize, so a part with nothing in it today takes the next colour
+ * along. Largest at the bottom.
  */
-const trendParts = computed(() => {
-    const keys = { Retirement: 'retirement', 'Non-retirement · liquid': 'liquid', 'Non-retirement · invested': 'invested', Equity: 'equity' };
-    const ranked = [
-        ...parts.value.filter((part) => part.value > 0).sort((a, b) => b.value - a.value),
-        ...parts.value.filter((part) => part.value <= 0),
-    ];
-
-    return ranked.map((part, index) => ({ key: keys[part.label], label: part.label, color: chartColors[index] }));
-});
+const trendParts = computed(() => partsBySize(parts.value).map((part, index) => ({ key: part.key, label: part.label, color: chartColors[index] })));
 
 // The three totals in the equation, each with its change since the last
 // update. A debt going down is the good news, so its colour is turned round.

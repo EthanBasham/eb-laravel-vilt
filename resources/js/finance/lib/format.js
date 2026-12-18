@@ -124,4 +124,15 @@ export const chartColors = [
 ];
 
 /** The colour of the series at a position, going round again past the last. */
+/*
+ * Parts of a whole in the order they take chartColors: largest first, then
+ * those with nothing in them (which a ring draws no arc for) in the order
+ * given. Every chart that colours parts by size ranks them here, so two
+ * charts of the same parts colour them alike.
+ */
+export const partsBySize = (parts) => [
+    ...parts.filter((part) => part.value > 0).sort((a, b) => b.value - a.value),
+    ...parts.filter((part) => !(part.value > 0)),
+];
+
 export const colorOf = (index) => chartColors[index % chartColors.length];

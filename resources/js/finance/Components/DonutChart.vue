@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { chartColors, money, moneyShort } from '../lib/format';
+import { chartColors, money, moneyShort, partsBySize } from '../lib/format';
 
 /**
  * Parts of a whole, for a handful of parts.
@@ -22,7 +22,7 @@ const props = defineProps({
 const MAX_PARTS = chartColors.length;
 
 const parts = computed(() => {
-    const sorted = [...props.items].filter((item) => item.value > 0).sort((a, b) => b.value - a.value);
+    const sorted = partsBySize(props.items).filter((item) => item.value > 0);
 
     if (sorted.length <= MAX_PARTS) return sorted;
 
