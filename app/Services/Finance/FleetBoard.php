@@ -46,6 +46,8 @@ class FleetBoard
             'liabilities' => $standalone->where('side', 'liability')->map->props->values(),
             'flotillas' => $this->fleet->flotillas($user, $holdings, $flows)->map->props->values(),
             'totals' => $totals,
+            // What the asset and liability tables list, a flotilla's holdings aside.
+            'listed' => $this->fleet->totals($standalone),
             'breakdown' => $breakdown,
             'credit' => $this->fleet->credit($holdings),
             'trend' => $this->trend($user, $leaves, $breakdown),

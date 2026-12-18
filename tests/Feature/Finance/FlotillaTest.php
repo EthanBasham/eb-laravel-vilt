@@ -100,7 +100,10 @@ it('lists a flotilla on its own and leaves its holdings out of the assets and li
             ->where('flotillas.0.loan_payments', 1700)
             // 1,800 in, less 180 of costs and 1,700 of loan payments.
             ->where('flotillas.0.cash_flow', -80)
-            ->where('totals.net_worth', 95000));
+            ->where('totals.net_worth', 95000)
+            // The tables' totals leave the property and its loan to Real Estate.
+            ->where('listed.assets', 5000)
+            ->where('listed.liabilities', 0));
 });
 
 it('shows a flotilla\'s page with its holdings, income and costs', function () {

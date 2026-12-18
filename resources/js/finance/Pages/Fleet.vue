@@ -18,6 +18,9 @@ const props = defineProps({
     // holdings are in neither list above.
     flotillas: Array,
     totals: Object,
+    // The totals of what the asset and liability tables list: a flotilla's
+    // holdings are counted in `totals` but listed under Real Estate.
+    listed: Object,
     // Net worth by kind of money: retirement, liquid, invested, equity, and
     // the unsecured debt that belongs to none of them.
     breakdown: Object,
@@ -106,7 +109,7 @@ const sides = computed(() => [
         key: 'asset',
         title: 'Assets',
         add: 'Asset',
-        subtitle: money(props.totals.assets),
+        subtitle: money(props.listed.assets),
         groups: grouped(props.assets),
         rate: 'Growth',
         monthly: 'Adding',
@@ -119,8 +122,8 @@ const sides = computed(() => [
         add: 'Liability',
         // The credit left on cards with a limit, beside what is owed.
         subtitle: props.credit
-            ? `${money(props.totals.liabilities)} · ${money(props.credit.available)} of ${money(props.credit.limit)} credit available`
-            : money(props.totals.liabilities),
+            ? `${money(props.listed.liabilities)} · ${money(props.credit.available)} of ${money(props.credit.limit)} credit available`
+            : money(props.listed.liabilities),
         groups: grouped(props.liabilities),
         rate: 'APR',
         monthly: 'Paying',
