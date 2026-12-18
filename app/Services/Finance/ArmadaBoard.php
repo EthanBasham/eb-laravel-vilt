@@ -64,9 +64,9 @@ class ArmadaBoard
      */
     public function for(User $user, Armada $armada): array
     {
-        $holdings = $this->fleet->holdings($user);
-        $flows = $this->fleet->flows($user);
         $profile = Profile::for($user);
+        $holdings = $this->fleet->holdings($user, $profile);
+        $flows = $this->fleet->flows($user);
 
         $own = $holdings->where('armada_key', $armada->id);
         $ownFlows = $flows->where('armada_key', $armada->id);
@@ -153,7 +153,7 @@ class ArmadaBoard
     private function projection(User $user, Armada $armada, Collection $flows, Collection $fleet, Profile $profile): array
     {
         $rows = $this->outlooks->plan($flows, $fleet, null, $profile);
-        $holdings = $this->outlooks->holdings($user, $rows, $this->outlooks->totals($rows, $profile), collect(), $profile)['rows']->where('armada_id', $armada->id);
+        $holdings = $this->outlooks->holdings($user, $rows, $this->outlooks->totals($rows, $profile), collect(), $profile, $fleet)['rows']->where('armada_id', $armada->id);
         $own = $rows->where('armada_id', $armada->id);
 
         $years = [];

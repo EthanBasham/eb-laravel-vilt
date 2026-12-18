@@ -110,12 +110,13 @@ class OutlookBoard
         $profile = Profile::for($user);
         $flows = $this->fleet->flows($user);
 
-        $fleet = $this->fleet->holdings($user);
+        $fleet = $this->fleet->holdings($user, $profile);
         $rows = $this->plan($flows, $fleet, $outlook, $profile);
         $totals = $this->totals($rows, $profile);
+        $summary = $this->summary($totals);
         $baseline = $this->summary($this->totals($this->plan($flows, $fleet, null, $profile), $profile));
         $listed = $this->grouped($flows, $rows, $outlook->outlookFlows);
-        $holdings = $this->holdings($user, $rows, $totals, $outlook->outlookHoldings, $profile);
+        $holdings = $this->holdings($user, $rows, $totals, $outlook->outlookHoldings, $profile, $fleet);
 
         return [
             'outlook' => $outlook->props,
@@ -125,8 +126,8 @@ class OutlookBoard
             'income' => $listed->where('direction', 'income')->values(),
             'expenses' => $listed->where('direction', 'expense')->concat($rows->where('is_loan', true))->values(),
             'totals' => $totals,
-            'summary' => $this->summary($totals),
-            'net_vs_baseline' => round($this->summary($totals)['net'] - $baseline['net'], 2),
+            'summary' => $summary,
+            'net_vs_baseline' => round($summary['net'] - $baseline['net'], 2),
             'assets' => $holdings['rows']->where('side', 'asset')->values(),
             'liabilities' => $holdings['rows']->where('side', 'liability')->values(),
             'net_worth' => $holdings['net_worth'],
@@ -145,11 +146,12 @@ class OutlookBoard
      * @param  Collection<int, array<string, mixed>>  $rows  The flows, from rows().
      * @param  list<array<string, int|float>>  $totals  From totals(): the tax each year's routed income loses comes from here.
      * @param  Collection<int, OutlookHolding>  $settings  Empty for the baseline.
+     * @param  Collection<int, Holding>|null  $listed  The fleet's holdings, if the caller has them already (Fleet::holdings()).
      * @return array{rows: Collection<int, array<string, mixed>>, net_worth: list<array<string, int|float>>, unfunded: float}
      */
-    public function holdings(User $user, Collection $rows, array $totals, Collection $settings, Profile $profile): array
+    public function holdings(User $user, Collection $rows, array $totals, Collection $settings, Profile $profile, ?Collection $listed = null): array
     {
-        $leaves = $this->fleet->leaves($this->fleet->holdings($user));
+        $leaves = $this->fleet->leaves($listed ?? $this->fleet->holdings($user, $profile));
         $settings = $this->holdingSettings($settings);
         $run = $this->ledgerRun($user, $leaves, $rows, $totals, $profile);
 
