@@ -148,9 +148,6 @@ class LoanRecord extends OwnedModel
      * and the first payment's. The same month when none is skipped. Of a
      * refinance, which always has both dates.
      *
-     * Read from the dates themselves: the month accessors keep the first
-     * Carbon they give, and this is asked before and after the dates change.
-     *
      * @return array{0: string, 1: string}
      */
     public function escrowMonths(): array
@@ -162,12 +159,12 @@ class LoanRecord extends OwnedModel
 
     protected function closingMonth(): Attribute
     {
-        return Attribute::get(fn (): ?Carbon => $this->closed_on?->copy()->startOfMonth());
+        return Attribute::get(fn (): ?Carbon => $this->closed_on?->copy()->startOfMonth())->withoutObjectCaching();
     }
 
     protected function firstPaymentMonth(): Attribute
     {
-        return Attribute::get(fn (): ?Carbon => $this->first_payment_on?->copy()->startOfMonth());
+        return Attribute::get(fn (): ?Carbon => $this->first_payment_on?->copy()->startOfMonth())->withoutObjectCaching();
     }
 
     /** The cash taken out that did not go to the property. */

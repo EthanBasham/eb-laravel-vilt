@@ -263,3 +263,15 @@ it('says when a loan is paid off at today\'s payment, or that it never is', func
     'interest only' => [120.0, ['on' => null]],
     'nothing paid' => [0.0, null],
 ]);
+
+it('reads a record\'s months from its dates as they stand', function () {
+    $record = new LoanRecord(['closed_on' => '2026-03-10', 'first_payment_on' => '2026-05-01']);
+
+    expect($record->closing_month->toDateString())->toBe('2026-03-01');
+
+    $record->closed_on = '2026-06-10';
+    $record->first_payment_on = '2026-08-01';
+
+    expect($record->closing_month->toDateString())->toBe('2026-06-01')
+        ->and($record->first_payment_month->toDateString())->toBe('2026-08-01');
+});
