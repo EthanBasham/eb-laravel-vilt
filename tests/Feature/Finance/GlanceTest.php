@@ -145,6 +145,23 @@ it('counts each month\'s income and expenses when they land, beside what was rec
             ->where('year_glance.summary.net', 34800));
 });
 
+it('counts the lines each finished month landed with no actual recorded', function () {
+    $user = User::factory()->create();
+    $salary = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly', 'taxation' => null]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Insurance', 'amount' => 1200, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 1]]);
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $salary->id, 'month' => '2026-09-01', 'amount' => 3100]);
+
+    $months = collect(test()->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))->inertiaProps()['year_glance']['months'])
+        ->pluck('unrecorded', 'month');
+
+    expect($months['2026-03'])->toBe(2)
+        ->and($months['2026-08'])->toBe(1)
+        ->and($months['2026-09'])->toBe(0)
+        // Still under way, and still to come.
+        ->and($months['2026-10'])->toBeNull()
+        ->and($months['2026-11'])->toBeNull();
+});
+
 it('draws net worth from each month\'s last balance update, against the projection kept before the year', function () {
     $user = User::factory()->create();
     Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 500]);

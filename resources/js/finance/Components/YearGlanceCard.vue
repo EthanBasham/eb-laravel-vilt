@@ -114,7 +114,14 @@ const netWorthChange = computed(() => (props.summary.net_worth_start !== null &&
                 class="rounded-full border px-3 py-1 text-xs"
                 :class="month.month === selected ? 'border-fin-green-600 bg-fin-green-600 font-medium text-white' : (month.month === current_month ? 'border-fin-green-500 bg-fin-green-50 text-fin-green-700' : 'border-fin-grey-200 text-fin-grey-600 hover:border-fin-grey-300')"
                 :aria-current="month.month === selected ? 'page' : undefined"
-            >{{ month.label }}</Link>
+                :title="month.unrecorded ? `${month.unrecorded} ${month.unrecorded === 1 ? 'line' : 'lines'} with no actual recorded` : undefined"
+            >
+                <span class="inline-flex items-center gap-1.5">
+                    {{ month.label }}
+                    <span v-if="month.unrecorded" class="size-1.5 rounded-full bg-fin-red-600 ring-1 ring-white" aria-hidden="true" />
+                    <span v-if="month.unrecorded" class="sr-only">({{ month.unrecorded }} not recorded)</span>
+                </span>
+            </Link>
         </nav>
     </Card>
 </template>

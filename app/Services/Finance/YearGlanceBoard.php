@@ -56,14 +56,21 @@ class YearGlanceBoard
         $months = collect(range(1, 12))->map(fn (int $month): Carbon => Carbon::create($year, $month, 1));
 
         $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loans): array {
-            $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)
-                ->sum(fn (Flow $flow): float => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount')));
+            $landed = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount'))]);
+            $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)->sum(fn (Flow $flow): float => $landed[$flow->id]);
             $loanPayments = (float) $loans->sum(fn (Holding $loan): float => $loan->landingIn($month, $inflationRate)['amount']);
 
-            return [$month->format('Y-m') => ['income' => $sum('income'), 'expenses' => $sum('expense') + $loanPayments]];
+            return [$month->format('Y-m') => [
+                'income' => $sum('income'),
+                'expenses' => $sum('expense') + $loanPayments,
+                // Matches Month at a Glance's rows: a line with something planned to land.
+                'landed_ids' => $landed->filter(fn (float $amount): bool => round($amount, 2) != 0.0)->keys(),
+            ]];
         });
 
-        $actuals = $this->actuals($user, $leaves, $year);
+        $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
+        $actuals = $this->actuals($leaves, $recorded);
+        $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
         $asEntered = $this->yearTotals($flows, $holdings, null, $profile, $year);
         $compared = $compare ? $this->yearTotals($flows, $holdings, $compare, $profile, $year) : null;
 
@@ -76,8 +83,9 @@ class YearGlanceBoard
         $projected = $year >= now()->year ? $this->outlooks->monthlyNetWorth($user) : [];
         $comparedNetWorth = $compare && $year >= now()->year ? $this->outlooks->monthlyNetWorth($user, $compare) : [];
 
-        $rows = $months->map(function (Carbon $month) use ($planned, $actuals, $compared, $actualNetWorth, $baseline, $projected, $comparedNetWorth): array {
+        $rows = $months->map(function (Carbon $month) use ($planned, $actuals, $recordedIds, $compared, $actualNetWorth, $baseline, $projected, $comparedNetWorth): array {
             $key = $month->format('Y-m');
+            $isOver = $month->copy()->endOfMonth()->isPast();
 
             return [
                 'month' => $key,
@@ -86,6 +94,8 @@ class YearGlanceBoard
                 'expenses' => round($planned[$key]['expenses'], 2),
                 'actual_income' => $actuals[$key]['income'] ?? null,
                 'actual_expenses' => $actuals[$key]['expenses'] ?? null,
+                // Lines that landed with no actual, once the month is over; null until it is.
+                'unrecorded' => $isOver ? $planned[$key]['landed_ids']->diff($recordedIds[$key] ?? [])->count() : null,
                 'compare_income' => $compared ? round($compared['income'] / 12, 2) : null,
                 'compare_expenses' => $compared ? round($compared['expenses'] / 12, 2) : null,
                 'net_worth' => $actualNetWorth[$key] ?? null,
@@ -144,13 +154,14 @@ class YearGlanceBoard
      * months with anything recorded; null for a direction with nothing.
      *
      * @param  Collection<int, Flow>  $leaves
+     * @param  Collection<int, Actual>  $recorded
      * @return Collection<string, array{income: float|null, expenses: float|null}>
      */
-    private function actuals(User $user, Collection $leaves, int $year): Collection
+    private function actuals(Collection $leaves, Collection $recorded): Collection
     {
         $directions = $leaves->pluck('direction', 'id');
 
-        return Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $directions->keys())->get()
+        return $recorded
             ->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))
             ->map(function (Collection $inMonth) use ($directions): array {
                 $sum = function (string $direction) use ($inMonth, $directions): ?float {
