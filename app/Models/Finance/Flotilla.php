@@ -116,7 +116,10 @@ class Flotilla extends OwnedModel
             $this->holdings()->update(['armada_id' => $this->armada_id]);
 
             if ($oldName !== $this->name) {
+                // Named after it: its name, alone or followed by a space —
+                // not "753 Radiant Drive" when it was "753 Radiant Dr".
                 $this->holdings()->where('name', 'like', addcslashes($oldName, '%_\\').'%')->get()
+                    ->filter(fn (Holding $holding): bool => str_starts_with($holding->name, $oldName) && in_array(substr($holding->name, strlen($oldName), 1), ['', ' '], true))
                     ->each(fn (Holding $holding) => $holding->update(['name' => str($this->name.substr($holding->name, strlen($oldName)))->limit(80, '')->toString()]));
             }
         });

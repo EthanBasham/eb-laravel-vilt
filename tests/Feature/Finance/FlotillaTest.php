@@ -150,6 +150,18 @@ it('renames what is named for it and moves everything in it to its armada', func
         ->and($rental['mortgage']->fresh())->name->toBe('Chase loan')->armada_id->toBe($armada->id);
 });
 
+it('renames only what is named for it, not what merely starts with the same letters', function () {
+    $user = User::factory()->create();
+    $rental = rental($user);
+    $lot = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'flotilla_id' => $rental['flotilla']->id, 'name' => '753 Radiant Drive lot']);
+
+    $this->actingAs($user)->patch(route('finance.flotillas.update', $rental['flotilla']), ['name' => 'Radiant house', 'armada_id' => null])->assertSessionHasNoErrors();
+
+    expect($rental['house']->fresh()->name)->toBe('Radiant house')
+        ->and($rental['mortgage']->fresh()->name)->toBe('Radiant house Mortgage')
+        ->and($lot->fresh()->name)->toBe('753 Radiant Drive lot');
+});
+
 it('adds a loan to a flotilla secured against its property and in its armada, whatever was sent', function () {
     $user = User::factory()->create();
     $rental = rental($user, Armada::factory()->create(['user_id' => $user->id]));
