@@ -32,9 +32,10 @@ it('offers each account projector only to a fleet holding its accounts', functio
     $user = iraOwner();
     Holding::factory()->retirement('traditional', 'sep_simple_ira')->create(['user_id' => $user->id]);
     $portfolio = ['key' => 'portfolio', 'label' => 'Portfolio'];
+    $socialSecurity = ['key' => 'social-security', 'label' => 'Social Security'];
 
     $this->actingAs($user)->get(route('finance.projectors'))
-        ->assertInertia(fn ($page) => $page->component('PortfolioProjector')->where('tools', [$portfolio]));
+        ->assertInertia(fn ($page) => $page->component('PortfolioProjector')->where('tools', [$portfolio, $socialSecurity]));
     $this->actingAs($user)->get(route('finance.projectors', 'ira'))->assertRedirect(route('finance.projectors'));
 
     ira($user);
@@ -48,6 +49,7 @@ it('offers each account projector only to a fleet holding its accounts', functio
             ['key' => 'ira', 'label' => 'IRAs'],
             ['key' => '401k', 'label' => '403(b)'],
             ['key' => 'hsa', 'label' => 'HSAs'],
+            $socialSecurity,
         ]));
     $this->actingAs($user)->get(route('finance.projectors', '457b'))->assertRedirect(route('finance.projectors'));
 

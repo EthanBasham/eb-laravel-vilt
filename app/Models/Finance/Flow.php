@@ -52,6 +52,10 @@ use Database\Factories\Finance\FlowFactory;
  * taxes withheld, benefits. Its amount stays the gross; a W-2 wage's
  * before-tax deductions come off what is taxed (`pretax_shares`).
  *
+ * A W-2 wage or self-employment income builds a Social Security earnings
+ * record, the `earner`'s: `self` (the profile's owner) or `spouse`. How much
+ * of the gross counts toward it is `covered_share`.
+ *
  * @property-read bool $is_compound
  * @property-read bool $is_bucket
  * @property-read bool $is_itemized
@@ -70,6 +74,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read bool $is_rental
  * @property-read Collection<int, Holding> $property_loans
  * @property-read array{income: float, both: float} $pretax_shares
+ * @property-read float $covered_share
  * @property-read float $annual_amount
  * @property-read float $monthly_amount
  * @property-read float $current_monthly_amount
@@ -80,7 +85,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -118,6 +123,7 @@ class Flow extends OwnedModel
      */
     protected $attributes = [
         'taxed_portion' => 100,
+        'earner' => 'self',
     ];
 
     /**
@@ -647,6 +653,24 @@ class Flow extends OwnedModel
         });
     }
 
+    /**
+     * The share of the gross that counts as Social Security earnings: a W-2
+     * wage less what its before-tax deductions take out ahead of payroll tax
+     * (an HSA, a premium; a traditional 401(k) still counts), self-employment
+     * income on the share self-employment tax is charged on. None for any
+     * other income, which pays no Social Security tax. Capped at the wage
+     * base by whatever adds it up, not here.
+     */
+    protected function coveredShare(): Attribute
+    {
+        return Attribute::get(fn (): float => match (true) {
+            ! $this->is_income => 0.0,
+            $this->taxation === 'w2' => max(0.0, 1 - $this->pretax_shares['both']),
+            $this->taxation === 'self_employed' => (float) config('finance.tax.se_earnings_share'),
+            default => 0.0,
+        });
+    }
+
     /** Whether it is a percentage of an income rather than an amount of its own. */
     protected function isShare(): Attribute
     {
@@ -969,6 +993,7 @@ class Flow extends OwnedModel
             'taxation' => $this->taxation,
             'taxation_label' => config("finance.flow_taxations.{$this->taxation}.label"),
             'taxed_portion' => $this->taxed_portion,
+            'earner' => $this->earner,
             'is_essential' => $this->is_essential,
             'is_exact' => $this->is_exact,
             'is_escrow' => (bool) $this->is_escrow,

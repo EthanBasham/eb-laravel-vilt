@@ -107,6 +107,30 @@ it('refuses a tax treatment it does not know, or one on an expense', function (a
     'on an expense' => [['taxation' => 'w2']],
 ]);
 
+it('saves who earns a wage', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'spouse_birth_date' => '1992-03-01']);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['direction' => 'income', 'category' => 'salary', 'taxation' => 'w2', 'earner' => 'spouse']))
+        ->assertSessionHasNoErrors();
+
+    expect(Flow::query()->onlyOwnedBy($user)->sole()->earner)->toBe('spouse');
+});
+
+it('keeps every income that is not a wage or self-employment on the owner', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), flowPayload(['direction' => 'income', 'category' => 'pension', 'taxation' => 'income_only', 'earner' => 'spouse']))
+        ->assertSessionHasNoErrors();
+
+    expect(Flow::query()->onlyOwnedBy($user)->sole()->earner)->toBe('self');
+});
+
+it('refuses an earner it does not know', function () {
+    $this->actingAs(User::factory()->create())->post(route('finance.flows.store'), flowPayload(['direction' => 'income', 'category' => 'salary', 'taxation' => 'w2', 'earner' => 'child']))
+        ->assertSessionHasErrors('earner');
+});
+
 it('adds a flow', function () {
     $user = User::factory()->create();
 

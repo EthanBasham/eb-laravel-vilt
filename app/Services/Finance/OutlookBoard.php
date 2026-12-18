@@ -654,6 +654,10 @@ class OutlookBoard
             'taxable_share' => $flow->taxable_share,
             // A W-2 wage's before-tax deductions, as shares of it.
             'pretax' => $flow->pretax_shares,
+            // Whose Social Security record it builds, and how much of it
+            // counts there (SocialSecurityProjectorBoard).
+            'earner' => $flow->earner,
+            'covered_share' => $flow->covered_share,
             // The rental property it belongs to, whose rent its expenses
             // are set against for tax (yearly()).
             'property' => $flow->property_key,

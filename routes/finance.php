@@ -31,6 +31,7 @@ use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
+use App\Http\Controllers\Finance\SocialSecurityProjectorController;
 use App\Http\Controllers\Finance\TaxController;
 use App\Http\Controllers\Finance\TaxPaymentController;
 use App\Http\Controllers\Finance\TransferController;
@@ -137,7 +138,11 @@ Route::put('/glance/settings', [GlanceSettingsController::class, 'update'])->nam
 // 401(k)s, 457(b)s, HSAs) only for a fleet holding such an account. The old
 // single projector's address still lands here.
 Route::get('/projectors/{tool}/export.csv', [ProjectorController::class, 'export'])->whereIn('tool', array_keys(config('finance.account_projectors')))->name('projectors.export');
-Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', ...array_keys(config('finance.account_projectors'))])->name('projectors');
+Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', 'social-security', ...array_keys(config('finance.account_projectors'))])->name('projectors');
+// The Social Security projector's saved past earnings, a person's whole
+// record at a time, and its projected benefits sent to the Strategizer.
+Route::put('/projectors/social-security/earnings', [SocialSecurityProjectorController::class, 'updateEarnings'])->name('projectors.social-security.earnings');
+Route::put('/projectors/social-security/benefits', [SocialSecurityProjectorController::class, 'applyBenefits'])->name('projectors.social-security.benefits');
 Route::redirect('/projector', '/finance/projectors');
 Route::get('/real-estate', [RealEstateController::class, 'index'])->name('real-estate');
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies

@@ -64,6 +64,7 @@ class GuestFleet
             $this->copyOutlookAdjustments($outlooks, $flows, $holdings);
 
             $this->copySocialSecurityStrategies($source, $guest);
+            $this->copySocialSecurityEarnings($source, $guest);
             $this->copyWithdrawalStrategies($source, $guest, $outlooks);
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
@@ -426,6 +427,13 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'name' => $this->numbered('social_security', 'Strategy', always: true),
             ]);
+        }
+    }
+
+    private function copySocialSecurityEarnings(User $source, User $guest): void
+    {
+        foreach ($this->rowsOf('fin_social_security_earnings', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_social_security_earnings', [...$row, 'user_id' => $guest->id, 'amount' => $this->money($row['amount'])]);
         }
     }
 

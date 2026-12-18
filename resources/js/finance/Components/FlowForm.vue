@@ -80,6 +80,8 @@ const form = useForm(() => ({
     is_inflation_adjusted: false,
     taxation: null,
     taxed_portion: 100,
+    // Whose Social Security record a wage or self-employment income builds.
+    earner: 'self',
     is_essential: false,
     // Costs exactly the amount, so each month's actual is recorded for it.
     is_exact: false,
@@ -202,6 +204,9 @@ const onCategoryChange = () => {
 };
 
 const isIncome = computed(() => form.direction === 'income');
+// A wage or self-employment income is someone's Social Security earnings:
+// asked whose only when there is a spouse it could be.
+const asksEarner = computed(() => isIncome.value && usePage().props.has_spouse && ['w2', 'self_employed'].includes(form.taxation));
 
 /*
  * Where an expense is paid from: an account, or a credit card. One select
@@ -536,6 +541,12 @@ const save = () => {
                 </Field>
                 <Field v-if="form.taxation" label="Taxed portion" suffix="%" hint="Usually all of it. Social Security is at most 85." :error="form.errors.taxed_portion">
                     <input v-model.number="form.taxed_portion" type="number" min="0" max="100" step="0.1" required>
+                </Field>
+                <Field v-if="asksEarner" label="Earned by" hint="Whose Social Security record it counts toward." :error="form.errors.earner">
+                    <select v-model="form.earner">
+                        <option value="self">You</option>
+                        <option value="spouse">Spouse</option>
+                    </select>
                 </Field>
             </div>
             <fieldset v-else class="flex items-center gap-5 text-sm text-fin-charcoal">

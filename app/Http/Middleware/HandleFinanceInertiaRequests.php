@@ -85,6 +85,9 @@ class HandleFinanceInertiaRequests extends Middleware
             // The profile's inflation rate: what the flow form shows an
             // inflation-adjusted income or expense rising by.
             'inflation_rate' => fn () => $user ? Profile::for($user)->inflation_rate : null,
+            // Whether the profile has a spouse: the flow form then asks whose
+            // a wage is, for their Social Security records.
+            'has_spouse' => fn () => $user ? Profile::for($user)->spouse_birth_date !== null : false,
             // The profile's market return: what the holding form shows an
             // account that follows the market growing at.
             'market_return_rate' => fn () => $user ? Profile::for($user)->market_return_rate : null,

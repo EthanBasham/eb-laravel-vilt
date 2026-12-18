@@ -8,6 +8,7 @@ use App\Models\Finance\Armada;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\SocialSecurityEarning;
 use Carbon\Carbon;
 
 /**
@@ -66,6 +67,9 @@ class SaveFlowRequest extends FinanceRequest
             // The share of the income that is taxed at all. Only read when
             // it has a treatment; an expense carries the default and ignores it.
             'taxed_portion' => ['required', 'numeric', 'between:0,100'],
+            // Whose Social Security record a wage or self-employment income
+            // builds. Left out, as older callers do, it stays as it was.
+            'earner' => ['sometimes', 'string', Rule::in(SocialSecurityEarning::PEOPLE)],
             'is_essential' => ['required', 'boolean'],
             // An expense that costs exactly what it is planned at, so the
             // budget records it each month. Left out, it stays as it was.
@@ -245,6 +249,7 @@ class SaveFlowRequest extends FinanceRequest
                 'annual_growth_rate' => 0,
                 'is_inflation_adjusted' => false,
                 'taxation' => null,
+                'earner' => 'self',
                 'starts_on' => null,
                 'ends_on' => null,
                 'is_exact' => false,
@@ -263,9 +268,25 @@ class SaveFlowRequest extends FinanceRequest
             'percent' => isset($validated['percent_of_id']) ? $validated['percent'] : null,
             'schedule' => $this->schedule($validated['frequency'], $validated['schedule'] ?? []),
             'starts_on' => $validated['starts_on'] ?? ($validated['frequency'] === 'once' ? now()->toDateString() : null),
+            'earner' => $this->earner($validated),
             'is_exact' => $isExact,
             'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
         ];
+    }
+
+    /**
+     * Whose Social Security record it builds: only a W-2 wage or
+     * self-employment income builds one, so anything else is the owner's.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function earner(array $validated): string
+    {
+        if ($validated['direction'] !== 'income' || ! in_array($validated['taxation'] ?? null, ['w2', 'self_employed'], true)) {
+            return 'self';
+        }
+
+        return $validated['earner'] ?? $this->route('flow')?->earner ?? 'self';
     }
 
     /**

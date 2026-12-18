@@ -14,6 +14,7 @@ use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
+use App\Models\Finance\SocialSecurityEarning;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
@@ -227,6 +228,7 @@ class SampleFleet
             Transfer::query()->onlyOwnedBy($user)->delete();
             Armada::query()->onlyOwnedBy($user)->delete();
             SocialSecurityStrategy::query()->onlyOwnedBy($user)->delete();
+            SocialSecurityEarning::query()->onlyOwnedBy($user)->delete();
             WithdrawalStrategy::query()->onlyOwnedBy($user)->delete();
             ConversionStrategy::query()->onlyOwnedBy($user)->delete();
             MonteCarloRun::query()->onlyOwnedBy($user)->delete();

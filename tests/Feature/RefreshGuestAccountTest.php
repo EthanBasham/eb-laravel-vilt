@@ -16,6 +16,7 @@ use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
+use App\Models\Finance\SocialSecurityEarning;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
 use App\Models\User;
@@ -115,6 +116,7 @@ it('scales every amount in the copied fleet', function () {
     $owner = guestSource();
     ownerFleet($owner);
     Holding::factory()->for($owner)->liability('credit_card')->create(['credit_limit' => 4000]);
+    SocialSecurityEarning::factory()->for($owner)->create(['year' => 2020, 'amount' => 40000]);
 
     $this->artisan('guest:refresh');
 
@@ -132,6 +134,7 @@ it('scales every amount in the copied fleet', function () {
         ->conversion_amount->toEqual(15000)
         ->overrides->toEqual(['2030' => ['conversion' => 30000, 'withheld' => null]])
         ->and(Transfer::query()->onlyOwnedBy($guest)->value('amount'))->toEqual(450)
+        ->and(SocialSecurityEarning::recordFor($guest, 'self'))->toEqual([2020 => 60000])
         ->and(LoanRecord::query()->onlyOwnedBy($guest)->whereNotNull('payoff_amount')->sole())
         ->payoff_amount->toEqual(270000)
         ->cash_out->toEqual(30000)
