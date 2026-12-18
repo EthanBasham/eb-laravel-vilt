@@ -4,19 +4,28 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\User;
+use Carbon\CarbonInterface;
 
 /**
  * The Fleet page: every asset and liability, the properties, and a summary
  * of the balance sheet they make — how it has moved since the last balance
  * update, how long the cash would last, what the debt costs, and how fast net
- * worth is growing a month.
+ * worth is growing a month — and its parts over a few months either side of
+ * today.
  */
 class FleetBoard
 {
-    public function __construct(private Fleet $fleet) {}
+    /** How many months the trend looks back, and ahead. */
+    private const TREND_MONTHS = 3;
+
+    public function __construct(
+        private Fleet $fleet,
+        private FleetProjector $projector,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -38,6 +47,7 @@ class FleetBoard
             'totals' => $totals,
             'breakdown' => $breakdown,
             'credit' => $this->fleet->credit($holdings),
+            'trend' => $this->trend($user, $leaves, $breakdown),
             'summary' => [
                 ...$this->sinceLastUpdate($user, $totals),
                 'runway' => $this->runway($breakdown['liquid'], $this->fleet->cashflow($flows, $holdings)['expenses']),
@@ -145,5 +155,79 @@ class FleetBoard
             'growth' => round($growth, 2),
             'market_rate' => (float) $profile->market_return_rate,
         ];
+    }
+
+    /**
+     * Net worth and its parts month by month: the last balance update in
+     * each of the past few months (a month with none is left out), today,
+     * and the same months ahead as FleetProjector walks the holdings
+     * forward. `offset` is months from today.
+     *
+     * @param  Collection<int, Holding>  $leaves
+     * @param  array{retirement: float, liquid: float, invested: float, equity: float, unsecured_debt: float}  $breakdown
+     * @return list<array{month: string, offset: int, kind: string, taken_on: ?string, retirement: float, liquid: float, invested: float, equity: float, unsecured_debt: float, net_worth: float}>
+     */
+    private function trend(User $user, Collection $leaves, array $breakdown): array
+    {
+        $point = fn (CarbonInterface $month, int $offset, string $kind, array $parts, ?string $takenOn = null): array => [
+            'month' => $month->format('Y-m'),
+            'offset' => $offset,
+            'kind' => $kind,
+            'taken_on' => $takenOn,
+            ...$parts,
+            'net_worth' => round($parts['retirement'] + $parts['liquid'] + $parts['invested'] + $parts['equity'] - $parts['unsecured_debt'], 2),
+        ];
+
+        $thisMonth = now()->startOfMonth();
+        $points = [];
+
+        // The latest update in each past month is that month's actual.
+        $updates = BalanceUpdate::query()->onlyOwnedBy($user)
+            ->whereBetween('taken_at', [$thisMonth->copy()->subMonths(self::TREND_MONTHS), $thisMonth->copy()->subSecond()])
+            ->with('lines')->inDefaultOrder()->get()
+            ->groupBy(fn (BalanceUpdate $update): string => $update->taken_at->format('Y-m'))
+            ->map->last();
+
+        for ($offset = -self::TREND_MONTHS; $offset < 0; $offset++) {
+            $month = $thisMonth->copy()->addMonths($offset);
+            $update = $updates->get($month->format('Y-m'));
+
+            if ($update) {
+                $points[] = $point($month, $offset, 'recorded', $this->recordedBreakdown($update, $leaves), $update->taken_at->toDateString());
+            }
+        }
+
+        $points[] = $point($thisMonth, 0, 'current', $breakdown, now()->toDateString());
+
+        $projection = $this->projector->project($leaves, self::TREND_MONTHS)['holdings'];
+
+        for ($offset = 1; $offset <= self::TREND_MONTHS; $offset++) {
+            $parts = $this->fleet->breakdownOf($leaves, fn (Holding $leaf): float => $projection[$leaf->id][$offset]);
+            $points[] = $point($thisMonth->copy()->addMonths($offset), $offset, 'projected', $parts);
+        }
+
+        return $points;
+    }
+
+    /**
+     * A balance update's figures split as today's net worth is. Each line
+     * goes in its holding's part; a line whose holding has since been
+     * deleted (or now holds other accounts) can no longer say which, so an
+     * asset counts as equity — the part for everything not otherwise
+     * placed — and a debt as unsecured.
+     *
+     * @param  Collection<int, Holding>  $leaves
+     * @return array{retirement: float, liquid: float, invested: float, equity: float, unsecured_debt: float}
+     */
+    private function recordedBreakdown(BalanceUpdate $update, Collection $leaves): array
+    {
+        $balances = $update->lines->pluck('balance', 'holding_id');
+        $parts = $this->fleet->breakdownOf($leaves, fn (Holding $leaf): float => (float) ($balances[$leaf->id] ?? 0.0));
+        $orphans = $update->lines->filter(fn (BalanceUpdateLine $line): bool => $line->holding_id === null || ! $leaves->contains('id', $line->holding_id));
+
+        $parts['equity'] = round($parts['equity'] + (float) $orphans->where('side', 'asset')->sum('balance'), 2);
+        $parts['unsecured_debt'] = round($parts['unsecured_debt'] + (float) $orphans->where('side', 'liability')->sum('balance'), 2);
+
+        return $parts;
     }
 }

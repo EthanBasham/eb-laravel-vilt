@@ -8,6 +8,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\User;
+use Closure;
 
 /**
  * Reads a user's fleet — their holdings and flows — the way every tool wants
@@ -231,24 +232,55 @@ class Fleet
      */
     public function netWorthBreakdown(Collection $holdings): array
     {
-        $assets = $holdings->where('side', 'asset');
-        $debts = $holdings->where('side', 'liability');
-        $isSecured = fn (Holding $debt): bool => $debt->secured_by_id !== null || $debt->group === 'Secured debt';
+        return $this->breakdownOf($this->leaves($holdings), fn (Holding $leaf): float => $leaf->value);
+    }
 
-        $retirement = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Retirement')->sum->value;
-        $choosesLiquidity = fn (Holding $holding): bool => (bool) config("finance.holding_types.{$holding->type}.has_liquidity_choice", false);
+    /**
+     * netWorthBreakdown() at any set of balances: the leaves given, each
+     * valued by `$valueOf` — a balance update's figure, or a projected one.
+     * A leaf goes in the bucket of the holding it sits in, so an account
+     * inside a 401(k) is retirement money whatever its own type.
+     *
+     * @param  Collection<int, Holding>  $leaves
+     * @param  Closure(Holding): float  $valueOf
+     * @return array{retirement: float, liquid: float, invested: float, equity: float, unsecured_debt: float}
+     */
+    public function breakdownOf(Collection $leaves, Closure $valueOf): array
+    {
+        $sums = array_fill_keys(['retirement', 'liquid', 'invested', 'owned', 'secured_debt', 'unsecured_debt'], 0.0);
 
-        $liquid = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Cash' || ($choosesLiquidity($holding) && $holding->is_liquid))->sum->value;
-        $invested = (float) $assets->filter(fn (Holding $holding): bool => $holding->group === 'Investments' || ($choosesLiquidity($holding) && ! $holding->is_liquid))->sum->value;
-        $owned = (float) $assets->sum->value - $retirement - $liquid - $invested;
+        foreach ($leaves as $leaf) {
+            $sums[$this->bucketOf($leaf->parent ?? $leaf)] += $valueOf($leaf);
+        }
 
         return [
-            'retirement' => round($retirement, 2),
-            'liquid' => round($liquid, 2),
-            'invested' => round($invested, 2),
-            'equity' => round($owned - (float) $debts->filter($isSecured)->sum->value, 2),
-            'unsecured_debt' => round((float) $debts->reject($isSecured)->sum->value, 2),
+            'retirement' => round($sums['retirement'], 2),
+            'liquid' => round($sums['liquid'], 2),
+            'invested' => round($sums['invested'], 2),
+            'equity' => round($sums['owned'] - $sums['secured_debt'], 2),
+            'unsecured_debt' => round($sums['unsecured_debt'], 2),
         ];
+    }
+
+    /**
+     * Which part of net worth a top-level holding's money is, as
+     * netWorthBreakdown() describes: `owned` and `secured_debt` together
+     * make equity.
+     */
+    public function bucketOf(Holding $holding): string
+    {
+        if (! $holding->is_asset) {
+            return $holding->secured_by_id !== null || $holding->group === 'Secured debt' ? 'secured_debt' : 'unsecured_debt';
+        }
+
+        $choosesLiquidity = (bool) config("finance.holding_types.{$holding->type}.has_liquidity_choice", false);
+
+        return match (true) {
+            $holding->group === 'Retirement' => 'retirement',
+            $holding->group === 'Cash' || ($choosesLiquidity && $holding->is_liquid) => 'liquid',
+            $holding->group === 'Investments' || $choosesLiquidity => 'invested',
+            default => 'owned',
+        };
     }
 
     /**

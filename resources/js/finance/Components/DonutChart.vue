@@ -15,6 +15,8 @@ const props = defineProps({
     // [{ label, value }]
     items: { type: Array, required: true },
     centerLabel: { type: String, default: 'Total' },
+    // A smaller ring and a narrower list, for sharing a row with other charts.
+    compact: { type: Boolean, default: false },
 });
 
 const MAX_PARTS = chartColors.length;
@@ -66,8 +68,8 @@ const active = ref(null);
 </script>
 
 <template>
-    <div class="flex flex-wrap items-center gap-6">
-        <div class="relative h-40 w-40 shrink-0">
+    <div class="flex flex-wrap items-center" :class="compact ? 'gap-4' : 'gap-6'">
+        <div class="relative shrink-0" :class="compact ? 'h-32 w-32' : 'h-40 w-40'">
             <svg viewBox="0 0 100 100" class="h-full w-full -rotate-90" role="img" :aria-label="arcs.map((arc) => `${arc.label} ${arc.share}%`).join(', ')">
                 <circle cx="50" cy="50" :r="RADIUS" fill="none" stroke="var(--color-fin-grey-100)" stroke-width="11" />
                 <circle
@@ -88,7 +90,7 @@ const active = ref(null);
 
         <!-- Wide enough that a label is never cut: in a narrow card the list
              drops under the ring instead of squeezing beside it. -->
-        <ul class="flex min-w-56 flex-1 flex-col gap-2 text-sm">
+        <ul class="flex flex-1 flex-col text-sm" :class="compact ? 'min-w-44 gap-1.5' : 'min-w-56 gap-2'">
             <li
                 v-for="(arc, index) in arcs" :key="index"
                 class="flex items-center justify-between gap-3 rounded-md px-1"

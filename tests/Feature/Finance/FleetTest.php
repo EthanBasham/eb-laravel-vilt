@@ -6,6 +6,7 @@ use App\Models\Finance\Holding;
 use App\Models\Finance\Position;
 use App\Models\User;
 use App\Services\Finance\Fleet;
+use Carbon\CarbonInterface;
 
 /**
  * @return array<string, mixed>
@@ -512,4 +513,51 @@ it('leaves out what it cannot measure: no updates, no debt, no spending', functi
             ->where('summary.since', null)
             ->where('summary.runway.months', null)
             ->where('summary.debt', null));
+});
+
+it('charts net worth by part from the last update in each of the past three months, through today, to three months ahead', function () {
+    $user = User::factory()->create();
+    $savings = Holding::factory()->for($user)->ofType('savings')->create(['balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 100]);
+    $card = Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 1200, 'annual_rate' => 0, 'monthly_contribution' => 100]);
+
+    $record = function (CarbonInterface $at, array $lines) use ($user): void {
+        BalanceUpdate::factory()->for($user)->create(['taken_at' => $at])->lines()->createMany($lines);
+    };
+
+    // Two months back has two updates: the later one is the month's.
+    $record(now()->startOfMonth()->subMonths(2)->addDays(2), [['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 1]]);
+    $record(now()->startOfMonth()->subMonths(2)->addDays(20), [
+        ['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 9000],
+        ['holding_id' => $card->id, 'name' => 'Card', 'side' => 'liability', 'balance' => 1500],
+        // Since deleted: counted as equity, as no part can be told for it.
+        ['holding_id' => null, 'name' => 'Old car', 'side' => 'asset', 'balance' => 4000],
+    ]);
+    // Last month has none, and four months back is out of range.
+    $record(now()->startOfMonth()->subMonths(4), [['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 1]]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->has('trend', 5)
+            ->where('trend.0', [
+                'month' => now()->startOfMonth()->subMonths(2)->format('Y-m'),
+                'offset' => -2,
+                'kind' => 'recorded',
+                'taken_on' => now()->startOfMonth()->subMonths(2)->addDays(20)->toDateString(),
+                'retirement' => 0,
+                'liquid' => 9000,
+                'invested' => 0,
+                'equity' => 4000,
+                'unsecured_debt' => 1500,
+                'net_worth' => 11500,
+            ])
+            ->where('trend.1.kind', 'current')
+            ->where('trend.1.offset', 0)
+            ->where('trend.1.net_worth', 8800)
+            // Savings take $100 a month and the card is paid $100 a month: +$200 a month.
+            ->where('trend.4.kind', 'projected')
+            ->where('trend.4.offset', 3)
+            ->where('trend.4.month', now()->startOfMonth()->addMonths(3)->format('Y-m'))
+            ->where('trend.4.liquid', 10300)
+            ->where('trend.4.unsecured_debt', 900)
+            ->where('trend.4.net_worth', 9400));
 });

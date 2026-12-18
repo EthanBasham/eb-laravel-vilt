@@ -8,6 +8,7 @@ paths:
   - app/Services/Finance/HouseholdBoard.php
   - 'app/Services/Finance/{YearGlanceBoard,BalanceRecorder,FleetLedger,OutlookBoard}.php'
   - app/Services/Finance/MonthGlanceBoard.php
+  - 'app/Services/Finance/{Fleet,FleetBoard}.php'
 ---
 
 # Finance
@@ -65,3 +66,6 @@ Since 2026-12-17 TaxCalculator::flowTaxFor() applies self-employment tax on 92.3
 
 ## Card charges: a card on autopay pays nothing a month of its own; charges are the spending
 Since 2026-12-17 an expense can be charged to a credit card (fin_flows.card_id, items inherit the outer flow's card; Flow::charged_card_id). Its routed_account_id is then null, and FleetLedger adds it to the card (`charges`), takes cashback off it (`rewards`) or pays it into rewards_account_id. A card on autopay (Holding::is_autopaid: pays_in_full + payment_account_id) stores monthly_contribution 0 (SaveHoldingRequest forces it) so Fleet::cashflow/loan lines never count its payment as spending twice; FleetLedger pays its opening balance from the account each month with no interest, and Month at a Glance takes CardStatements payments on due dates. Cashback after caps comes only from CardRewards (forCard/shares); OutlookBoard::rows puts card_id + cashback on each row. A card NOT on autopay with charges still double-counts in run-rate cashflow (payment + charges) — CardBoard flags it (is_carrying); fix there if it ever matters.
+
+## Net worth parts come from Fleet::bucketOf/breakdownOf only; trend colours follow the ring's rank
+Since 2026-12-17 netWorthBreakdown() is breakdownOf(leaves, value) over Fleet::bucketOf(), keyed by each leaf's top-level holding (an account inside a 401(k) is retirement). The Fleet trend (FleetBoard::trend: last balance update in each of the past 3 months, today, 3 months of FleetProjector) splits recorded and projected balances through the same breakdownOf — never classify holdings a second way. Lines of deleted holdings count as equity/unsecured debt. DonutChart colours parts by size rank, so Fleet.vue's trendParts mirrors that ranking to keep the two charts' colours matched; change both together.

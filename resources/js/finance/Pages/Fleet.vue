@@ -8,7 +8,8 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import FlotillaForm from '../Components/FlotillaForm.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
-import { asDate, money, moneyExact, moneySigned, number, percent, signTone } from '../lib/format';
+import StackedAreaChart from '../Components/StackedAreaChart.vue';
+import { asDate, chartColors, money, moneyExact, moneySigned, number, percent, signTone } from '../lib/format';
 
 const props = defineProps({
     assets: Array,
@@ -28,6 +29,9 @@ const props = defineProps({
     // the liquid money covers; the debts' average rate and payments (null
     // with none owed); and net worth's monthly gain, put in and grown.
     summary: Object,
+    // Net worth and its parts by month: the last balance update in each of
+    // the past three months, today, and three months projected.
+    trend: Array,
 });
 
 // `adding` is the side a new holding starts on, or null when the form is shut.
@@ -124,6 +128,21 @@ const parts = computed(() => [
     { label: 'Equity', value: props.breakdown.equity },
 ]);
 
+/*
+ * The trend chart's areas, in the ring's colours. The ring colours its parts
+ * by size, largest first, so the same order is followed here; a part with
+ * nothing in it today takes the next colour along. Largest at the bottom.
+ */
+const trendParts = computed(() => {
+    const keys = { Retirement: 'retirement', 'Non-retirement · liquid': 'liquid', 'Non-retirement · invested': 'invested', Equity: 'equity' };
+    const ranked = [
+        ...parts.value.filter((part) => part.value > 0).sort((a, b) => b.value - a.value),
+        ...parts.value.filter((part) => part.value <= 0),
+    ];
+
+    return ranked.map((part, index) => ({ key: keys[part.label], label: part.label, color: chartColors[index] }));
+});
+
 // The three totals in the equation, each with its change since the last
 // update. A debt going down is the good news, so its colour is turned round.
 const figures = computed(() => [
@@ -131,6 +150,9 @@ const figures = computed(() => [
     { key: 'liabilities', label: 'Liabilities', value: props.totals.liabilities, tone: (change) => signTone(-change) },
     { key: 'net_worth', label: 'Net worth', value: props.totals.net_worth, tone: signTone, lead: true },
 ]);
+
+// What stands before each figure in the formula.
+const operators = ['', '−', '='];
 
 // This month on At a Glance, where the quick balance update lives.
 const glanceHref = `/finance/glance/${new Date().getFullYear()}/${new Date().getMonth() + 1}`;
@@ -149,24 +171,41 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
 
         <div v-else class="flex flex-col gap-5">
             <Card>
-                <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:gap-20">
-                    <div class="flex shrink-0 flex-wrap items-start gap-x-5 gap-y-3">
-                        <template v-for="(figure, index) in figures" :key="figure.key">
-                            <span v-if="index" class="pt-5 text-xl text-fin-grey-400" aria-hidden="true">{{ index === 1 ? '−' : '=' }}</span>
-                            <div>
-                                <p class="text-xs font-medium text-fin-grey-500">{{ figure.label }}</p>
-                                <p class="mt-1 text-2xl font-semibold tracking-tight" :class="figure.lead ? 'text-fin-green-600' : 'text-fin-black'">{{ money(figure.value) }}</p>
-                                <p v-if="summary.since" class="mt-0.5 text-xs" :class="summary.since[figure.key] ? figure.tone(summary.since[figure.key]) : 'text-fin-grey-500'">
-                                    {{ moneySigned(summary.since[figure.key]) }} <span class="text-fin-grey-500">since {{ asDate(summary.since.taken_on, { month: 'short', day: 'numeric' }) }}</span>
-                                </p>
-                            </div>
-                        </template>
+                <div class="flex flex-col gap-8 xl:flex-row xl:items-center xl:gap-12">
+                    <!-- The formula with its breakdown under it, and the timeline beside both. -->
+                    <div class="flex shrink-0 flex-col gap-6">
+                        <div class="flex flex-wrap items-start gap-x-5 gap-y-3 xl:flex-nowrap">
+                            <template v-for="(figure, index) in figures" :key="figure.key">
+                                <span v-if="index" class="pt-5 text-xl text-fin-grey-400" aria-hidden="true">{{ operators[index] }}</span>
+                                <div>
+                                    <p class="text-xs font-medium whitespace-nowrap text-fin-grey-500">{{ figure.label }}</p>
+                                    <p class="mt-0.5 text-2xl font-semibold tracking-tight whitespace-nowrap" :class="figure.lead ? 'text-fin-green-600' : 'text-fin-black'">{{ money(figure.value) }}</p>
+                                    <p v-if="summary.since" class="text-xs whitespace-nowrap" :class="summary.since[figure.key] ? figure.tone(summary.since[figure.key]) : 'text-fin-grey-500'">
+                                        {{ moneySigned(summary.since[figure.key]) }} <span class="text-fin-grey-500">since {{ asDate(summary.since.taken_on, { month: 'short', day: 'numeric' }) }}</span>
+                                    </p>
+                                </div>
+                            </template>
+                        </div>
+
+                        <div class="min-w-0">
+                            <DonutChart compact :items="parts" :center-label="breakdown.unsecured_debt ? 'Before debt' : 'Net worth'" />
+                            <p v-if="breakdown.unsecured_debt" class="mt-2 text-xs text-fin-grey-500">
+                                Less {{ money(breakdown.unsecured_debt) }} of unsecured debt, which belongs to none of these.
+                            </p>
+                        </div>
                     </div>
 
-                    <div class="w-full min-w-0 max-w-[500px]">
-                        <DonutChart :items="parts" :center-label="breakdown.unsecured_debt ? 'Before debt' : 'Net worth'" />
-                        <p v-if="breakdown.unsecured_debt" class="mt-2 text-xs text-fin-grey-500">
-                            Less {{ money(breakdown.unsecured_debt) }} of unsecured debt, which belongs to none of these.
+                    <div class="min-w-0 flex-1">
+                        <StackedAreaChart
+                            :points="trend" :parts="trendParts" :height="200"
+                            :total="{ key: 'net_worth', label: 'Net worth', color: 'var(--color-fin-black)' }"
+                            :less="{ key: 'unsecured_debt', label: 'Unsecured debt' }"
+                        />
+                        <p class="mt-2 text-xs text-fin-grey-500">
+                            <template v-if="!summary.updated_on">No balance updates recorded yet.</template>
+                            <template v-else-if="trend[0].offset === 0">Balances last updated {{ asDate(summary.updated_on) }}; none in the past three months to look back on.</template>
+                            <template v-else>Balances last updated {{ asDate(summary.updated_on) }}.</template>
+                            <Link :href="glanceHref" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>
                         </p>
                     </div>
                 </div>
@@ -204,11 +243,6 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                         <dd class="mt-0.5 text-xs text-fin-grey-500">Each asset at its expected rate; market accounts at {{ percent(summary.momentum.market_rate, 1) }}</dd>
                     </div>
                 </dl>
-
-                <p class="mt-5 text-xs text-fin-grey-500">
-                    {{ summary.updated_on ? `Balances last updated ${asDate(summary.updated_on)}.` : 'No balance updates recorded yet.' }}
-                    <Link :href="glanceHref" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>
-                </p>
             </Card>
 
             <Card
