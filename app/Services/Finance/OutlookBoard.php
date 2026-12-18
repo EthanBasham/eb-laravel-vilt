@@ -817,12 +817,20 @@ class OutlookBoard
                     continue;
                 }
 
-                foreach (TaxCalculator::shifted($row['taxation'], $pay, $row['taxable_share'], $row['pretax'] ?? null) as $taxation => $amount) {
+                $parts = TaxCalculator::shifted($row['taxation'], $pay, $row['taxable_share'], $row['pretax'] ?? null);
+
+                foreach ($parts as $taxation => $amount) {
                     $years[$year]['taxed'][$taxation] = max(0.0, ($years[$year]['taxed'][$taxation] ?? 0.0) + $amount);
 
                     if (isset($years[$year]['indexed_taxed'][$taxation])) {
                         $years[$year]['indexed_taxed'][$taxation] = min($years[$year]['indexed_taxed'][$taxation], $years[$year]['taxed'][$taxation]);
                     }
+                }
+
+                // Its kinds move with it, or the QBI deduction and a state's
+                // exclusions would be figured on pay no longer in the year.
+                foreach (TaxCalculator::shiftedKinds($row, $pay * $row['taxable_share'], $parts) as $kind => $amount) {
+                    $years[$year]['kinds'][$kind] = max(0.0, ($years[$year]['kinds'][$kind] ?? 0.0) + $amount);
                 }
             }
         }
@@ -838,7 +846,7 @@ class OutlookBoard
                 foreach (TaxCalculator::rentalDeductions([$property]) as $taxation => $reduction) {
                     $years[$year]['taxed'][$taxation] = max(0.0, $years[$year]['taxed'][$taxation] - $reduction);
 
-                    if (isset($property['indexed'][$taxation])) {
+                    if (isset($property['indexed'][$taxation]) && $property['taxed'][$taxation] > 0) {
                         $years[$year]['indexed_taxed'][$taxation] -= $reduction * $property['indexed'][$taxation] / $property['taxed'][$taxation];
                     }
                 }

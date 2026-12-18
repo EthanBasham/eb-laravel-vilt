@@ -97,6 +97,19 @@ it('moves the tax on shifted pay into the year it is taxed, and leaves the cash 
             ->where('projection.1.total', fn ($total) => $total > $page->toArray()['props']['projection'][2]['total']));
 });
 
+it('moves the qualified business income the QBI deduction is figured on with the pay', function () {
+    [$user, $contract] = deferringContractor();
+    IncomeShift::factory()->of($contract)->create(['amount' => 12000]);
+
+    expect(TaxCalculator::runRateAmounts(app(Fleet::class)->flows($user), 2026)['kinds']['qualified_business'])->toEqualWithDelta(4000, 0.01);
+
+    $board = app(OutlookBoard::class);
+    $years = $board->yearly($board->rows(app(Fleet::class)->flows($user), collect(), Profile::for($user)));
+
+    expect($years[2026]['kinds']['qualified_business'])->toEqualWithDelta(4000, 0.01)
+        ->and($years[2027]['kinds']['qualified_business'])->toEqualWithDelta(28000, 0.01);
+});
+
 it('never takes a year\'s taxed income below nothing', function () {
     [$user, $contract] = deferringContractor();
     IncomeShift::factory()->of($contract)->create(['amount' => 50000]);

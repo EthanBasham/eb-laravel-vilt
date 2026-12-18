@@ -384,15 +384,23 @@ class TaxCalculator
         }
 
         $shifted = 0.0;
+        $kinds = [...self::kindsOf($taxed, $yearly), ...$spouse];
 
         foreach ($shiftsFor === null ? [] : $taxed as $flow) {
-            foreach (self::shifted($flow->taxation, $flow->shiftIn($shiftsFor), $flow->taxable_share, $flow->pretax_shares) as $taxation => $amount) {
+            $pay = $flow->shiftIn($shiftsFor);
+            $parts = self::shifted($flow->taxation, $pay, $flow->taxable_share, $flow->pretax_shares);
+
+            foreach ($parts as $taxation => $amount) {
                 $amounts[$taxation] = max(0.0, ($amounts[$taxation] ?? 0.0) + $amount);
                 $shifted += $amount;
             }
+
+            foreach (self::shiftedKinds($flow, $pay * $flow->taxable_share, $parts) as $kind => $amount) {
+                $kinds[$kind] = max(0.0, ($kinds[$kind] ?? 0.0) + $amount);
+            }
         }
 
-        return ['amounts' => $amounts, 'kinds' => [...self::kindsOf($taxed, $yearly), ...$spouse], 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
+        return ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
     }
 
     /**
@@ -412,6 +420,27 @@ class TaxCalculator
         $sign = $pay < 0 ? -1.0 : 1.0;
 
         return array_map(fn (float $amount): float => $sign * $amount, self::splitWages($taxation, abs($pay) * $taxableShare, abs($pay), $pretax));
+    }
+
+    /**
+     * What an income's shift moves of each of the kinds flowTaxFor() asks
+     * after, signed as the shift is: its kind (kindsOf()) by the taxed pay
+     * moved, and the spouse's payroll income by the parts moved.
+     *
+     * @param  Flow|array<string, mixed>  $income  A flow, or an OutlookBoard row.
+     * @param  array<string, float>  $parts  shifted()'s result for the pay moved.
+     * @return array<string, float>
+     */
+    public static function shiftedKinds(Flow|array $income, float $taxedPay, array $parts): array
+    {
+        if ($taxedPay == 0.0) {
+            return [];
+        }
+
+        return [
+            ...array_filter(self::kindsOf([$income], fn (): float => $taxedPay)),
+            ...self::spousePayroll(data_get($income, 'earner'), $parts),
+        ];
     }
 
     /**
