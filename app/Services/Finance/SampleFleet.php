@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Armada;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\CardReward;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
@@ -153,6 +154,17 @@ class SampleFleet
             $holding('auto_loan', 'Car loan', 13800, ['annual_rate' => 6.9, 'monthly_contribution' => 410, 'payment_account_id' => $checking->id, 'secured_by_id' => $car->id, 'armada_id' => $foundational], $takenOut(22, 20800, 60));
             $card = $holding('credit_card', 'Rewards card', 3250, ['credit_limit' => 12000, 'annual_rate' => 23.9, 'monthly_contribution' => 250, 'payment_account_id' => $checking->id, 'armada_id' => $foundational]);
 
+            // The everyday card: on autopay, so each statement is paid whole
+            // from checking, with bonus categories the groceries and fuel
+            // below are charged to it in.
+            $cashback = $holding('credit_card', 'Everyday cashback card', 1180, ['credit_limit' => 9000, 'annual_rate' => 21.9, 'monthly_contribution' => 0, 'cashback_rate' => 1.5, 'statement_day' => 24, 'payment_day' => 19, 'pays_in_full' => true, 'payment_account_id' => $checking->id, 'armada_id' => $foundational]);
+            $bonus = fn (string $name, ?string $category, float $rate, ?float $cap = null, ?string $period = null): CardReward => CardReward::query()->create([
+                'user_id' => $user->id, 'holding_id' => $cashback->id, 'name' => $name, 'flow_category' => $category, 'rate' => $rate, 'cap_amount' => $cap, 'cap_period' => $period,
+            ]);
+            $groceries = $bonus('Groceries', 'food', 4, 6000, 'year');
+            $gas = $bonus('Gas & transit', 'transport', 3);
+            $dining = $bonus('Dining', 'entertainment', 3);
+
             // A side business, with its own money in and out
             $business = $holding('business', 'Basalt Consulting LLC', 60000, ['armada_id' => $businessArmada]);
             $flow('income', 'business', 'Retainer clients', 6500, 'quarterly', ['holding_id' => $business->id]);
@@ -180,11 +192,13 @@ class SampleFleet
             $item('healthcare', 'Health premiums', 430, 'monthly');
             $item('utilities', 'Utilities', 345, 'monthly');
             $item('utilities', 'Phones & internet', 195, 'monthly');
-            $item('food', 'Groceries', 240, 'weekly');
-            $item('transport', 'Fuel & upkeep', 260, 'monthly');
-            $item('subscriptions', 'Netflix', 22.99, 'monthly');
-            $item('subscriptions', 'Music & cloud storage', 26.98, 'monthly');
-            $item('entertainment', 'Eating out', 380, 'monthly');
+            $onCard = fn (Flow $flow, ?CardReward $reward = null): bool => $flow->update(['card_id' => $cashback->id, 'card_reward_id' => $reward?->id]);
+
+            $onCard($item('food', 'Groceries', 240, 'weekly'), $groceries);
+            $onCard($item('transport', 'Fuel & upkeep', 260, 'monthly'), $gas);
+            $onCard($item('subscriptions', 'Netflix', 22.99, 'monthly'));
+            $onCard($item('subscriptions', 'Music & cloud storage', 26.98, 'monthly'));
+            $onCard($item('entertainment', 'Eating out', 380, 'monthly'), $dining);
             $item('travel', 'Summer trip', 4800, 'annual');
 
             // What is left over is put to work: keep a cushion in checking,

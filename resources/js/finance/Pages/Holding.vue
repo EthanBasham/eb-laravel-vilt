@@ -3,6 +3,7 @@ import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
+import CardPanel from '../Components/CardPanel.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
 import Field from '../Components/Field.vue';
 import FinDialog from '../Components/FinDialog.vue';
@@ -27,6 +28,8 @@ const props = defineProps({
     history: Array,
     secured_by: Object,
     secured_debts: Array,
+    // A credit card's rewards, charges and statements (CardBoard); null otherwise.
+    card: { type: Object, default: null },
     // The paycheck lines paid into it, which set its contribution.
     payroll: Array,
     summary: Object,
@@ -168,6 +171,10 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     :hint="`After ${money(summary.debt)} borrowed against it`"
                 />
                 <StatTile
+                    v-else-if="holding.is_autopaid" label="Monthly payment" value="Statement"
+                    :hint="`Autopay pays each in full from ${holding.payment_account_name}`"
+                />
+                <StatTile
                     v-else :label="isAsset ? 'Monthly contribution' : 'Monthly payment'" :value="holding.escrow ? moneyExact(holding.payment) : money(holding.payment)"
                     :hint="holding.escrow ? `${moneyExact(holding.contribution)} principal and interest, ${moneyExact(holding.escrow)} escrow` : ''"
                 />
@@ -303,6 +310,8 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     </table>
                 </div>
             </Card>
+
+            <CardPanel v-if="card" :holding="holding" :card="card" @edit-flow="editFlow" />
 
             <LoanHistory v-if="history.length" :history="history" @edit-record="(entry) => recordForm = { open: true, record: entry }" @edit-escrow="editingEscrow = true" />
 

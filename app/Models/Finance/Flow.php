@@ -36,6 +36,14 @@ use Database\Factories\Finance\FlowFactory;
  * own amount, frequency, rate and dates are ignored. Load `percentOf` before
  * reading amounts across a list — Fleet::flows() does.
  *
+ * An expense can be charged to a credit card (`card_id`) instead of paid from
+ * an account. It then earns cashback: the card's base rate, the rate of one
+ * of its bonus categories (`card_reward_id`), or a rate of its own
+ * (`cashback_rate`), in that order of precedence from last to first. An item
+ * inside another is charged to the outer flow's card unless it names its
+ * own. Load `card` and `cardReward` before reading cashback across a list —
+ * Fleet::flows() does.
+ *
  * An escrow expense (`is_escrow`) is the part of a loan's payment that goes to
  * property tax and insurance. It belongs to the loan and is written only from
  * it: see Holding::saveEscrow().
@@ -49,6 +57,10 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read bool $is_past
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
+ * @property-read ?int $charged_card_id
+ * @property-read ?Holding $charged_card
+ * @property-read float $cashback_percent
+ * @property-read ?string $cashback_source
  * @property-read bool $is_income
  * @property-read bool $is_share
  * @property-read bool $has_paycheck
@@ -67,7 +79,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -126,6 +138,7 @@ class Flow extends OwnedModel
             'is_exact' => 'boolean',
             'exact_from' => 'date',
             'is_escrow' => 'boolean',
+            'cashback_rate' => 'float',
             'starts_on' => 'date',
             'ends_on' => 'date',
         ];
@@ -649,11 +662,72 @@ class Flow extends OwnedModel
 
     /**
      * The asset the flow is paid into or out of, if any. An item inside
-     * another is paid from wherever the outer flow is unless it names its own.
+     * another is paid from wherever the outer flow is unless it names its
+     * own, or is charged to a card: then it leaves no account until the
+     * card is paid.
      */
     protected function routedAccountId(): Attribute
     {
-        return Attribute::get(fn (): ?int => $this->account_id ?? $this->parent?->account_id);
+        return Attribute::get(fn (): ?int => $this->charged_card_id !== null ? null : $this->account_id ?? $this->parent?->account_id);
+    }
+
+    /**
+     * The credit card it is charged to, if any. An item inside another is
+     * charged wherever the outer flow is unless it names its own card.
+     */
+    protected function chargedCardId(): Attribute
+    {
+        return Attribute::get(fn (): ?int => $this->direction === 'expense' ? ($this->card_id ?? $this->parent?->card_id) : null);
+    }
+
+    /** The card itself, read from whichever of the two names it. */
+    protected function chargedCard(): Attribute
+    {
+        return Attribute::get(function (): ?Holding {
+            if ($this->charged_card_id === null) {
+                return null;
+            }
+
+            return $this->card_id !== null ? $this->card : $this->parent?->card;
+        });
+    }
+
+    /**
+     * Where its cashback rate comes from: `custom` (a rate of its own),
+     * `category` (one of the card's bonus categories) or `base` (the card's
+     * rate on everything). Null when it is charged to no card.
+     */
+    protected function cashbackSource(): Attribute
+    {
+        return Attribute::get(function (): ?string {
+            if ($this->charged_card === null) {
+                return null;
+            }
+
+            if ($this->cashback_rate !== null) {
+                return 'custom';
+            }
+
+            if ($this->card_reward_id !== null && $this->cardReward?->holding_id === $this->charged_card_id) {
+                return 'category';
+            }
+
+            return 'base';
+        });
+    }
+
+    /**
+     * The cashback it earns, as a percentage of what is charged, before any
+     * bonus category's cap: see CardRewards for what the caps leave of it.
+     */
+    protected function cashbackPercent(): Attribute
+    {
+        return Attribute::get(fn (): float => match ($this->cashback_source) {
+            'custom' => $this->cashback_rate,
+            'category' => $this->cardReward->rate,
+            'base' => (float) $this->charged_card->cashback_rate,
+            default => 0.0,
+        });
     }
 
     /**
@@ -804,6 +878,15 @@ class Flow extends OwnedModel
             'parent_id' => $this->parent_id,
             'account_id' => $this->account_id,
             'account_name' => $this->account?->name,
+            // The card it is charged to, and the cashback that earns.
+            'card_id' => $this->card_id,
+            'card_name' => $this->charged_card?->name,
+            'is_card_inherited' => $this->card_id === null && $this->charged_card_id !== null,
+            'card_reward_id' => $this->card_reward_id,
+            'card_reward_name' => $this->cashback_source === 'category' ? $this->cardReward->name : null,
+            'cashback_rate' => $this->cashback_rate,
+            'cashback_percent' => $this->cashback_percent,
+            'cashback_source' => $this->cashback_source,
             'is_itemized' => $this->is_itemized,
             'items_count' => $this->children->count(),
             'direction' => $this->direction,
@@ -895,6 +978,26 @@ class Flow extends OwnedModel
     public function account(): BelongsTo
     {
         return $this->belongsTo(Holding::class, 'account_id');
+    }
+
+    /**
+     * The credit card it is charged to.
+     *
+     * @return BelongsTo<Holding, $this>
+     */
+    public function card(): BelongsTo
+    {
+        return $this->belongsTo(Holding::class, 'card_id');
+    }
+
+    /**
+     * The card's bonus category it earns, if one was chosen.
+     *
+     * @return BelongsTo<CardReward, $this>
+     */
+    public function cardReward(): BelongsTo
+    {
+        return $this->belongsTo(CardReward::class);
     }
 
     /** @return BelongsTo<Flow, $this> */

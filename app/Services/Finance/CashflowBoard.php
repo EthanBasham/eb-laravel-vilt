@@ -28,6 +28,7 @@ class CashflowBoard
     public function __construct(
         private Fleet $fleet,
         private TaxCalculator $tax,
+        private CardBoard $cards,
     ) {}
 
     /**
@@ -65,6 +66,8 @@ class CashflowBoard
             'expenses_by_category' => $expensesByCategory,
             // What a flow can belong to, a flotilla as one choice.
             'holdings' => $this->fleet->flowOwners($user),
+            // Each card's spend and cashback, and expenses that would earn more elsewhere.
+            'card_rewards' => $this->cards->summary($user, $flows),
             'transfers' => Transfer::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['from.parent', 'to.parent'])->get()->map->props->values(),
         ];
     }

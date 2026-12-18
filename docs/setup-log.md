@@ -6228,3 +6228,24 @@ Replaces the storage described in the entry above.
   migration moves their data and reverses, losing only an original's costs and notes.
 - The refinance's routes are now `finance.loan-records.*`, and edit any record. Only refinances can be
   removed. A refinanced loan can't be changed to a card or HELOC until its refinances are removed.
+
+## 2026-12-17 — Credit cards: cashback, charged expenses, statements and autopay
+
+- Migrations `2026_12_17_182504`–`182506`: a card (config `has_rewards`, credit cards only) gets
+  `cashback_rate`, `statement_day`, `pays_in_full` and `rewards_account_id`; bonus categories live in
+  `fin_card_rewards` (`CardReward`: rate, optional expense-category match, optional cap per
+  month/quarter/year); a flow gets `card_id`, `card_reward_id` and `cashback_rate`.
+- An expense is paid from an account **or** charged to a card (one "Paid from" select). Cashback
+  defaults to the card's base rate; a bonus category or a custom rate can be chosen. Household items
+  inherit the household expense's card unless they name their own.
+- Services: `CardRewards` (rates after caps, per-flow shares, "could earn more" suggestions),
+  `CardStatements` (closing/due dates, statement balances, autopay payments, utilization, best purchase
+  day), `CardBoard` (the card section of the holding page and the Income & expenses summary).
+- Autopay decision: a card on autopay stores a monthly payment of 0 and pays each statement whole from
+  its payment account — in `FleetLedger` (opening balance each month, no interest) and in Month at a
+  Glance cash on hand (on each due date). Its charges are already counted as expenses, so counting its
+  payment too would double the spending. A card not on autopay is warned about on its page instead.
+- Today's card balance is taken as all due on the next statement; a statement already closed but not
+  yet due is not paid separately.
+- The sample fleet gains an "Everyday cashback card" on autopay with groceries (capped), gas and
+  dining categories; GuestFleet copies card rewards with generic names and scaled caps.

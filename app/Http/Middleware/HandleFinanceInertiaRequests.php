@@ -7,6 +7,7 @@ use App\Models\Finance\Armada;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
+use App\Services\Finance\CardBoard;
 use App\Services\Finance\Fleet;
 use Inertia\Middleware;
 
@@ -56,6 +57,7 @@ class HandleFinanceInertiaRequests extends Middleware
                 'frequencies' => config('finance.frequencies'),
                 'filing_statuses' => config('finance.tax.filing_statuses'),
                 'transfer_kinds' => config('finance.transfer_kinds'),
+                'card_reward_periods' => config('finance.card_reward_periods'),
             ],
             /*
              * The user's own lists, which the flow, holding and transfer
@@ -67,6 +69,15 @@ class HandleFinanceInertiaRequests extends Middleware
             'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'is_default'])->values() : [],
             'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side, 'holds_cash' => $holding->holds_cash])->values() : [],
+            // The credit cards an expense can be charged to, with their base
+            // cashback and bonus categories for the flow form to offer.
+            'cards' => fn () => $user ? app(CardBoard::class)->cards($user)
+                ->map(fn (Holding $card): array => [
+                    'id' => $card->id,
+                    'name' => $card->full_name,
+                    'cashback_rate' => $card->cashback_rate,
+                    'rewards' => $card->cardRewards->map->only(['id', 'name', 'rate', 'flow_category'])->values(),
+                ])->values() : [],
             // The incomes an expense can be a percentage of.
             'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an

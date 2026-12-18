@@ -56,6 +56,10 @@ return [
     | whether the fleet's net worth breakdown counts it as liquid or invested
     | money. Always non-retirement either way. Only "Other asset" today.
     |
+    | `has_rewards` makes a debt a card expenses can be charged to: it takes a
+    | base cashback rate, bonus categories (CardReward), a statement closing
+    | day and an autopay that clears each statement. Only credit cards.
+    |
     */
 
     'holding_types' => [
@@ -77,10 +81,41 @@ return [
         'heloc' => ['label' => 'HELOC', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 8.5, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
         'auto_loan' => ['label' => 'Auto loan', 'side' => 'liability', 'group' => 'Secured debt', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
         'student_loan' => ['label' => 'Student loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 5.5, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
-        'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true],
+        'credit_card' => ['label' => 'Credit card', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 22.0, 'tax' => 'taxable', 'investable' => false, 'has_credit_limit' => true, 'has_rewards' => true],
         'personal_loan' => ['label' => 'Personal loan', 'side' => 'liability', 'group' => 'Unsecured debt', 'rate' => 11.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
         'other_liability' => ['label' => 'Other liability', 'side' => 'liability', 'group' => 'Other', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false, 'has_loan_records' => true],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Card rewards
+    |--------------------------------------------------------------------------
+    |
+    | The periods a bonus category's spending cap can reset over, with how
+    | many of each fall in a year. Spend past the cap earns the card's base
+    | rate (CardRewards).
+    |
+    | `utilization` is what the card page grades the share of a limit a
+    | statement reports at: under `excellent`, under `good`, else high. The
+    | bureaus see the statement balance, not what is paid after it.
+    |
+    | `default_grace_days` is the gap assumed between a statement closing and
+    | its payment being due when a card gives no payment day.
+    |
+    */
+
+    'card_reward_periods' => [
+        'month' => ['label' => 'a month', 'per_year' => 12],
+        'quarter' => ['label' => 'a quarter', 'per_year' => 4],
+        'year' => ['label' => 'a year', 'per_year' => 1],
+    ],
+
+    'card_utilization' => [
+        'excellent' => 10,
+        'good' => 30,
+    ],
+
+    'card_default_grace_days' => 25,
 
     /*
     |--------------------------------------------------------------------------

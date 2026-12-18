@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconArrowLeft, IconHeartFilled, IconPencil, IconPigFilled, IconPlus, IconShieldFilled, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconCreditCard, IconHeartFilled, IconPencil, IconPigFilled, IconPlus, IconShieldFilled, IconTrash } from '@tabler/icons-vue';
 import { ref } from 'vue';
 import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
@@ -101,6 +101,9 @@ const splitTone = (part) => {
                                         <NeedWantMark :essential="item.is_essential" class="mr-2" />
                                         <span class="font-medium text-fin-black">{{ item.name }}</span>
                                         <span class="ml-2 text-xs text-fin-grey-500">{{ item.category_label }}<template v-if="!item.is_running"> · {{ item.starts_later ? 'not started' : 'ended' }}</template></span>
+                                        <span v-if="item.card_name" class="ml-2 inline-flex items-center gap-1 text-xs text-fin-grey-500" :title="item.is_card_inherited ? 'Charged where the household expenses are' : ''">
+                                            <IconCreditCard :size="13" aria-hidden="true" />{{ item.card_name }}<span v-if="item.cashback_percent" class="font-medium text-fin-green-600">· {{ percent(item.cashback_percent) }} back</span>
+                                        </span>
                                     </td>
                                     <td class="px-3 py-1.5 text-fin-grey-600">
                                         <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ moneyExact(item.amount) }}</span> {{ item.frequency_label }}<template v-if="item.schedule_label"> · {{ item.schedule_label }}</template></span>

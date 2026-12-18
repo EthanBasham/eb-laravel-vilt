@@ -52,7 +52,8 @@ class GuestFleet
             $holdings = $this->copyHoldings($source, $guest, $armadas, $flotillas);
             $this->copyProfileAccounts($source, $guest, $holdings);
             $this->copyPositions($holdings);
-            $flows = $this->copyFlows($source, $guest, $holdings, $armadas);
+            $cardRewards = $this->copyCardRewards($source, $guest, $holdings);
+            $flows = $this->copyFlows($source, $guest, $holdings, $armadas, $cardRewards);
             $this->copyActuals($source, $guest, $flows);
             $this->copyPaycheckLines($source, $guest, $flows, $holdings);
             $this->copyIncomeShifts($source, $guest, $flows);
@@ -166,6 +167,7 @@ class GuestFleet
                 'parent_id' => null,
                 'secured_by_id' => null,
                 'payment_account_id' => null,
+                'rewards_account_id' => null,
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
                 'flotilla_id' => $this->mapped($flotillas, $row['flotilla_id']),
                 'name' => $this->numbered('holdings', $this->holdingLabel($row)),
@@ -178,11 +180,12 @@ class GuestFleet
         }
 
         foreach ($rows as $row) {
-            if ($row['parent_id'] !== null || $row['secured_by_id'] !== null || $row['payment_account_id'] !== null) {
+            if ($row['parent_id'] !== null || $row['secured_by_id'] !== null || $row['payment_account_id'] !== null || $row['rewards_account_id'] !== null) {
                 DB::table('fin_holdings')->where('id', $ids[$row['id']])->update([
                     'parent_id' => $this->mapped($ids, $row['parent_id']),
                     'secured_by_id' => $this->mapped($ids, $row['secured_by_id']),
                     'payment_account_id' => $this->mapped($ids, $row['payment_account_id']),
+                    'rewards_account_id' => $this->mapped($ids, $row['rewards_account_id']),
                 ]);
             }
         }
@@ -209,14 +212,41 @@ class GuestFleet
     }
 
     /**
+     * A card's bonus categories: named for the expense category they match,
+     * else generically, rates kept, a cap scaled.
+     *
+     * @param  array<int, int>  $holdings
+     * @return array<int, int> New id by old.
+     */
+    private function copyCardRewards(User $source, User $guest, array $holdings): array
+    {
+        $ids = [];
+
+        foreach ($this->rowsOf('fin_card_rewards', 'user_id', [$source->id]) as $row) {
+            $holdingId = $holdings[$row['holding_id']];
+
+            $ids[$row['id']] = $this->insert('fin_card_rewards', [
+                ...$row,
+                'user_id' => $guest->id,
+                'holding_id' => $holdingId,
+                'name' => $this->numbered("card_rewards.{$holdingId}", config("finance.flow_categories.expense.{$row['flow_category']}.label") ?? 'Bonus category'),
+                'cap_amount' => $this->money($row['cap_amount']),
+            ]);
+        }
+
+        return $ids;
+    }
+
+    /**
      * Two passes, as for holdings: an item can be listed before the
      * household expense it belongs to, and a share before its income.
      *
      * @param  array<int, int>  $holdings
      * @param  array<int, int>  $armadas
+     * @param  array<int, int>  $cardRewards
      * @return array<int, int> New id by old.
      */
-    private function copyFlows(User $source, User $guest, array $holdings, array $armadas): array
+    private function copyFlows(User $source, User $guest, array $holdings, array $armadas, array $cardRewards = []): array
     {
         $rows = $this->rowsOf('fin_flows', 'user_id', [$source->id]);
         $ids = [];
@@ -229,6 +259,8 @@ class GuestFleet
                 'percent_of_id' => null,
                 'holding_id' => $this->mapped($holdings, $row['holding_id']),
                 'account_id' => $this->mapped($holdings, $row['account_id']),
+                'card_id' => $this->mapped($holdings, $row['card_id']),
+                'card_reward_id' => $this->mapped($cardRewards, $row['card_reward_id']),
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
                 'name' => $row['is_escrow'] ? 'Escrow' : $this->numbered('flows', config("finance.flow_categories.{$row['direction']}.{$row['category']}.label") ?? 'Flow'),
                 'amount' => $this->money($row['amount']),

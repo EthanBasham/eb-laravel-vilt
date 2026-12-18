@@ -56,6 +56,7 @@ class OutlookBoard
         private Fleet $fleet,
         private TaxCalculator $tax,
         private FleetLedger $ledger,
+        private CardRewards $rewards,
     ) {}
 
     /**
@@ -177,14 +178,17 @@ class OutlookBoard
                     'contributions' => round($year['contributions'], 2),
                     'deposits' => round($year['deposits'], 2),
                     'withdrawals' => round($year['withdrawals'], 2),
+                    // A card's: expenses charged to it, and cashback credited back.
+                    'charges' => round($year['charges'], 2),
+                    'rewards' => round($year['rewards'], 2),
                     'transfers_in' => round($year['transfers_in'], 2),
                     'transfers_out' => round($year['transfers_out'], 2),
                     // Money moved in the year, less money moved out. For a
-                    // debt both payments and transfers in bring the balance
-                    // down.
+                    // debt payments, transfers in and card rewards bring the
+                    // balance down, and charges put it up.
                     'moved' => round($holding->is_asset
                         ? $year['contributions'] + $year['deposits'] + $year['transfers_in'] - $year['withdrawals'] - $year['transfers_out']
-                        : $year['contributions'] + $year['transfers_in'], 2),
+                        : $year['contributions'] + $year['transfers_in'] + $year['rewards'] - $year['charges'], 2),
                     'unfunded' => round($year['unfunded'], 2),
                 ], $years, $unpinned['holdings'][$holding->id]);
 
@@ -266,8 +270,10 @@ class OutlookBoard
         $years = $this->years($profile);
         $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()->get();
 
-        $routed = $rows->whereNotNull('account_id')->map(fn (array $row): array => [
+        $routed = $rows->filter(fn (array $row): bool => $row['account_id'] !== null || ($row['card_id'] ?? null) !== null)->map(fn (array $row): array => [
             'account_id' => $row['account_id'],
+            'card_id' => $row['card_id'] ?? null,
+            'cashback' => $row['cashback'] ?? 0.0,
             'direction' => $row['direction'],
             'taxable_share' => $row['taxable_share'],
             'amounts' => array_column($row['series'], 'amount', 'year'),
@@ -443,8 +449,14 @@ class OutlookBoard
         ];
 
         $leaves = $this->fleet->flowLeaves($flows);
+        // What each expense charged to a card earns back, after caps.
+        $cards = $leaves->map(fn (Flow $flow): ?Holding => $flow->charged_card)->filter()->unique('id')->each->loadMissing('cardRewards');
+        $cashback = $this->rewards->shares($leaves, $cards);
         $rows = $leaves
-            ->map(fn (Flow $flow): array => $this->row($flow, $settings->get($flow->id), $plan, $settings->get($flow->parent_id)?->annual_growth_rate))
+            ->map(fn (Flow $flow): array => [
+                ...$this->row($flow, $settings->get($flow->id), $plan, $settings->get($flow->parent_id)?->annual_growth_rate),
+                'cashback' => $cashback[$flow->id] ?? 0.0,
+            ])
             ->keyBy('id');
 
         // A rental property's mortgage interest each year, carried once on
@@ -625,8 +637,10 @@ class OutlookBoard
                 : config("finance.frequencies.{$flow->frequency}.label", $flow->frequency),
             'holding_name' => $flow->holding?->name,
             'armada_id' => $flow->armada_key,
-            // The asset it is paid into or out of, if it names one.
+            // The asset it is paid into or out of, if it names one, or the
+            // credit card it is charged to.
             'account_id' => $flow->routed_account_id,
+            'card_id' => $flow->charged_card_id,
             'account_name' => ($flow->account ?? $flow->parent?->account)?->name,
             'is_group' => false,
             // A share of an income, which grows as the income does.

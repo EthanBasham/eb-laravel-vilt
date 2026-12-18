@@ -1,7 +1,7 @@
 <script setup>
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
-import { IconArrowRight, IconPencil, IconTrash } from '@tabler/icons-vue';
+import { IconArrowRight, IconCreditCard, IconPencil, IconTrash } from '@tabler/icons-vue';
 import { asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
 
 /**
@@ -81,6 +81,11 @@ const remove = (flow) => {
                         </span>
                         <span v-if="showHolding && flow.holding_name" class="ml-2 whitespace-nowrap rounded-full bg-fin-navy-100 px-2 py-0.5 text-[11px] text-fin-navy-700">{{ flow.holding_name }}</span>
                         <span v-if="flow.account_name" class="block text-xs text-fin-grey-500">{{ flow.direction === 'income' ? 'Paid into' : 'Paid from' }} {{ flow.account_name }}</span>
+                        <span v-else-if="flow.card_name" class="flex items-center gap-1 text-xs text-fin-grey-500">
+                            <IconCreditCard :size="13" aria-hidden="true" />
+                            {{ flow.card_name }}
+                            <span v-if="flow.cashback_percent" class="font-medium text-fin-green-600" :title="flow.card_reward_name ? `${flow.card_reward_name} bonus category` : (flow.cashback_source === 'custom' ? 'A rate of its own' : 'The card\'s base rate')">· {{ percent(flow.cashback_percent) }} back</span>
+                        </span>
                         <Link v-if="flow.has_paycheck && !flow.is_flotilla" :href="`/finance/paychecks/${flow.id}`" class="block text-xs text-fin-green-600 hover:underline">
                             Paycheck: deductions, taxes, benefits
                         </Link>

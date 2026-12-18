@@ -40,6 +40,10 @@ use App\Models\User;
  *    left after its taxes and deductions; money with no day is spread over
  *    its month;
  *  - cash taken out of a refinance, on the day it closed;
+ *  - a credit card on autopay's statements, paid whole on their due dates
+ *    from the account it is paid from, and its cashback paid into its
+ *    rewards account on the day each statement closes (CardStatements) —
+ *    the expenses charged to it leave no account of their own;
  *  - estimated tax payments, when the profile says this account pays them:
  *    what was recorded on the day it was paid, and what is still due on its
  *    due date;
@@ -55,6 +59,7 @@ class MonthGlanceBoard
     public function __construct(
         private Fleet $fleet,
         private TaxBoard $taxes,
+        private CardStatements $statements,
     ) {}
 
     /**
@@ -362,6 +367,23 @@ class MonthGlanceBoard
             // The escrow is among the flows, paid from the same account.
             foreach ($paidFromHere as $loan) {
                 $land($month, $loan->landingIn($month)['on'], -$loan->paymentIn($month));
+            }
+        }
+
+        // A card's statements, paid on their due dates by autopay, and its
+        // cashback paid in when each closes. A statement due in the range
+        // may have closed a month or two before it.
+        $cards = $loans->filter(fn (Holding $card): bool => ($card->is_autopaid && $card->payment_account_id === $account->id) || ($card->has_rewards && $card->rewards_account_id === $account->id));
+
+        foreach ($cards as $card) {
+            foreach ($this->statements->between($card, $leaves, $profile, $from->copy()->subMonths(2), $to) as $statement) {
+                if ($card->is_autopaid && $card->payment_account_id === $account->id && $statement['payment'] > 0 && Carbon::parse($statement['due_on'])->between($from, $to)) {
+                    $add($statement['due_on'], -$statement['payment']);
+                }
+
+                if ($card->rewards_account_id === $account->id && $statement['cashback'] > 0 && Carbon::parse($statement['closes_on'])->between($from, $to)) {
+                    $add($statement['closes_on'], $statement['cashback']);
+                }
             }
         }
 

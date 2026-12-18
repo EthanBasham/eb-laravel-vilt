@@ -37,8 +37,8 @@ class Fleet
             ->inDefaultOrder()->get();
 
         // Each loan's escrow and history, which what is paid on it in a month
-        // reads, and the account it is paid from.
-        $holdings->where('side', 'liability')->loadMissing(['escrowFlows', 'loanRecords', 'paymentAccount.parent']);
+        // reads, the account it is paid from, and a card's rewards.
+        $holdings->where('side', 'liability')->loadMissing(['escrowFlows', 'loanRecords', 'paymentAccount.parent', 'rewardsAccount', 'cardRewards']);
 
         // One profile for the lot: a holding that follows the market reads
         // its market return.
@@ -157,7 +157,7 @@ class Fleet
     public function flows(User $user): Collection
     {
         $flows = Flow::query()->onlyOwnedBy($user)->onlyTopLevel()
-            ->with(['holding.parent', 'account', 'children.account', 'paycheckLines', 'incomeShifts'])
+            ->with(['holding.parent', 'account', 'card', 'cardReward', 'children.account', 'children.card', 'children.cardReward', 'paycheckLines', 'incomeShifts'])
             ->inDefaultOrder()->get();
 
         $flows->each(function (Flow $flow): void {

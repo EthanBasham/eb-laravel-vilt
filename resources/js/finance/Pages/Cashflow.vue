@@ -1,6 +1,6 @@
 <script setup>
-import { router, usePage } from '@inertiajs/vue3';
-import { IconArrowRight, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { Link, router, usePage } from '@inertiajs/vue3';
+import { IconArrowRight, IconBulb, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import BarList from '../Components/BarList.vue';
 import Card from '../Components/Card.vue';
@@ -10,7 +10,7 @@ import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import StatTile from '../Components/StatTile.vue';
 import TransferForm from '../Components/TransferForm.vue';
-import { money, moneySigned, percent } from '../lib/format';
+import { money, moneyExact, moneySigned, percent } from '../lib/format';
 
 const props = defineProps({
     income: Array,
@@ -20,6 +20,9 @@ const props = defineProps({
     expenses_by_category: Array,
     holdings: Array,
     transfers: Array,
+    // Each card's spend and cashback, and expenses that would earn more
+    // elsewhere (CardBoard::summary); null with no card.
+    card_rewards: { type: Object, default: null },
 });
 
 const form = ref({ open: false, flow: null, direction: 'income', category: null });
@@ -119,6 +122,36 @@ const moves = (transfer) => {
                     </Card>
                     <Card v-if="expenses_by_category.length" title="Where it goes" subtitle="Per month, by category.">
                         <BarList :items="expenses_by_category" color="var(--color-fin-chart-2)" />
+                    </Card>
+                    <Card v-if="card_rewards" title="Card rewards" :subtitle="card_rewards.monthly_spend ? `${money(card_rewards.monthly_spend)} a month charged to cards, ${card_rewards.effective_rate === null ? '' : percent(card_rewards.effective_rate)} back.` : 'Choose a card under Paid from on an expense to earn its cashback.'" flush>
+                        <div class="border-t border-fin-grey-100 px-5 py-4">
+                            <p class="text-2xl font-semibold tracking-tight text-fin-green-600">{{ money(card_rewards.annual_cashback) }}<span class="ml-1 text-sm font-normal text-fin-grey-500">a year</span></p>
+                            <p class="text-xs text-fin-grey-500">{{ moneyExact(card_rewards.monthly_cashback) }} a month, at today's spending</p>
+                        </div>
+                        <ul>
+                            <li v-for="card in card_rewards.cards" :key="card.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                                <span class="min-w-0 flex-1">
+                                    <Link :href="`/finance/fleet/${card.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ card.name }}</Link>
+                                    <span class="block text-xs text-fin-grey-500">
+                                        {{ money(card.monthly_spend) }} a month<template v-if="card.effective_rate !== null"> · {{ percent(card.effective_rate) }} back</template>
+                                        · {{ card.is_autopaid ? 'Autopay' : 'No autopay' }}
+                                    </span>
+                                </span>
+                                <span class="font-medium text-fin-green-600">{{ moneyExact(card.monthly_cashback) }}<span class="text-xs font-normal text-fin-grey-500">/mo</span></span>
+                            </li>
+                        </ul>
+                        <div v-if="card_rewards.suggestions.length" class="border-t border-fin-grey-100 px-5 py-4">
+                            <p class="mb-2 flex items-center gap-1.5 text-xs font-medium text-fin-grey-600"><IconBulb :size="14" class="text-fin-gold-600" aria-hidden="true" /> Could earn more</p>
+                            <ul class="flex flex-col gap-2 text-xs">
+                                <li v-for="suggestion in card_rewards.suggestions" :key="suggestion.flow_id" class="flex justify-between gap-3">
+                                    <span class="text-fin-charcoal">
+                                        {{ suggestion.name }} on {{ suggestion.best_card_name }}<template v-if="suggestion.best_reward_name"> ({{ suggestion.best_reward_name }})</template>
+                                        <span class="block text-fin-grey-500">{{ percent(suggestion.percent) }} → {{ percent(suggestion.best_percent) }}</span>
+                                    </span>
+                                    <span class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
+                                </li>
+                            </ul>
+                        </div>
                     </Card>
                 </div>
             </div>

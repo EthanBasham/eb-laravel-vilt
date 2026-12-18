@@ -5,6 +5,7 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\Armada;
+use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use Carbon\Carbon;
@@ -76,6 +77,21 @@ class SaveFlowRequest extends FinanceRequest
             // The asset an income is paid into, or an expense out of.
             'account_id' => ['nullable', 'integer', $this->owned(Holding::class)->where('side', 'asset')],
             /*
+             * The credit card an expense is charged to instead, and the
+             * cashback it earns: one of the card's bonus categories, or a
+             * rate of its own; neither is the card's base rate. A card and
+             * an account are two answers to one question.
+             */
+            'card_id' => [
+                'nullable',
+                'integer',
+                'prohibited_if:direction,income',
+                'prohibits:account_id',
+                $this->owned(Holding::class)->whereIn('type', $this->cardTypes()),
+            ],
+            'card_reward_id' => ['nullable', 'integer', $this->owned(CardReward::class)],
+            'cashback_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            /*
              * The flow this one is an item of. It has to be the user's own
              * and stand at the top level itself — whereNull is what keeps
              * the nesting one deep. Whether it can hold items at all is
@@ -99,7 +115,7 @@ class SaveFlowRequest extends FinanceRequest
     {
         return [
             function (Validator $validator): void {
-                if ($validator->errors()->hasAny(['direction', 'category', 'parent_id', 'account_id'])) {
+                if ($validator->errors()->hasAny(['direction', 'category', 'parent_id', 'account_id', 'card_id', 'card_reward_id'])) {
                     return;
                 }
 
@@ -162,6 +178,16 @@ class SaveFlowRequest extends FinanceRequest
                     $validator->errors()->add('schedule.day', 'That month has no such day.');
                 }
 
+                // A bonus category is the card's own: an item with no card
+                // of its own earns on the outer flow's.
+                if ($this->filled('card_reward_id')) {
+                    $cardId = $this->input('card_id') ?? ($this->filled('parent_id') ? Flow::query()->find($this->input('parent_id'))?->card_id : null);
+
+                    if ((int) CardReward::query()->whereKey($this->input('card_reward_id'))->value('holding_id') !== (int) $cardId) {
+                        $validator->errors()->add('card_reward_id', 'Pick one of this card\'s categories.');
+                    }
+                }
+
                 // Money lands in an account that carries a balance of its
                 // own, not in one that is only the sum of others.
                 if ($this->filled('account_id') && Holding::query()->where('parent_id', $this->input('account_id'))->exists()) {
@@ -201,6 +227,7 @@ class SaveFlowRequest extends FinanceRequest
             'holding_id' => $holdingId,
             'armada_id' => $parentId || $holdingId ? null : ($validated['armada_id'] ?? null),
             'account_id' => $validated['account_id'] ?? null,
+            ...$this->cardAttributes($validated),
             'percent_of_id' => $validated['percent_of_id'] ?? null,
             'percent' => isset($validated['percent_of_id']) ? $validated['percent'] : null,
             'schedule' => $this->schedule($validated['frequency'], $validated['schedule'] ?? []),
@@ -208,6 +235,38 @@ class SaveFlowRequest extends FinanceRequest
             'is_exact' => $isExact,
             'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
         ];
+    }
+
+    /**
+     * The card an expense is charged to and how its cashback is chosen. A
+     * rate of its own wins over a category; an income, or an expense on no
+     * card that is no item inside one, keeps neither.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{card_id: int|null, card_reward_id: int|null, cashback_rate: float|null}
+     */
+    private function cardAttributes(array $validated): array
+    {
+        $isExpense = $validated['direction'] === 'expense';
+        $cardId = $isExpense ? ($validated['card_id'] ?? null) : null;
+        $onACard = $cardId !== null || ($isExpense && isset($validated['parent_id']) && Flow::query()->whereKey($validated['parent_id'])->whereNotNull('card_id')->exists());
+        $rate = $onACard ? ($validated['cashback_rate'] ?? null) : null;
+
+        return [
+            'card_id' => $cardId,
+            'card_reward_id' => $onACard && $rate === null ? ($validated['card_reward_id'] ?? null) : null,
+            'cashback_rate' => $rate,
+        ];
+    }
+
+    /**
+     * The holding types expenses can be charged to.
+     *
+     * @return list<string>
+     */
+    private function cardTypes(): array
+    {
+        return collect(config('finance.holding_types'))->filter(fn (array $type): bool => $type['has_rewards'] ?? false)->keys()->all();
     }
 
     /**

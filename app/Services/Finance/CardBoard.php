@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Services\Finance;
+
+use Illuminate\Support\Collection;
+use App\Models\Finance\CardReward;
+use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
+use App\Models\Finance\Profile;
+use App\Models\User;
+
+/**
+ * A credit card's part of its holding page: its bonus categories, the
+ * expenses charged to it and the cashback they earn, its next statements
+ * and what autopay takes for them, and when to buy and when to pay.
+ *
+ * Also the rewards summary on Income & expenses: every card's spend and
+ * cashback a month, and expenses that would earn more elsewhere.
+ */
+class CardBoard
+{
+    public function __construct(
+        private Fleet $fleet,
+        private CardRewards $rewards,
+        private CardStatements $statements,
+    ) {}
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function for(User $user, Holding $card): array
+    {
+        $profile = Profile::for($user);
+        $leaves = $this->fleet->flowLeaves($this->fleet->flows($user));
+        $cards = $this->cards($user);
+        $card->load(['cardRewards', 'rewardsAccount', 'paymentAccount']);
+
+        $rewards = $this->rewards->forCard($card, $leaves);
+        $statements = $this->statements->upcoming($card, $leaves, $profile);
+        $chargedIds = collect($rewards['rows'])->pluck('id');
+
+        return [
+            'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => [
+                ...$reward->props,
+                'charges_count' => collect($rewards['rows'])->where('card_reward_id', $reward->id)->count(),
+            ])->values()->all(),
+            ...$rewards,
+            'statements' => $statements,
+            'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
+            // Expenses that would earn more here than where they are now.
+            'suggestions' => collect($this->rewards->suggestions($leaves, $cards))
+                ->where('best_card_id', $card->id)
+                ->reject(fn (array $suggestion): bool => $chargedIds->contains($suggestion['flow_id']) && $suggestion['best_reward_name'] === null)
+                ->values()->all(),
+            // Charges with no autopay pile up as debt.
+            'is_carrying' => ! $card->is_autopaid && $rewards['monthly_spend'] > $card->contribution,
+        ];
+    }
+
+    /**
+     * Every card's spend and cashback a month, for Income & expenses, with
+     * the expenses that would earn more on another card. Null with no card.
+     *
+     * @param  Collection<int, Flow>  $flows  Fleet::flows().
+     * @return array<string, mixed>|null
+     */
+    public function summary(User $user, Collection $flows): ?array
+    {
+        $cards = $this->cards($user);
+
+        if ($cards->isEmpty()) {
+            return null;
+        }
+
+        $leaves = $this->fleet->flowLeaves($flows);
+        $perCard = $cards->map(fn (Holding $card): array => [
+            'id' => $card->id,
+            'name' => $card->name,
+            'cashback_rate' => $card->cashback_rate,
+            'is_autopaid' => $card->is_autopaid,
+            ...collect($this->rewards->forCard($card, $leaves))->only(['monthly_spend', 'monthly_cashback', 'annual_cashback', 'effective_rate'])->all(),
+        ])->values();
+
+        $spend = (float) $perCard->sum('monthly_spend');
+        $cashback = (float) $perCard->sum('monthly_cashback');
+
+        return [
+            'cards' => $perCard->all(),
+            'monthly_spend' => round($spend, 2),
+            'monthly_cashback' => round($cashback, 2),
+            'annual_cashback' => round($cashback * 12, 2),
+            'effective_rate' => $spend > 0 ? round($cashback / $spend * 100, 2) : null,
+            'suggestions' => array_slice($this->rewards->suggestions($leaves, $cards), 0, 8),
+        ];
+    }
+
+    /**
+     * The user's credit cards with their bonus categories.
+     *
+     * @return Collection<int, Holding>
+     */
+    public function cards(User $user): Collection
+    {
+        $types = collect(config('finance.holding_types'))->filter(fn (array $type): bool => $type['has_rewards'] ?? false)->keys();
+
+        return Holding::query()->onlyOwnedBy($user)->whereIn('type', $types)->with('cardRewards')->inDefaultOrder()->get();
+    }
+}

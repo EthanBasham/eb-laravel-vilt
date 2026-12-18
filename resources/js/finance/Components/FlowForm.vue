@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 import QuarterMonthsPicker from './QuarterMonthsPicker.vue';
+import { moneyExact } from '../lib/format';
 import { DEFAULT_QUARTER_MONTHS, MONTHS, WEEKDAYS, daysInMonth, ordinal } from '../lib/schedule';
 
 /**
@@ -48,6 +49,8 @@ const accounts = computed(() => (usePage().props.accounts ?? []).filter((account
 const inflationRate = computed(() => usePage().props.inflation_rate);
 // The incomes an expense can be a percentage of.
 const incomes = computed(() => usePage().props.incomes ?? []);
+// The credit cards an expense can be charged to, with their cashback.
+const cards = computed(() => usePage().props.cards ?? []);
 const dialog = ref(null);
 
 // Every schedule field at once, so switching frequency back and forth keeps
@@ -82,6 +85,11 @@ const form = useForm(() => ({
     holding_id: null,
     armada_id: null,
     account_id: null,
+    // The credit card an expense is charged to instead, and its cashback:
+    // one of the card's bonus categories or a rate of its own.
+    card_id: null,
+    card_reward_id: null,
+    cashback_rate: null,
     parent_id: null,
 }));
 
@@ -141,6 +149,7 @@ watch(() => props.open, (open) => {
 
         growthMode.value = modeOf(props.flow);
         costKind.value = props.flow.percent_of_id ? 'percent' : 'amount';
+        cashbackChoice.value = choiceOf(props.flow);
 
         const saved = props.flow.schedule ?? {};
         form.schedule = { ...blankSchedule(), ...saved, days: [saved.days?.[0] ?? null, saved.days?.[1] ?? null] };
@@ -149,6 +158,7 @@ watch(() => props.open, (open) => {
     }
 
     form.reset();
+    cashbackChoice.value = 'base';
     growthMode.value = 'static';
     costKind.value = 'amount';
     form.direction = props.parent ? 'expense' : props.direction;
@@ -184,6 +194,61 @@ const onCategoryChange = () => {
 
 const isIncome = computed(() => form.direction === 'income');
 
+/*
+ * Where an expense is paid from: an account, or a credit card. One select
+ * for both, as "account:3" or "card:7", since a flow has one or the other.
+ */
+const paidWith = computed({
+    get: () => {
+        if (form.card_id) return `card:${form.card_id}`;
+
+        return form.account_id ? `account:${form.account_id}` : null;
+    },
+    set: (value) => {
+        const [kind, id] = value ? value.split(':') : [null, null];
+
+        const cardId = kind === 'card' ? Number(id) : null;
+
+        // Another card's categories mean nothing here: start from its base rate.
+        if (cardId !== form.card_id) cashbackChoice.value = 'base';
+
+        form.account_id = kind === 'account' ? Number(id) : null;
+        form.card_id = cardId;
+    },
+});
+const card = computed(() => cards.value.find((option) => option.id === form.card_id) ?? null);
+// An item can be charged to a card of its own; with none, it is charged
+// wherever the flow it sits in is.
+const offersCard = computed(() => !isIncome.value && cards.value.length > 0);
+
+/*
+ * The cashback an expense on a card earns: the card's base rate unless one
+ * of its bonus categories, or a custom rate, is chosen. Saved as
+ * card_reward_id or cashback_rate; neither is the base rate.
+ */
+const cashbackChoice = ref('base');
+const choiceOf = (flow) => {
+    if (flow.cashback_rate !== null && flow.cashback_rate !== undefined) return 'custom';
+
+    return flow.card_reward_id ?? 'base';
+};
+// A bonus category that matches the expense's category, offered by name.
+const matchingReward = computed(() => card.value?.rewards.find((reward) => reward.flow_category === form.category) ?? null);
+const cashbackPercent = computed(() => {
+    if (!card.value) return 0;
+    if (cashbackChoice.value === 'custom') return Number(form.cashback_rate) || 0;
+    if (cashbackChoice.value === 'base') return Number(card.value.cashback_rate) || 0;
+
+    return card.value.rewards.find((reward) => reward.id === cashbackChoice.value)?.rate ?? 0;
+});
+// A rough month's cashback at the amount typed, before any cap.
+const monthlyCashback = computed(() => {
+    const perYear = lists.value.frequencies[form.frequency]?.per_year ?? 0;
+    const hours = form.frequency === 'hourly' ? Number(form.hours_per_week) || 0 : 1;
+
+    return ((Number(form.amount) || 0) * perYear * hours) / 12 * cashbackPercent.value / 100;
+});
+
 // The days an annual flow's month has, so Feb 30 cannot be picked.
 const annualDays = computed(() => (form.schedule.month ? daysInMonth(form.schedule.month) : 31));
 watch(annualDays, (days) => {
@@ -202,6 +267,9 @@ const save = () => {
         annual_growth_rate: growthMode.value === 'static' ? 0 : data.annual_growth_rate,
         percent_of_id: isShare.value ? data.percent_of_id : null,
         percent: isShare.value ? data.percent : null,
+        card_id: isIncome.value ? null : data.card_id,
+        card_reward_id: typeof cashbackChoice.value === 'number' ? cashbackChoice.value : null,
+        cashback_rate: cashbackChoice.value === 'custom' ? data.cashback_rate : null,
     }));
 
     if (props.flow) {
@@ -375,7 +443,7 @@ const save = () => {
                 </select>
             </Field>
 
-            <div v-if="!isItem && ((armadas.length && !form.holding_id) || accounts.length)" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="!isItem && ((armadas.length && !form.holding_id) || accounts.length || offersCard)" class="grid gap-4 sm:grid-cols-2">
                 <!-- A flow hung off a holding sails with the holding. -->
                 <Field v-if="armadas.length && !form.holding_id" label="Armada" hint="The part of the fleet it belongs with." :error="form.errors.armada_id">
                     <select v-model="form.armada_id">
@@ -383,12 +451,57 @@ const save = () => {
                         <option v-for="armada in armadas" :key="armada.id" :value="armada.id">{{ armada.name }}</option>
                     </select>
                 </Field>
-                <Field v-if="accounts.length" :label="isIncome ? 'Paid into' : 'Paid from'" :hint="isIncome ? 'The account it lands in, after tax, in the projections.' : 'The account it comes out of in the projections.'" :error="form.errors.account_id">
+                <Field v-if="accounts.length && isIncome" label="Paid into" hint="The account it lands in, after tax, in the projections." :error="form.errors.account_id">
                     <select v-model="form.account_id">
                         <option :value="null">No account in particular</option>
                         <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
                     </select>
                 </Field>
+                <Field
+                    v-else-if="accounts.length || offersCard" label="Paid from"
+                    :hint="card ? 'Charged to the card, which is paid when its statement is.' : 'The account it comes out of in the projections.'"
+                    :error="form.errors.account_id || form.errors.card_id"
+                >
+                    <select v-model="paidWith">
+                        <option :value="null">No account in particular</option>
+                        <optgroup v-if="accounts.length" label="Accounts">
+                            <option v-for="account in accounts" :key="account.id" :value="`account:${account.id}`">{{ account.name }}</option>
+                        </optgroup>
+                        <optgroup v-if="cards.length" label="Credit cards">
+                            <option v-for="option in cards" :key="option.id" :value="`card:${option.id}`">{{ option.name }}</option>
+                        </optgroup>
+                    </select>
+                </Field>
+            </div>
+
+            <!-- An item has no account of its own, but may go on a card of its own. -->
+            <Field v-if="isItem && offersCard" label="Charged to" :hint="card ? '' : `Wherever ${parent?.name ?? 'the flow it sits in'} is paid from.`" :error="form.errors.card_id">
+                <select v-model="form.card_id" @change="cashbackChoice = 'base'">
+                    <option :value="null">The same as {{ parent?.name ?? 'the flow it sits in' }}</option>
+                    <option v-for="option in cards" :key="option.id" :value="option.id">{{ option.name }}</option>
+                </select>
+            </Field>
+
+            <div v-if="card" class="grid gap-4 rounded-xl bg-fin-cream-100 px-4 py-3 sm:grid-cols-2">
+                <Field label="Cashback" :error="form.errors.card_reward_id">
+                    <select v-model="cashbackChoice">
+                        <option value="base">Base rate · {{ card.cashback_rate ?? 0 }}%</option>
+                        <option v-for="reward in card.rewards" :key="reward.id" :value="reward.id">
+                            {{ reward.name }} · {{ reward.rate }}%{{ reward.id === matchingReward?.id ? ' — matches' : '' }}
+                        </option>
+                        <option value="custom">Custom rate</option>
+                    </select>
+                </Field>
+                <Field v-if="cashbackChoice === 'custom'" label="Custom cashback" suffix="%" :error="form.errors.cashback_rate">
+                    <input v-model.number="form.cashback_rate" type="number" min="0" max="100" step="0.01" required>
+                </Field>
+                <div class="flex flex-col justify-end text-xs text-fin-grey-600 sm:col-span-2">
+                    <p v-if="matchingReward && cashbackChoice !== matchingReward.id">
+                        {{ card.name }} pays {{ matchingReward.rate }}% on {{ matchingReward.name }}.
+                        <button type="button" class="font-medium text-fin-green-600 hover:underline" @click="cashbackChoice = matchingReward.id">Use it</button>
+                    </p>
+                    <p v-if="!isShare && monthlyCashback > 0">Earns about <span class="font-medium text-fin-green-600">{{ moneyExact(monthlyCashback) }}</span> a month back, before any cap.</p>
+                </div>
             </div>
 
             <div v-if="isIncome" class="grid gap-4 sm:grid-cols-2">

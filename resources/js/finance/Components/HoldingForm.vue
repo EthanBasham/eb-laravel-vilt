@@ -69,6 +69,12 @@ const form = useForm({
     payment_day: null,
     // The account a debt is paid from; none unless one is chosen.
     payment_account_id: null,
+    // A credit card's base cashback, the day its statement closes, whether
+    // autopay clears each statement, and where its rewards are paid.
+    cashback_rate: null,
+    statement_day: null,
+    pays_in_full: false,
+    rewards_account_id: null,
     // The rest of a loan's latest record, beside the rate and payment above.
     closed_on: null,
     first_payment_on: null,
@@ -139,6 +145,10 @@ watch(() => props.open, (open) => {
         form.escrow_from = null;
         form.payment_day = props.holding.payment_day ?? null;
         form.payment_account_id = props.holding.payment_account_id ?? null;
+        form.cashback_rate = props.holding.cashback_rate ?? null;
+        form.statement_day = props.holding.statement_day ?? null;
+        form.pays_in_full = props.holding.pays_in_full ?? false;
+        form.rewards_account_id = props.holding.rewards_account_id ?? null;
         // The first payment first, so the closing date does not suggest one over it.
         form.first_payment_on = props.holding.first_payment_on ?? null;
         form.closed_on = props.holding.closed_on ?? null;
@@ -188,6 +198,10 @@ const escrowChanges = computed(() => (props.holding?.escrow_entries?.length ?? 0
 
 const hasLiquidityChoice = computed(() => Boolean(types.value[form.type]?.has_liquidity_choice));
 const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit_limit));
+// A credit card: cashback, statements and autopay.
+const hasRewards = computed(() => Boolean(types.value[form.type]?.has_rewards));
+// On autopay the statement is the payment, so none is typed.
+const isAutopay = computed(() => hasRewards.value && form.pays_in_full);
 
 // Picking a type on a new holding offers that type's usual rate. Left alone
 // when editing, where the rate on screen is one somebody chose.
@@ -208,7 +222,7 @@ const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
     // An emptied escrow is none, not one left as it was.
-    form.transform((data) => ({ ...data, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
+    form.transform((data) => ({ ...data, monthly_contribution: isAutopay.value ? 0 : data.monthly_contribution, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
 
     if (props.holding) {
         form.patch(`/finance/fleet/${props.holding.id}`, options);
@@ -287,7 +301,11 @@ const save = () => {
                         Follows market
                     </label>
                 </div>
+                <Field v-if="isAutopay" label="Monthly payment" hint="Autopay pays each statement in full.">
+                    <input value="Statement balance" type="text" disabled>
+                </Field>
                 <Field
+                    v-else
                     :label="hasEscrow ? 'Principal and interest' : (isLiability ? 'Monthly payment' : 'Monthly contribution')" prefix="$" :error="form.errors.monthly_contribution"
                     :hint="holding?.set_by_payroll ? 'Set by payroll: the paycheck lines paid into it.' : ''"
                 >
@@ -327,7 +345,37 @@ const save = () => {
                 Liquid
             </label>
 
-            <Field v-if="hasCreditLimit && !isCompound" label="Credit limit" prefix="$" :error="form.errors.credit_limit">
+            <div v-if="hasRewards" class="grid gap-4 sm:grid-cols-3">
+                <Field label="Credit limit" prefix="$" :error="form.errors.credit_limit">
+                    <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
+                </Field>
+                <Field label="Base cashback" suffix="%" hint="On everything. Bonus categories are set on its page." :error="form.errors.cashback_rate">
+                    <input v-model.number="form.cashback_rate" type="number" min="0" max="100" step="0.01" placeholder="0">
+                </Field>
+                <Field label="Statement closes on day" hint="Blank is the month's last day." :error="form.errors.statement_day">
+                    <input v-model.number="form.statement_day" type="number" min="1" max="31" step="1" placeholder="—">
+                </Field>
+            </div>
+
+            <div v-if="hasRewards" class="grid gap-4 sm:grid-cols-2">
+                <div>
+                    <label class="flex h-[2.375rem] items-center gap-2 text-sm text-fin-charcoal">
+                        <input v-model="form.pays_in_full" type="checkbox">
+                        Autopay the statement balance
+                    </label>
+                    <span class="block text-xs" :class="form.errors.pays_in_full ? 'text-fin-red-600' : 'text-fin-grey-500'">
+                        {{ form.errors.pays_in_full ?? 'Paid in full on the due date from "Paid from", so no interest is charged.' }}
+                    </span>
+                </div>
+                <Field v-if="payingAccounts.length" label="Cashback paid into" hint="Or credited to the statement." :error="form.errors.rewards_account_id">
+                    <select v-model="form.rewards_account_id">
+                        <option :value="null">A statement credit</option>
+                        <option v-for="account in payingAccounts" :key="account.id" :value="account.id">{{ account.name }}</option>
+                    </select>
+                </Field>
+            </div>
+
+            <Field v-else-if="hasCreditLimit && !isCompound" label="Credit limit" prefix="$" :error="form.errors.credit_limit">
                 <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
             </Field>
 

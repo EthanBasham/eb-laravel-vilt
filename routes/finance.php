@@ -5,6 +5,7 @@ use App\Http\Controllers\Finance\ActualController;
 use App\Http\Controllers\Finance\ArmadaController;
 use App\Http\Controllers\Finance\BalanceUpdateController;
 use App\Http\Controllers\Finance\CalculatorController;
+use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\EscrowController;
@@ -66,6 +67,11 @@ Route::put('/fleet/{holding}/escrow', [EscrowController::class, 'update'])->name
 Route::post('/fleet/{holding}/loan-records', [LoanRecordController::class, 'store'])->name('loan-records.store');
 Route::patch('/loan-records/{loanRecord}', [LoanRecordController::class, 'update'])->name('loan-records.update');
 Route::delete('/loan-records/{loanRecord}', [LoanRecordController::class, 'destroy'])->name('loan-records.destroy');
+
+// A credit card's bonus categories.
+Route::post('/fleet/{holding}/card-rewards', [CardRewardController::class, 'store'])->name('card-rewards.store');
+Route::patch('/card-rewards/{cardReward}', [CardRewardController::class, 'update'])->name('card-rewards.update');
+Route::delete('/card-rewards/{cardReward}', [CardRewardController::class, 'destroy'])->name('card-rewards.destroy');
 
 Route::post('/fleet/{holding}/positions', [PositionController::class, 'store'])->name('positions.store');
 Route::patch('/positions/{position}', [PositionController::class, 'update'])->name('positions.update');

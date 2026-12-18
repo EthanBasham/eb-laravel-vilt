@@ -48,6 +48,14 @@ class SaveHoldingRequest extends FinanceRequest
             'balance' => ['required', 'numeric', 'min:0', 'max:999999999999'],
             // Kept only on a type that has one — see holdingAttributes().
             'credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            // A credit card's rewards and statements, kept only on a type
+            // with rewards. Left out, as older callers do, each stays as it was.
+            'cashback_rate' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'statement_day' => ['sometimes', 'nullable', 'integer', 'between:1,31'],
+            // Autopay clears each statement in full from the payment account.
+            'pays_in_full' => ['sometimes', 'boolean'],
+            // Where its cashback is paid; none is a statement credit.
+            'rewards_account_id' => ['sometimes', 'nullable', 'integer', $this->owned(Holding::class)->where('side', 'asset')],
             // Likewise only kept on a type that offers the choice.
             'is_liquid' => ['sometimes', 'boolean'],
             // Required for an asset. A debt may leave either blank, which is
@@ -140,6 +148,18 @@ class SaveHoldingRequest extends FinanceRequest
                     $validator->errors()->add('payment_account_id', 'Pick one of the accounts inside it.');
                 }
 
+                if ($this->filled('rewards_account_id') && ! $validator->errors()->has('rewards_account_id') && Holding::query()->where('parent_id', $this->input('rewards_account_id'))->exists()) {
+                    $validator->errors()->add('rewards_account_id', 'Pick one of the accounts inside it.');
+                }
+
+                // Autopay pays from somewhere: the account sent, or with none
+                // sent, the one it is paid from already.
+                $payingFrom = $this->has('payment_account_id') ? $this->input('payment_account_id') : $editing?->payment_account_id;
+
+                if (config("finance.holding_types.{$type}.has_rewards", false) && $this->boolean('pays_in_full') && ! $payingFrom) {
+                    $validator->errors()->add('payment_account_id', 'Autopay needs an account to pay the statement from.');
+                }
+
                 // Only a loan borrowed once has records, and a card would lose them.
                 if ($editing?->currentLoan()?->previous() && ! config("finance.holding_types.{$type}.has_loan_records")) {
                     $validator->errors()->add('type', 'Remove this loan\'s refinances before changing it to this type.');
@@ -177,6 +197,34 @@ class SaveHoldingRequest extends FinanceRequest
                     $validator->errors()->add('type', 'Move or remove the accounts inside this one before changing its type.');
                 }
             },
+        ];
+    }
+
+    /**
+     * A credit card's rewards and statement settings, as saved: each left
+     * out stays as it was, and every one is cleared on a type without
+     * rewards. On autopay the monthly payment is nothing — each statement
+     * is paid whole, and what it pays for is already counted as the charged
+     * expenses.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array<string, mixed>
+     */
+    private function cardAttributes(array $validated, ?Holding $editing): array
+    {
+        if (! config("finance.holding_types.{$validated['type']}.has_rewards", false)) {
+            return ['cashback_rate' => null, 'statement_day' => null, 'pays_in_full' => false, 'rewards_account_id' => null];
+        }
+
+        $kept = fn (string $key, mixed $default = null): mixed => array_key_exists($key, $validated) ? $validated[$key] : ($editing?->{$key} ?? $default);
+        $paysInFull = (bool) $kept('pays_in_full', false);
+
+        return [
+            'cashback_rate' => $kept('cashback_rate'),
+            'statement_day' => $kept('statement_day'),
+            'pays_in_full' => $paysInFull,
+            'rewards_account_id' => $kept('rewards_account_id'),
+            ...($paysInFull ? ['monthly_contribution' => 0] : []),
         ];
     }
 
@@ -256,6 +304,7 @@ class SaveHoldingRequest extends FinanceRequest
             'is_liquid' => config("finance.holding_types.{$validated['type']}.has_liquidity_choice", false) && ($validated['is_liquid'] ?? false),
             'follows_market' => config("finance.holding_types.{$validated['type']}.follows_market", false) && ($validated['follows_market'] ?? $this->route('holding')?->follows_market ?? false),
             'credit_limit' => config("finance.holding_types.{$validated['type']}.has_credit_limit", false) ? ($validated['credit_limit'] ?? null) : null,
+            ...$this->cardAttributes($validated, $editing),
             'parent_id' => $validated['parent_id'] ?? null,
             // An account inside another sails with the outer one.
             'armada_id' => ($validated['parent_id'] ?? null) ? null : ($validated['armada_id'] ?? null),

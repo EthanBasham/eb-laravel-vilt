@@ -18,7 +18,10 @@ use App\Models\Finance\Transfer;
  *     liability its payment (until nothing is owed).
  *  3. Flows that name an account land: an income is paid in after tax, an
  *     expense is paid out. An account cannot go below nothing, so what it
- *     could not pay is counted as `unfunded` rather than taken.
+ *     could not pay is counted as `unfunded` rather than taken. An expense
+ *     charged to a credit card is added to the card instead (`charges`),
+ *     and its cashback comes off the card again (`rewards`), or is paid into
+ *     the card's rewards account.
  *  4. The transfers run, in their order.
  *
  * A year-end pinned by an outlook then replaces whatever the year came to,
@@ -35,6 +38,10 @@ use App\Models\Finance\Transfer;
  *    and add a fixed transfer. A loan paid from an account
  *    (`payment_account_id`) takes its payment out of it until it is paid off;
  *    its escrow is a routed expense, which goes on.
+ *  - A card on autopay (Holding::is_autopaid) pays, each month, the whole
+ *    balance it opened the month with — last month's statement — out of
+ *    its payment account, and so charges no interest. Its charges are
+ *    paid a month after they land, as a statement is.
  *  - The first twelve months are counted as this calendar year, whatever
  *    today's date, to match the flows' own year-by-year figures.
  */
@@ -43,7 +50,7 @@ class FleetLedger
     /**
      * @param  Collection<int, Holding>  $holdings  Leaves — Fleet::leaves().
      * @param  list<int>  $years  The calendar years to walk, in order.
-     * @param  list<array{account_id: int, direction: string, taxable_share: float, amounts: array<int, float>}>  $routed  Each flow that names an account, with what it comes to in each year.
+     * @param  list<array{account_id: int|null, card_id?: int|null, cashback?: float, direction: string, taxable_share: float, amounts: array<int, float>}>  $routed  Each flow that names an account or is charged to a card, with what it comes to in each year; `cashback` is the share of a charge paid back (0.02 for 2%).
      * @param  Collection<int, Transfer>  $transfers  In the order they run.
      * @param  array<int, array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}>  $settings  An outlook's say, keyed by holding id.
      * @param  array<int, float>  $taxRates  The share of a taxed income lost to tax in each year, 0–1.
@@ -60,6 +67,9 @@ class FleetLedger
         $rows = [];
         // The account each loan is paid from, where one is named.
         $paidFrom = [];
+        // The cards on autopay, and where cards pay their rewards.
+        $autopaid = [];
+        $rewardsTo = [];
 
         foreach ($holdings as $holding) {
             $rate = $settings[$holding->id]['annual_rate'] ?? $holding->expected_rate;
@@ -75,14 +85,26 @@ class FleetLedger
             if ($holding->payment_account_id !== null) {
                 $paidFrom[$holding->id] = $holding->payment_account_id;
             }
+
+            if ($holding->is_autopaid) {
+                $autopaid[$holding->id] = true;
+            }
+
+            if ($holding->has_rewards && $holding->rewards_account_id !== null) {
+                $rewardsTo[$holding->id] = $holding->rewards_account_id;
+            }
         }
 
         $opening = $this->sides($values, $isAsset);
         $paidFrom = array_filter($paidFrom, fn (int $accountId): bool => $isAsset[$accountId] ?? false);
+        $autopaid = array_filter($autopaid, fn (bool $is, int $cardId): bool => isset($paidFrom[$cardId]), ARRAY_FILTER_USE_BOTH);
+        $rewardsTo = array_filter($rewardsTo, fn (int $accountId): bool => $isAsset[$accountId] ?? false);
 
         // Only what can actually run: a flow or a transfer pointing at a
         // holding that is not being walked is left out rather than guessed at.
-        $routed = array_values(array_filter($routed, fn (array $flow): bool => $isAsset[$flow['account_id']] ?? false));
+        $routed = array_values(array_filter($routed, fn (array $flow): bool => ($flow['card_id'] ?? null) !== null
+            ? $flow['direction'] === 'expense' && isset($isAsset[$flow['card_id']]) && ! $isAsset[$flow['card_id']]
+            : $isAsset[$flow['account_id']] ?? false));
         $transfers = ($transfers ?? collect())->filter(fn (Transfer $transfer): bool => ($isAsset[$transfer->from_holding_id] ?? false)
             && isset($values[$transfer->to_holding_id])
             && $transfer->from_holding_id !== $transfer->to_holding_id)->values();
@@ -98,7 +120,7 @@ class FleetLedger
             $current = [];
 
             foreach ($values as $id => $value) {
-                $current[$id] = ['year' => $year, 'start' => $value, 'growth' => 0.0, 'contributions' => 0.0, 'deposits' => 0.0, 'withdrawals' => 0.0, 'transfers_in' => 0.0, 'transfers_out' => 0.0, 'unfunded' => 0.0, 'adjustment' => 0.0, 'is_pinned' => false];
+                $current[$id] = ['year' => $year, 'start' => $value, 'growth' => 0.0, 'contributions' => 0.0, 'deposits' => 0.0, 'withdrawals' => 0.0, 'charges' => 0.0, 'rewards' => 0.0, 'transfers_in' => 0.0, 'transfers_out' => 0.0, 'unfunded' => 0.0, 'adjustment' => 0.0, 'is_pinned' => false];
             }
 
             for ($month = $index === 0 ? $fromMonth : 1; $month <= 12; $month++) {
@@ -114,6 +136,15 @@ class FleetLedger
 
                         $values[$id] = $value + $earned + $added;
                         $current[$id]['contributions'] += $added;
+                    } elseif (isset($autopaid[$id])) {
+                        // Last month's statement, paid whole before any
+                        // interest is due on it.
+                        $earned = 0.0;
+                        $paid = $value;
+
+                        $values[$id] = 0.0;
+                        $current[$id]['contributions'] += $paid;
+                        $payments[$paidFrom[$id]] = ($payments[$paidFrom[$id]] ?? 0.0) + $paid;
                     } else {
                         $paid = min($monthly[$id], $value + $earned);
 
@@ -143,6 +174,28 @@ class FleetLedger
                     $id = $flow['account_id'];
 
                     if ($amount <= 0) {
+                        continue;
+                    }
+
+                    if (($flow['card_id'] ?? null) !== null) {
+                        $card = $flow['card_id'];
+                        $reward = $amount * ($flow['cashback'] ?? 0.0);
+
+                        $values[$card] += $amount;
+                        $current[$card]['charges'] += $amount;
+
+                        if ($reward <= 0) {
+                            continue;
+                        }
+
+                        if (isset($rewardsTo[$card])) {
+                            $values[$rewardsTo[$card]] += $reward;
+                            $current[$rewardsTo[$card]]['deposits'] += $reward;
+                        } else {
+                            $values[$card] = max(0.0, $values[$card] - $reward);
+                            $current[$card]['rewards'] += $reward;
+                        }
+
                         continue;
                     }
 

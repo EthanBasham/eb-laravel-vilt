@@ -219,3 +219,15 @@ it('clears only the signed-in user\'s fleet', function () {
         ->and(Profile::query()->onlyOwnedBy($user)->count())->toBe(0)
         ->and(Holding::query()->onlyOwnedBy($other)->count())->toBeGreaterThan(10);
 });
+
+it('renders the sample fleet\'s cashback card, its groceries past their cap', function () {
+    $user = User::factory()->create();
+    app(SampleFleet::class)->load($user);
+    $card = Holding::query()->onlyOwnedBy($user)->where('name', 'Everyday cashback card')->sole();
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))->assertOk()
+        ->assertInertia(fn ($page) => $page->component('Holding')
+            ->where('holding.is_autopaid', true)
+            ->has('card.rows', 5)
+            ->where('card.caps.0.is_over', true));
+});

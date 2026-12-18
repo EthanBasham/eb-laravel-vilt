@@ -1,0 +1,316 @@
+<?php
+
+use App\Models\Finance\CardReward;
+use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
+use App\Models\Finance\Profile;
+use App\Models\User;
+use App\Services\Finance\CardRewards;
+use App\Services\Finance\CardStatements;
+use App\Services\Finance\Fleet;
+use App\Services\Finance\FleetLedger;
+use App\Services\Finance\OutlookBoard;
+
+beforeEach(fn () => test()->travelTo('2026-10-15 09:00:00'));
+
+/**
+ * $10,000 in checking and a card owing $1,000 that earns 2% on everything,
+ * at 24% APR, its statement closing on the 24th and due on the 19th, on
+ * autopay from checking unless told otherwise.
+ *
+ * @return array{user: User, card: Holding, checking: Holding}
+ */
+function rewardsCard(array $card = []): array
+{
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1986-03-01', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 0]);
+    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 10000, 'annual_rate' => 0]);
+    $card = Holding::factory()->liability('credit_card')->create([
+        'user_id' => $user->id, 'name' => 'Cashback card', 'balance' => 1000, 'credit_limit' => 10000, 'annual_rate' => 24, 'monthly_contribution' => 0,
+        'cashback_rate' => 2, 'statement_day' => 24, 'payment_day' => 19, 'pays_in_full' => true, 'payment_account_id' => $checking->id, ...$card,
+    ]);
+
+    return compact('user', 'card', 'checking');
+}
+
+/** An expense of the card's owner, charged to it. */
+function chargeTo(Holding $card, array $flow = []): Flow
+{
+    return Flow::factory()->create(['user_id' => $card->user_id, 'amount' => 300, 'frequency' => 'monthly', 'schedule' => ['day' => 20], 'card_id' => $card->id, ...$flow]);
+}
+
+/** @return array<string, mixed> */
+function cardRewardsFor(Holding $card): array
+{
+    $fleet = app(Fleet::class);
+
+    return app(CardRewards::class)->forCard($card->load('cardRewards'), $fleet->flowLeaves($fleet->flows($card->user)));
+}
+
+/** @return array<string, mixed> */
+function expensePayload(array $overrides = []): array
+{
+    return ['direction' => 'expense', 'category' => 'food', 'name' => 'Groceries', 'amount' => 500, 'frequency' => 'monthly', 'annual_growth_rate' => 0, 'taxed_portion' => 100, 'is_essential' => true, ...$overrides];
+}
+
+/** @return array<string, mixed> */
+function cardPayload(Holding $card, array $overrides = []): array
+{
+    return [...$card->only(['type', 'name', 'balance', 'annual_rate', 'monthly_contribution', 'credit_limit', 'payment_day', 'payment_account_id']), ...$overrides];
+}
+
+// The card's own settings
+
+it('saves a card\'s cashback, statement day and autopay, which pays nothing a month of its own', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard(['pays_in_full' => false, 'cashback_rate' => null, 'statement_day' => null, 'monthly_contribution' => 200]);
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $card), cardPayload($card, ['cashback_rate' => 1.5, 'statement_day' => 3, 'pays_in_full' => true, 'rewards_account_id' => $checking->id]))->assertSessionHasNoErrors();
+
+    expect($card->fresh())
+        ->cashback_rate->toBe(1.5)
+        ->statement_day->toBe(3)
+        ->pays_in_full->toBeTrue()
+        ->is_autopaid->toBeTrue()
+        ->rewards_account_id->toBe($checking->id)
+        ->monthly_contribution->toBe(0.0);
+});
+
+it('keeps a card\'s rewards settings through an edit that does not send them, and clears them on a type without rewards', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $card), cardPayload($card))->assertSessionHasNoErrors();
+    expect($card->fresh())->cashback_rate->toBe(2.0)->pays_in_full->toBeTrue()->statement_day->toBe(24);
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $card), cardPayload($card, ['type' => 'heloc']))->assertSessionHasNoErrors();
+    expect($card->fresh())->cashback_rate->toBeNull()->pays_in_full->toBeFalse()->statement_day->toBeNull();
+});
+
+it('refuses autopay with no account to pay from', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard(['pays_in_full' => false, 'payment_account_id' => null]);
+
+    $this->actingAs($user)->patch(route('finance.fleet.update', $card), cardPayload($card, ['pays_in_full' => true]))
+        ->assertSessionHasErrors(['payment_account_id' => 'Autopay needs an account to pay the statement from.']);
+});
+
+// Bonus categories
+
+it('adds, edits and removes a bonus category, leaving its expenses on the base rate', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+
+    $this->actingAs($user)->post(route('finance.card-rewards.store', $card), ['name' => 'Groceries', 'flow_category' => 'food', 'rate' => 4, 'cap_amount' => 1500, 'cap_period' => 'quarter'])->assertSessionHasNoErrors();
+    $reward = CardReward::query()->sole();
+    expect($reward)->holding_id->toBe($card->id)->user_id->toBe($user->id)->annual_cap->toBe(6000.0);
+
+    $this->actingAs($user)->patch(route('finance.card-rewards.update', $reward), ['name' => 'Groceries', 'rate' => 5])->assertSessionHasNoErrors();
+    expect($reward->fresh())->rate->toBe(5.0)->cap_amount->toBeNull()->flow_category->toBeNull();
+
+    $flow = chargeTo($card, ['card_reward_id' => $reward->id]);
+    $this->actingAs($user)->delete(route('finance.card-rewards.destroy', $reward))->assertRedirect();
+
+    expect(CardReward::query()->count())->toBe(0)
+        ->and($flow->fresh()->load('card'))->card_reward_id->toBeNull()->cashback_percent->toBe(2.0);
+});
+
+it('needs a cap and its period together', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+
+    $this->actingAs($user)->post(route('finance.card-rewards.store', $card), ['name' => 'Gas', 'rate' => 3, 'cap_amount' => 500])
+        ->assertSessionHasErrors(['cap_period' => 'Say how often the cap resets.']);
+});
+
+it('gives no bonus categories to another user\'s card, or to a debt that is not a card', function () {
+    ['user' => $user] = rewardsCard();
+    ['card' => $theirs] = rewardsCard();
+    $loan = Holding::factory()->liability('auto_loan')->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->post(route('finance.card-rewards.store', $theirs), ['name' => 'Gas', 'rate' => 3])->assertNotFound();
+    $this->actingAs($user)->post(route('finance.card-rewards.store', $loan), ['name' => 'Gas', 'rate' => 3])->assertNotFound();
+
+    expect(CardReward::query()->count())->toBe(0);
+});
+
+// Charging an expense
+
+it('charges an expense to a card at its base rate, a bonus category, or a custom rate', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $groceries = CardReward::factory()->on($card)->create(['rate' => 4]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), expensePayload(['card_id' => $card->id]))->assertSessionHasNoErrors();
+    $flow = Flow::query()->sole();
+    expect($flow->load('card'))->cashback_source->toBe('base')->cashback_percent->toBe(2.0)->routed_account_id->toBeNull();
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $flow), expensePayload(['card_id' => $card->id, 'card_reward_id' => $groceries->id]))->assertSessionHasNoErrors();
+    expect($flow->fresh()->load(['card', 'cardReward']))->cashback_source->toBe('category')->cashback_percent->toBe(4.0);
+
+    // A rate of its own wins over the category, which is then not kept.
+    $this->actingAs($user)->patch(route('finance.flows.update', $flow), expensePayload(['card_id' => $card->id, 'card_reward_id' => $groceries->id, 'cashback_rate' => 5.5]))->assertSessionHasNoErrors();
+    expect($flow->fresh()->load('card'))->cashback_source->toBe('custom')->cashback_percent->toBe(5.5)->card_reward_id->toBeNull();
+
+    // Off the card, it keeps no cashback of any kind.
+    $this->actingAs($user)->patch(route('finance.flows.update', $flow), expensePayload(['cashback_rate' => 5.5]))->assertSessionHasNoErrors();
+    expect($flow->fresh())->card_id->toBeNull()->cashback_rate->toBeNull()->cashback_percent->toBe(0.0);
+});
+
+it('refuses a card that is not one, is someone else\'s, comes with an account, or pays an income', function (Closure $payload, string $field) {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    ['card' => $theirs] = rewardsCard();
+    $loan = Holding::factory()->liability('auto_loan')->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), $payload($card, $checking, $theirs, $loan))->assertSessionHasErrors($field);
+
+    expect(Flow::query()->count())->toBe(0);
+})->with([
+    'a loan' => [fn ($card, $checking, $theirs, $loan) => expensePayload(['card_id' => $loan->id]), 'card_id'],
+    'another user\'s card' => [fn ($card, $checking, $theirs) => expensePayload(['card_id' => $theirs->id]), 'card_id'],
+    'an account as well' => [fn ($card, $checking) => expensePayload(['card_id' => $card->id, 'account_id' => $checking->id]), 'card_id'],
+    'an income' => [fn ($card) => expensePayload(['direction' => 'income', 'category' => 'salary', 'taxation' => 'w2', 'card_id' => $card->id]), 'card_id'],
+]);
+
+it('refuses another card\'s bonus category', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $other = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id]);
+    $elsewhere = CardReward::factory()->on($other)->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), expensePayload(['card_id' => $card->id, 'card_reward_id' => $elsewhere->id]))
+        ->assertSessionHasErrors(['card_reward_id' => 'Pick one of this card\'s categories.']);
+});
+
+it('charges a household item wherever the household expenses are charged unless it names a card of its own', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $household = Flow::factory()->create(['user_id' => $user->id, 'category' => 'household', 'amount' => 0, 'card_id' => $card->id]);
+    $item = Flow::factory()->create(['user_id' => $user->id, 'category' => 'food', 'amount' => 400, 'parent_id' => $household->id]);
+
+    $rewards = cardRewardsFor($card);
+
+    expect($rewards['rows'])->toHaveCount(1)
+        ->and($rewards['rows'][0])->id->toBe($item->id)->cashback_source->toBe('base')
+        ->and($rewards['monthly_cashback'])->toBe(8.0);
+});
+
+// What comes back
+
+it('earns a capped category\'s rate up to its cap and the base rate past it', function () {
+    ['card' => $card] = rewardsCard();
+    // $1,500 a quarter is $6,000 a year, against $9,600 spent.
+    $groceries = CardReward::factory()->on($card)->create(['rate' => 5, 'cap_amount' => 1500, 'cap_period' => 'quarter']);
+    chargeTo($card, ['amount' => 800, 'card_reward_id' => $groceries->id]);
+    chargeTo($card, ['amount' => 200]);
+
+    $rewards = cardRewardsFor($card);
+
+    // 6,000 × 5% + 3,600 × 2% = 372 on groceries; 2,400 × 2% = 48 on the rest.
+    expect($rewards['annual_cashback'])->toEqualWithDelta(420, 0.01)
+        ->and($rewards['monthly_spend'])->toBe(1000.0)
+        ->and($rewards['effective_rate'])->toBe(3.5)
+        ->and($rewards['caps'][0])->is_over->toBeTrue()->annual_spend->toBe(9600.0)
+        ->and(collect($rewards['rows'])->firstWhere('card_reward_id', $groceries->id))->is_capped->toBeTrue()->effective_percent->toBe(3.875);
+});
+
+it('suggests the card and category that would earn an expense more, and nothing for one already earning the most', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'entertainment', 'rate' => 4]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'entertainment', 'name' => 'Eating out', 'amount' => 250]);
+    chargeTo($card, ['category' => 'entertainment', 'name' => 'Takeout', 'card_reward_id' => $dining->id]);
+
+    $suggestions = app(CardRewards::class)->suggestions(app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), collect([$card->load('cardRewards')]));
+
+    expect($suggestions)->toHaveCount(1)
+        ->and($suggestions[0])->name->toBe('Eating out')->card_name->toBeNull()->best_reward_name->toBe('Dining')->annual_gain->toBe(120.0);
+});
+
+// Statements
+
+it('closes statements on the card\'s day and dues them on the next payment day, the next from today\'s balance', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card);
+
+    $statements = app(CardStatements::class)->upcoming($card, app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), Profile::for($user), 2);
+
+    // Today's $1,000, and the $300 landing on the 20th less its 2% back.
+    expect($statements[0])
+        ->closes_on->toBe('2026-10-24')->due_on->toBe('2026-11-19')->grace_days->toBe(26)
+        ->balance->toBe(1294.0)->payment->toBe(1294.0)->carried->toBe(0.0)->utilization->toBe(12.9)->utilization_grade->toBe('good')
+        ->and($statements[1])->closes_on->toBe('2026-11-24')->balance->toBe(294.0)->interest->toBe(0.0);
+});
+
+it('carries what a card off autopay leaves unpaid, with interest, and pays rewards into an account instead of the statement', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard(['pays_in_full' => false, 'monthly_contribution' => 100, 'rewards_account_id' => null]);
+    $card->update(['rewards_account_id' => $checking->id]);
+    chargeTo($card);
+
+    $statements = app(CardStatements::class)->upcoming($card->fresh(), app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), Profile::for($user), 2);
+
+    expect($statements[0])->balance->toBe(1300.0)->cashback->toBe(6.0)->credit->toBe(0.0)->payment->toBe(100.0)->carried->toBe(1200.0)
+        ->and($statements[1])->interest->toBe(24.0)->balance->toBe(1524.0);
+});
+
+it('finds the best day to buy: the day after a statement closes', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $statements = app(CardStatements::class)->upcoming($card, collect(), Profile::for($user));
+
+    $insights = app(CardStatements::class)->insights($card, $statements, 300);
+
+    // Bought Oct 25, closed Nov 24, due Dec 19.
+    expect($insights)->best_purchase_on->toBe('2026-10-25')->best_float_days->toBe(55)->worst_float_days->toBe(26)
+        ->monthly_interest_if_carried->toBe(6.0);
+});
+
+// Projections and cash
+
+it('adds charges to the card in the projections, credits its cashback, and has autopay clear it from checking with no interest', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $fleet = app(Fleet::class);
+    $routed = [['account_id' => null, 'card_id' => $card->id, 'cashback' => 0.02, 'direction' => 'expense', 'taxable_share' => 0.0, 'amounts' => [2026 => 7200]]];
+
+    $ledger = app(FleetLedger::class)->run($fleet->leaves($fleet->holdings($user)), [2026], $routed);
+    [$cardYear] = $ledger['holdings'][$card->id];
+    [$checkingYear] = $ledger['holdings'][$checking->id];
+
+    // January pays today's $1,000; each later month the $588 left by the one before.
+    expect($cardYear)->growth->toBe(0.0)->charges->toBe(7200.0)->rewards->toEqualWithDelta(144, 0.001)->end->toEqualWithDelta(588, 0.001)
+        ->and($checkingYear)->withdrawals->toEqualWithDelta(1000 + 11 * 588, 0.001);
+});
+
+it('routes an expense charged to a card to the card in the outlook, with its cashback after caps', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $flow = chargeTo($card);
+
+    $row = app(OutlookBoard::class)->rows(app(Fleet::class)->flows($user), collect(), Profile::for($user))->firstWhere('id', $flow->id);
+
+    expect($row)->card_id->toBe($card->id)->account_id->toBeNull()->cashback->toBe(0.02);
+});
+
+it('takes each autopaid statement out of checking on its due date in Month at a Glance', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card);
+
+    $cash = $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 11]))->assertOk()->inertiaProps()['month_glance']['cash']['accounts'][0];
+    $balances = collect($cash['series'])->pluck('balance', 'date');
+
+    expect($balances['2026-11-18'])->toEqual(10000)
+        ->and($balances['2026-11-19'])->toEqual(8706);
+});
+
+// Pages
+
+it('shows a card\'s rewards, charges and statements on its page, and every card\'s cashback on Income & expenses', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card, ['name' => 'Streaming']);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('card.monthly_cashback', 6)
+            ->where('card.rows.0.name', 'Streaming')
+            ->has('card.statements', 6)
+            ->where('card.insights.best_purchase_on', '2026-10-25'));
+
+    $this->actingAs($user)->get(route('finance.cashflow'))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('card_rewards.annual_cashback', 72)->where('card_rewards.cards.0.name', 'Cashback card'));
+});
+
+it('gives a page that is not a card no card section', function () {
+    ['user' => $user, 'checking' => $checking] = rewardsCard();
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $checking))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('card', null));
+});

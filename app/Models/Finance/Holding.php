@@ -35,6 +35,13 @@ use Database\Factories\Finance\HoldingFactory;
  * positions, so load both before reading any of them across a list —
  * Fleet::holdings() does.
  *
+ * A credit card (`has_rewards`) earns `cashback_rate` on what is charged to
+ * it (Flow::card_id), more in its bonus categories (CardReward), paid as a
+ * statement credit or into `rewards_account_id`. On autopay (`pays_in_full`)
+ * each statement is cleared from `payment_account_id`: it charges no
+ * interest, and its `monthly_contribution` is nothing, the spending being
+ * the charged expenses themselves. See CardRewards and CardStatements.
+ *
  * @property-read bool $has_own_name
  * @property-read bool $is_compound
  * @property-read float $contribution
@@ -53,6 +60,8 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read float $value
  * @property-read float $signed_value
  * @property-read ?float $available_credit
+ * @property-read bool $has_rewards
+ * @property-read bool $is_autopaid
  * @property-read ?float $credit_utilization
  * @property-read float $expected_rate
  * @property-read array{interest: float, dividends: float} $income_yield
@@ -63,7 +72,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'payment_account_id', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'cashback_rate', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'statement_day', 'pays_in_full', 'payment_account_id', 'rewards_account_id', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -92,11 +101,14 @@ class Holding extends OwnedModel
         return [
             'balance' => 'float',
             'credit_limit' => 'float',
+            'cashback_rate' => 'float',
             'is_liquid' => 'boolean',
             'annual_rate' => 'float',
             'follows_market' => 'boolean',
             'monthly_contribution' => 'float',
             'payment_day' => 'integer',
+            'statement_day' => 'integer',
+            'pays_in_full' => 'boolean',
         ];
     }
 
@@ -561,6 +573,22 @@ class Holding extends OwnedModel
     protected function hasLoanRecords(): Attribute
     {
         return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_loan_records", false));
+    }
+
+    /** Whether its type is a card expenses are charged to, earning cashback: a credit card. */
+    protected function hasRewards(): Attribute
+    {
+        return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_rewards", false));
+    }
+
+    /**
+     * Whether autopay clears each statement from an account: a card on
+     * autopay with one to pay from. Without an account, nothing is paid
+     * from anywhere, and the card is treated as carrying its balance.
+     */
+    protected function isAutopaid(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->has_rewards && $this->pays_in_full && $this->payment_account_id !== null);
     }
 
     /** Whether its type of loan is paid with escrow: a mortgage. */
@@ -1055,6 +1083,14 @@ class Holding extends OwnedModel
             'payment_day' => $this->payment_day,
             'payment_account_id' => $this->payment_account_id,
             'payment_account_name' => $this->payment_account_id ? $this->paymentAccount?->full_name : null,
+            // A credit card's rewards and how its statements are paid.
+            'has_rewards' => $this->has_rewards,
+            'cashback_rate' => $this->cashback_rate,
+            'statement_day' => $this->statement_day,
+            'pays_in_full' => $this->pays_in_full,
+            'is_autopaid' => $this->is_autopaid,
+            'rewards_account_id' => $this->rewards_account_id,
+            'rewards_account_name' => $this->rewards_account_id ? $this->rewardsAccount?->full_name : null,
             // The rest of a loan's latest record, beside its rate and payment above.
             'has_loan_records' => $this->has_loan_records,
             'closed_on' => $this->currentLoan()?->closed_on?->toDateString(),
@@ -1199,6 +1235,36 @@ class Holding extends OwnedModel
     public function paymentAccount(): BelongsTo
     {
         return $this->belongsTo(self::class, 'payment_account_id');
+    }
+
+    /**
+     * The account a card's cashback is paid into; none is a statement credit.
+     *
+     * @return BelongsTo<Holding, $this>
+     */
+    public function rewardsAccount(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'rewards_account_id');
+    }
+
+    /**
+     * A card's bonus categories, best rate first.
+     *
+     * @return HasMany<CardReward, $this>
+     */
+    public function cardRewards(): HasMany
+    {
+        return $this->hasMany(CardReward::class)->inDefaultOrder();
+    }
+
+    /**
+     * The expenses charged to a card.
+     *
+     * @return HasMany<Flow, $this>
+     */
+    public function chargedFlows(): HasMany
+    {
+        return $this->hasMany(Flow::class, 'card_id');
     }
 
     /** @return BelongsTo<Holding, $this> */
