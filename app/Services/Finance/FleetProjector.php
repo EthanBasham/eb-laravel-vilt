@@ -10,7 +10,8 @@ use App\Models\Finance\Holding;
  *
  * An asset grows at its expected rate and takes its monthly contribution; a
  * liability accrues interest at its APR and is paid down by its monthly
- * payment until it is gone. That is the whole model — deliberately the
+ * payment until it is gone, except a card on autopay, which holds its
+ * balance (cleared and charged again each month). That is the whole model — deliberately the
  * simplest thing that gives a believable curve, and the one place to make it
  * cleverer later (contribution limits, payments redirected once a debt
  * clears, and so on).
@@ -51,7 +52,12 @@ class FleetProjector
                 $contributed += $deposit * $months;
             }
 
-            if (! $holding->is_asset) {
+            // A card on autopay is cleared every month and charges no
+            // interest; with no spending walked here, its balance is taken
+            // as what each month charges to it again.
+            if ($holding->is_autopaid) {
+                $values = array_fill(0, $months + 1, $value);
+            } elseif (! $holding->is_asset) {
                 $monthlyRate = $holding->expected_rate / 100 / 12;
 
                 for ($month = 1; $month <= $months; $month++) {

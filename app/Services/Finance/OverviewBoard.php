@@ -114,7 +114,8 @@ class OverviewBoard
             ];
         }
 
-        $costly = $holdings->where('side', 'liability')->filter(fn (Holding $holding): bool => $holding->annual_rate >= 10 && $holding->value > 0);
+        // A card on autopay is cleared before any interest is due on it.
+        $costly = $holdings->where('side', 'liability')->filter(fn (Holding $holding): bool => $holding->annual_rate >= 10 && $holding->value > 0 && ! $holding->is_autopaid);
 
         if ($costly->isNotEmpty()) {
             $interest = $costly->sum(fn (Holding $holding): float => $holding->value * $holding->annual_rate / 100 / 12);

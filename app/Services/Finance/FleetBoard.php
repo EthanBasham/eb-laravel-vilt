@@ -120,7 +120,8 @@ class FleetBoard
         }
 
         return [
-            'average_rate' => round($owing->sum(fn (Holding $debt): float => $debt->value * $debt->expected_rate) / $owed, 2),
+            // A card on autopay owes no interest: it counts at 0%.
+            'average_rate' => round($owing->sum(fn (Holding $debt): float => $debt->is_autopaid ? 0.0 : $debt->value * $debt->expected_rate) / $owed, 2),
             'payments' => round((float) $owing->sum->payment, 2),
         ];
     }

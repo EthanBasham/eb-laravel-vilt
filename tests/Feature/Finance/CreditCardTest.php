@@ -9,6 +9,7 @@ use App\Services\Finance\CardRewards;
 use App\Services\Finance\CardStatements;
 use App\Services\Finance\Fleet;
 use App\Services\Finance\FleetLedger;
+use App\Services\Finance\FleetProjector;
 use App\Services\Finance\OutlookBoard;
 
 beforeEach(fn () => test()->travelTo('2026-10-15 09:00:00'));
@@ -335,4 +336,23 @@ it('takes Dining as an expense category, and as the one a bonus category matches
 
     expect(Flow::query()->sole())->category_label->toBe('Dining')
         ->and(CardReward::query()->sole()->props['flow_category_label'])->toBe('Dining');
+});
+
+it('holds a card on autopay flat in the fleet projection, with no interest', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $fleet = app(Fleet::class);
+
+    $series = app(FleetProjector::class)->project($fleet->leaves($fleet->holdings($user)), 120)['holdings'][$card->id];
+
+    expect($series[120])->toEqual(1000.0);
+});
+
+it('leaves a card on autopay out of the high-rate interest, and at 0% in the debt\'s average rate', function () {
+    ['user' => $user] = rewardsCard();
+
+    $this->actingAs($user)->get(route('finance.overview'))
+        ->assertInertia(fn ($page) => $page->where('insights', fn ($insights) => collect($insights)->doesntContain(fn ($insight) => str_contains($insight['title'], 'high-rate interest'))));
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('summary.debt.average_rate', 0));
 });
