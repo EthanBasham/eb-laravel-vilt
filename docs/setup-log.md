@@ -6283,3 +6283,6 @@ Replaces the storage described in the entry above.
   edited in FlotillaForm's "How it was bought" and shown on the flotilla page with a "Project it" link.
 - `fin_flows.follows_value`: an expense as a yearly % of its asset's value (upkeep at 1%), offered in
   FlowForm on property/real-estate pages. New `hoa` expense category.
+- Later the same day: depreciation wired into the tax estimates (Taxes page, outlooks, every
+  `runRateAmounts`/`yearAmounts` caller) as another rental deduction, floored at the property's rent.
+  One formula, `RentalProjection::depreciatedThrough()`, used by `Flotilla::depreciationIn()`.

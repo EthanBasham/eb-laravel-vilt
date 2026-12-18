@@ -495,7 +495,7 @@ class OutlookBoard
             ])
             ->keyBy('id');
 
-        // A rental property's mortgage interest each year, carried once on
+        // A rental property's mortgage interest and depreciation each year, carried once on
         // the first of its rents for yearly() to set against them.
         $interestCarried = [];
 
@@ -508,13 +508,24 @@ class OutlookBoard
                 $interestCarried[$flow->property_key] = true;
                 $lastYear = max($plan['years'] ?: [now()->year]);
 
-                return [...$rows[$flow->id], 'property_interest' => $flow->property_loans->reduce(function (array $years, Holding $loan) use ($lastYear): array {
+                $deductions = $flow->property_loans->reduce(function (array $years, Holding $loan) use ($lastYear): array {
                     foreach ($loan->rentalLoanDeductionsByYear($lastYear) as $year => $interest) {
                         $years[$year] = ($years[$year] ?? 0.0) + $interest;
                     }
 
                     return $years;
-                }, [])];
+                }, []);
+
+                // And what the property is depreciated by, which needs no cash.
+                foreach ($plan['years'] as $year) {
+                    $depreciation = $flow->propertyDepreciationIn($year);
+
+                    if ($depreciation > 0) {
+                        $deductions[$year] = ($deductions[$year] ?? 0.0) + $depreciation;
+                    }
+                }
+
+                return [...$rows[$flow->id], 'property_deductions' => $deductions];
             }
 
             return $rows[$flow->id];
@@ -758,7 +769,7 @@ class OutlookBoard
             $property = $row['property'] ?? null;
 
             if ($property !== null && $rentals->has($property)) {
-                foreach ($row['property_interest'] ?? [] as $year => $interest) {
+                foreach ($row['property_deductions'] ?? [] as $year => $interest) {
                     $properties[$year][$property]['deductions'] = ($properties[$year][$property]['deductions'] ?? 0.0) + $interest;
                 }
 

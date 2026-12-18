@@ -791,6 +791,21 @@ class Flow extends OwnedModel
     }
 
     /**
+     * What its property is depreciated by in a calendar year, for a rent:
+     * its flotilla's (Flotilla::depreciationIn), the only place a property's
+     * purchase is recorded. Nothing for anything but a rent, or for a
+     * property in no flotilla.
+     */
+    public function propertyDepreciationIn(int $year): float
+    {
+        if (! $this->is_rental || ! $this->holding->flotilla_id) {
+            return 0.0;
+        }
+
+        return $this->holding->flotilla->depreciationIn($year);
+    }
+
+    /**
      * How much of its pay its shifts move into `$year` for tax, less what
      * they move out: positive for a year that is taxed on pay from another,
      * negative for one whose pay is taxed elsewhere. Nothing with no shifts

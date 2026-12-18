@@ -79,3 +79,30 @@ it('shows the rental deductions on the Taxes page', function () {
             ->where('income.rental_deductions', 2640)
             ->where('income.untaxed', 0));
 });
+
+it('depreciates a rental in a flotilla from its purchase, in the estimate and the projection alike', function () {
+    [$user, $house] = letHouse(inFlotilla: true);
+    // $275,000 of building, a year over 27.5 years: $10,000; 2026 from mid-March, 9.5 months.
+    $house->flotilla->update(['purchase_price' => 343750, 'land_percent' => 20, 'purchased_on' => '2026-03-10']);
+
+    expect(TaxCalculator::yearAmounts(app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), 2026)['rental_deductions'])->toEqualWithDelta(1440 + 10000 * 9.5 / 12, 0.01);
+
+    $board = app(OutlookBoard::class);
+    $year = $board->yearly($board->rows(app(Fleet::class)->flows($user), collect(), Profile::for($user)))[2027];
+
+    expect($year['taxed']['income_only'])->toEqualWithDelta(24000 - 1440 - 10000, 0.01);
+});
+
+it('never takes depreciation past the rent', function () {
+    [$user, $house] = letHouse(inFlotilla: true);
+    $house->flotilla->update(['purchase_price' => 2000000, 'land_percent' => 0, 'purchased_on' => '2020-01-01']);
+    Flow::factory()->income('pension')->for($user)->create(['amount' => 1000]);
+
+    expect(TaxCalculator::runRateAmounts(app(Fleet::class)->flows($user))['amounts']['income_only'])->toEqualWithDelta(12000, 0.01);
+});
+
+it('depreciates nothing without a purchase recorded, or for a house in no flotilla', function (bool $inFlotilla) {
+    [$user] = letHouse($inFlotilla);
+
+    expect(TaxCalculator::runRateAmounts(app(Fleet::class)->flows($user))['rental_deductions'])->toEqualWithDelta(1440, 0.01);
+})->with(['secured by the house' => false, 'in a flotilla' => true]);

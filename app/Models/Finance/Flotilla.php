@@ -13,6 +13,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
+use App\Services\Finance\RentalProjection;
 use Database\Factories\Finance\FlotillaFactory;
 
 /**
@@ -300,6 +301,26 @@ class Flotilla extends OwnedModel
 
             return ($this->purchase_price + (float) $this->closing_costs + (float) $this->improvements) * (1 - $land / 100);
         });
+    }
+
+    /**
+     * What it is depreciated by in a calendar year, as a rental: nothing
+     * without a basis and a date in service. Whether it is a rental at all
+     * is the caller's question — only rent is set against it.
+     */
+    public function depreciationIn(int $year): float
+    {
+        $basis = $this->depreciable_basis;
+        $from = $this->in_service_on;
+
+        if ($basis === null || $from === null) {
+            return 0.0;
+        }
+
+        $years = (float) config('finance.real_estate.depreciation_years');
+        $through = fn (int $endingYear): float => RentalProjection::depreciatedThrough($basis, $from, $years, Carbon::create($endingYear, 12, 1));
+
+        return $through($year) - $through($year - 1);
     }
 
     /** When it began to be rented, and so to be depreciated: as recorded, else when it was bought. */

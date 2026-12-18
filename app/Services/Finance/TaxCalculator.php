@@ -302,9 +302,9 @@ class TaxCalculator
      * the taxed part of each running income by treatment, a W-2 wage less
      * its before-tax deductions, and the kinds flowTaxFor() asks after.
      *
-     * A rental's rent comes in less its property's expenses and mortgage
-     * interest (rentalDeductions()); `rental_deductions` is how much that
-     * took off.
+     * A rental's rent comes in less its property's expenses, mortgage
+     * interest and depreciation (rentalDeductions()); `rental_deductions`
+     * is how much that took off.
      *
      * Given a `$year`, the run rate is taken as that year's, and each
      * income's shifts (IncomeShift) move pay into or out of it; `shifted`
@@ -366,7 +366,8 @@ class TaxCalculator
             if ($flow->is_rental) {
                 $property = &$properties[$flow->property_key];
                 $property['taxed'][$flow->taxation] = ($property['taxed'][$flow->taxation] ?? 0.0) + $yearly($flow);
-                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->rentalLoanDeductionsByYear($year)[$year] ?? 0.0);
+                $property['deductions'] ??= (float) $flow->property_loans->sum(fn ($loan): float => $loan->rentalLoanDeductionsByYear($year)[$year] ?? 0.0)
+                    + $flow->propertyDepreciationIn($year);
                 unset($property);
             }
         }
@@ -486,7 +487,8 @@ class TaxCalculator
 
     /**
      * What each tax treatment loses to rental properties' expenses: each
-     * property's deductions (its expenses and mortgage interest) come off its
+     * property's deductions (its expenses, mortgage interest and
+     * depreciation) come off its
      * own taxed rent, never past nothing — a loss is not set against other
      * income here, as the passive-loss rules mostly forbid — and spread
      * over its rent's treatments by their size.

@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 
 /**
  * A rental held and never sold or refinanced, month by month: what it
@@ -163,20 +164,34 @@ class RentalProjection
      */
     private function depreciationIn(CarbonImmutable $month, ?array $schedule): float
     {
-        if ($schedule === null || $schedule['basis'] <= 0) {
+        if ($schedule === null) {
             return 0.0;
         }
 
-        $elapsed = (int) $schedule['from']->startOfMonth()->diffInMonths($month->startOfMonth(), false);
+        return self::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month)
+            - self::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month->subMonth());
+    }
+
+    /**
+     * How much of a basis has been depreciated by the end of `$month`:
+     * straight line over `$years` from the month in service, half a month
+     * in that one, capped at the basis. The one formula for depreciation —
+     * the projector and the tax estimates (Flotilla::depreciationIn) both
+     * read it.
+     */
+    public static function depreciatedThrough(float $basis, CarbonInterface $from, float $years, CarbonInterface $month): float
+    {
+        if ($basis <= 0 || $years <= 0) {
+            return 0.0;
+        }
+
+        $elapsed = (int) $from->copy()->startOfMonth()->diffInMonths($month->copy()->startOfMonth(), false);
 
         if ($elapsed < 0) {
             return 0.0;
         }
 
-        $perMonth = $schedule['basis'] / ($schedule['years'] * 12);
-        $through = fn (int $months): float => $months < 0 ? 0.0 : min($schedule['basis'], $perMonth * ($months + 0.5));
-
-        return $through($elapsed) - $through($elapsed - 1);
+        return min($basis, $basis / ($years * 12) * ($elapsed + 0.5));
     }
 
     /**
