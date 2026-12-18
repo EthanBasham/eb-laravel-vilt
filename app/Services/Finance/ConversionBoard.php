@@ -135,7 +135,7 @@ class ConversionBoard
     private const EARLY_PENALTY = 0.10;
 
     /** No year loses more than this, however unlucky a market. */
-    private const WORST_RETURN = -95.0;
+    public const WORST_RETURN = -95.0;
 
     public function __construct(
         private Fleet $fleet,
@@ -431,7 +431,9 @@ class ConversionBoard
             $halfGrowth = array_map(sqrt(...), $growth);
             // The taxable balance the year opens with pays its yield out as
             // cash, so it grows by its price alone.
-            $priceGrowth = 1 + (max(self::WORST_RETURN, $growthRates['taxable'] + $shock) - $payout) / 100;
+            // Floored as a return is, after the payout: a crash year with a
+            // high yield must not turn the price negative (√ of it is NAN).
+            $priceGrowth = 1 + max(self::WORST_RETURN, $growthRates['taxable'] + $shock - $payout) / 100;
             $isRetired = $age >= $ages['retirement'];
             $isPenalised = $age < self::PENALTY_FREE_AGE;
 

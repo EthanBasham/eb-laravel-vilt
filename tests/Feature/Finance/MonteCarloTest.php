@@ -71,6 +71,28 @@ it('moves the projected expenses with a market\'s own inflation', function () {
 });
 
 /**
+ * A crash year floors the return at -95%. Savings paying out all of an 8%
+ * return then still keep a price of their own (never below 5%), rather than a
+ * negative one whose half-year growth is the square root of less than nothing.
+ */
+it('keeps a crash year\'s taxable price above nothing when the savings pay out a high yield', function () {
+    $user = monteCarloRetiree();
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id, 'balance' => 20_000_000, 'annual_rate' => 8]);
+    $strategy = ConversionStrategy::factory()->reported()->create(['user_id' => $user->id]);
+
+    $board = app(ConversionBoard::class);
+    ['world' => $world, 'years' => $years] = $board->context($user);
+    $steps = 13;
+
+    $rows = $board->simulate($strategy, $world, $years[columnOf($strategy)], ['shocks' => [-200.0, ...array_fill(0, $steps - 1, 0.0)], 'inflation' => array_fill(0, $steps, 2.5)])['rows'];
+
+    foreach ($rows as $row) {
+        expect(is_nan((float) $row['taxable']))->toBeFalse()
+            ->and($row['taxable'])->toBeGreaterThan(0);
+    }
+});
+
+/**
  * Income that follows inflation moves with a market's inflation too, so in
  * today's dollars it holds still where income at a fixed rate would shrink.
  */

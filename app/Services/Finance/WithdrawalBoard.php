@@ -152,7 +152,7 @@ class WithdrawalBoard
         // What taxable savings pay out a year, taxed as it arrives; the
         // balance a year opens with grows by its price alone.
         $yields = $this->conversions->taxableYields($world, $growthRates['taxable']);
-        $priceGrowth = 1 + (max(-95.0, $growthRates['taxable']) - $yields['interest'] - $yields['dividends']) / 100;
+        $priceGrowth = 1 + max(ConversionBoard::WORST_RETURN, $growthRates['taxable'] - $yields['interest'] - $yields['dividends']) / 100;
         $kind = config("finance.withdrawal_strategies.{$strategy->kind}") ?? config('finance.withdrawal_strategies.conventional');
         $taxations = config('finance.flow_taxations');
         $oldestDivisor = array_key_last($divisors);
