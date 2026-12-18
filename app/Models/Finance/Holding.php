@@ -52,6 +52,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read bool $holds_cash
  * @property-read float $escrow
  * @property-read float $principal_and_interest
+ * @property-read float $monthly_principal
  * @property-read float $payment
  * @property-read string $property_key
  * @property-read array{on: string|null, interest: float}|null $payoff
@@ -607,6 +608,23 @@ class Holding extends OwnedModel
     protected function principalAndInterest(): Attribute
     {
         return Attribute::get(fn (): float => $this->is_asset || $this->value <= 0 ? 0.0 : $this->contribution);
+    }
+
+    /**
+     * What a loan's payment pays down a month today: its principal and
+     * interest less a month's interest at its rate, as FleetProjector
+     * charges it, never more than is owed. Nothing on an asset, or once
+     * nothing is owed.
+     */
+    protected function monthlyPrincipal(): Attribute
+    {
+        return Attribute::get(function (): float {
+            if ($this->is_asset || $this->value <= 0) {
+                return 0.0;
+            }
+
+            return min($this->value, max(0.0, $this->principal_and_interest - $this->value * $this->expected_rate / 100 / 12));
+        });
     }
 
     /** What is paid on a loan a month today, escrow and all; on an asset, what is paid into it. */

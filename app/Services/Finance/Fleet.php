@@ -28,9 +28,12 @@ class Fleet
      * The accessors read both, and without this every child would go back to
      * the database to learn that it has a parent and no children.
      *
+     * Pass the user's profile when the caller has it already, or it is read
+     * here.
+     *
      * @return Collection<int, Holding>
      */
-    public function holdings(User $user): Collection
+    public function holdings(User $user, ?Profile $profile = null): Collection
     {
         $holdings = Holding::query()->onlyOwnedBy($user)->onlyTopLevel()
             ->with(['positions', 'children' => fn ($query) => $query->withExists('paycheckLines as set_by_payroll'), 'children.positions'])
@@ -43,7 +46,7 @@ class Fleet
 
         // One profile for the lot: a holding that follows the market reads
         // its market return.
-        $profile = Profile::query()->onlyOwnedBy($user)->first();
+        $profile ??= Profile::for($user);
 
         $holdings->each(function (Holding $holding) use ($profile): void {
             $holding->setRelation('parent', null)->setRelation('profile', $profile);

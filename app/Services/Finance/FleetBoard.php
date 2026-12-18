@@ -32,7 +32,8 @@ class FleetBoard
      */
     public function for(User $user): array
     {
-        $holdings = $this->fleet->holdings($user);
+        $profile = Profile::for($user);
+        $holdings = $this->fleet->holdings($user, $profile);
         $flows = $this->fleet->flows($user);
         // A flotilla's holdings are listed with it, not on their own.
         $standalone = $holdings->whereNull('flotilla_id');
@@ -52,7 +53,7 @@ class FleetBoard
                 ...$this->sinceLastUpdate($user, $totals),
                 'runway' => $this->runway($breakdown['liquid'], $this->fleet->cashflow($flows, $holdings)['expenses']),
                 'debt' => $this->debt($leaves->where('side', 'liability')),
-                'momentum' => $this->momentum($leaves, Profile::for($user)),
+                'momentum' => $this->momentum($leaves, $profile),
             ],
         ];
     }
@@ -126,8 +127,8 @@ class FleetBoard
      * What net worth gains a month, in two parts:
      *
      * - `controlled` — what you put in: each asset's monthly contribution
-     *   plus the principal this month's loan payments pay down (the payment
-     *   less a month's interest, as FleetProjector charges it);
+     *   plus the principal this month's loan payments pay down
+     *   (Holding::monthly_principal);
      * - `growth` — what the assets earn on their own: a month of each one's
      *   expected rate, as FleetProjector grows it. An account that follows
      *   the market grows at the profile's market return (`market_rate`);
@@ -143,9 +144,7 @@ class FleetBoard
         $assets = $leaves->where('side', 'asset');
 
         $contributed = (float) $assets->sum->monthly_contribution;
-        $principal = (float) $leaves->where('side', 'liability')
-            ->filter(fn (Holding $debt): bool => $debt->value > 0)
-            ->sum(fn (Holding $debt): float => min($debt->value, max(0.0, $debt->principal_and_interest - $debt->value * $debt->expected_rate / 100 / 12)));
+        $principal = (float) $leaves->sum->monthly_principal;
         $growth = (float) $assets->sum(fn (Holding $asset): float => max(0.0, $asset->value) * Amortization::monthlyGrowth($asset->expected_rate));
 
         return [
