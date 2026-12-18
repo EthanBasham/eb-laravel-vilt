@@ -60,6 +60,13 @@ class TaxBoard
         $ordinary = (float) collect($amounts)->filter(fn (float $amount, string $taxation): bool => ($taxations[$taxation]['schedule'] ?? null) === 'ordinary')->sum();
         $beforeTax = (float) $incomes->sum(fn (Flow $flow): float => array_sum($flow->pretax_shares) * $landed[$flow->id]);
         $deduction = $this->tax->forProfile($profile)->deduction($profile->filing_status, 1.0, $profile->age);
+        // A bucket of one-time incomes has no treatment of its own: it is
+        // taxed as its items are, when they all agree.
+        $taxationOf = function (Flow $flow): ?string {
+            $itemTaxations = $flow->children->pluck('taxation')->filter()->unique();
+
+            return $flow->taxation ?? ($itemTaxations->count() === 1 ? $itemTaxations->first() : null);
+        };
 
         $paidByHand = ['federal' => 0.0, 'payroll' => 0.0, 'state_local' => 0.0];
 
@@ -119,12 +126,12 @@ class TaxBoard
                 // Above nothing, more is paid than owed: a refund.
                 'difference' => round($paid[$group] - $estimated[$group], 2),
             ])->values(),
-            'jobs' => $incomes->filter(fn (Flow $flow): bool => $flow->paycheckLines->isNotEmpty() || in_array($flow->taxation, ['w2', 'self_employed'], true))
+            'jobs' => $incomes->filter(fn (Flow $flow): bool => $flow->paycheckLines->isNotEmpty() || in_array($taxationOf($flow), ['w2', 'self_employed'], true))
                 ->map(fn (Flow $flow): array => [
                     'id' => $flow->id,
                     'name' => $flow->name,
                     'has_paycheck' => $flow->has_paycheck,
-                    'taxation_label' => $taxations[$flow->taxation]['label'] ?? 'Not taxed',
+                    'taxation_label' => $taxations[$taxationOf($flow)]['label'] ?? 'Not taxed',
                     'gross' => round($landed[$flow->id], 2),
                     'paid' => round((float) $flow->paycheckLines->where('section', 'tax')->sum->current_monthly_amount * 12, 2),
                     'before_tax' => round(array_sum($flow->pretax_shares) * $landed[$flow->id], 2),
@@ -136,7 +143,7 @@ class TaxBoard
             'jurisdictions' => config('finance.tax_payment_jurisdictions'),
             'shifts' => IncomeShift::query()->onlyOwnedBy($user)->with('flow')->orderByDesc('from_year')->orderBy('id')->get()->map->props->values(),
             // What a shift can move: the taxed incomes.
-            'taxed_incomes' => $incomes->whereNotNull('taxation')->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->name])->values(),
+            'taxed_incomes' => $this->fleet->flowLeaves($incomes)->whereNotNull('taxation')->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->name])->values(),
         ];
     }
 
@@ -168,7 +175,7 @@ class TaxBoard
         $incomes = $flows->where('direction', 'income');
         $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
 
-        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($flows, now()->year, $profile->inflation_rate);
+        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($this->fleet->flowLeaves($flows), now()->year, $profile->inflation_rate);
         $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
 
         return [

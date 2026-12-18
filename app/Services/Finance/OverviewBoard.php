@@ -33,7 +33,7 @@ class OverviewBoard
         $profile = Profile::for($user);
 
         $totals = $this->fleet->totals($holdings);
-        $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($flows, $profile));
+        $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($this->fleet->flowLeaves($flows), $profile));
         $projection = $this->projector->project($this->fleet->leaves($holdings), self::PROJECTION_YEARS * 12);
         $assets = $this->projector->yearly($projection['assets']);
         $liabilities = $this->projector->yearly($projection['liabilities']);

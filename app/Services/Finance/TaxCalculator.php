@@ -275,7 +275,7 @@ class TaxCalculator
      * The tax a month on what is coming in right now: the run rate of every
      * income that is running, taken as a year, taxed, and divided back down.
      *
-     * @param  Collection<int, Flow>  $flows
+     * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
      */
     public function monthlyRunRateTax(Collection $flows, Profile $profile): float
     {

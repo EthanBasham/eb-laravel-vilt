@@ -47,7 +47,7 @@ class CashflowBoard
         $standalone = $flows->whereNotIn('id', $inFlotillas)->reject(fn (Flow $flow): bool => $flow->is_past || $flow->is_escrow);
         $loanPayments = (float) $loans->sum->payment;
 
-        $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($flows, Profile::for($user)));
+        $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($this->fleet->flowLeaves($flows), Profile::for($user)));
 
         $expensesByCategory = $this->byCategory($flows->where('direction', 'expense')->reject->is_escrow);
 

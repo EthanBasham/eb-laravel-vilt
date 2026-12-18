@@ -49,7 +49,7 @@ class HouseholdBoard
         [$rentalLoans, $otherLoans] = $loans->partition(fn (Holding $loan): bool => $isRental($loan->property_key));
 
         $income = (float) $flows->where('direction', 'income')->sum->current_monthly_amount;
-        $taxes = $this->tax->monthlyRunRateTax($flows, Profile::for($user));
+        $taxes = $this->tax->monthlyRunRateTax($this->fleet->flowLeaves($flows), Profile::for($user));
 
         // An escrow is in its loan's payment.
         $expenses = $this->fleet->flowLeaves($flows)->where('direction', 'expense')->reject->is_escrow;
