@@ -37,6 +37,9 @@ const props = defineProps({
     // one-time amount added on Month at a Glance starts on a day in it.
     frequency: { type: String, default: null },
     startsOn: { type: String, default: null },
+    // Record a new one-time amount as what its month actually came to — set
+    // on Month at a Glance, where it is entered because it happened.
+    recordsActual: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close']);
@@ -287,6 +290,7 @@ const save = () => {
         ...(isInBucket.value ? { frequency: 'once' } : {}),
         card_reward_id: typeof cashbackChoice.value === 'number' ? cashbackChoice.value : null,
         cashback_rate: cashbackChoice.value === 'custom' ? data.cashback_rate : null,
+        ...(props.recordsActual && !props.flow ? { record_actual: true } : {}),
     }));
 
     if (props.flow) {

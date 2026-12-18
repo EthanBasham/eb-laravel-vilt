@@ -25,7 +25,12 @@ class FlowController extends Controller
     public function store(SaveFlowRequest $request): RedirectResponse
     {
         $flow = Flow::query()->create([...$request->flowAttributes(), 'user_id' => $request->user()->id]);
-        $flow->recordExactActuals(Profile::for($request->user())->inflation_rate);
+        $inflationRate = Profile::for($request->user())->inflation_rate;
+        $flow->recordExactActuals($inflationRate);
+
+        if ($request->boolean('record_actual')) {
+            $flow->recordOneOffActual($inflationRate);
+        }
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} added.");
     }

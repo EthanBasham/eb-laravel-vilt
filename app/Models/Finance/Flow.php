@@ -612,6 +612,25 @@ class Flow extends OwnedModel
     }
 
     /**
+     * Records a one-time amount's month at what it was entered at, for one
+     * added on Month at a Glance: it is written down because it happened.
+     * One dated in a month still to come is left to be recorded when it does.
+     */
+    public function recordOneOffActual(?float $inflationRate): void
+    {
+        if ($this->frequency !== 'once' || $this->starts_on === null || $this->starts_on->isAfter(now()->endOfMonth())) {
+            return;
+        }
+
+        $month = $this->starts_on->copy()->startOfMonth();
+        $landed = round($this->landedIn($month, $inflationRate), 2);
+
+        if ($landed != 0.0) {
+            Actual::record($this, $month, $landed);
+        }
+    }
+
+    /**
      * Turns the expenses that are a share of this income into ordinary ones
      * at what they come to today — monthly, on the income's dates and
      * growth — so removing the income does not leave them meaning nothing.

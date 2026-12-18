@@ -75,6 +75,9 @@ class SaveFlowRequest extends FinanceRequest
             // budget records it each month. Left out, it stays as it was.
             'is_exact' => ['sometimes', 'boolean'],
             'starts_on' => ['nullable', 'date'],
+            // A one-time amount added on Month at a Glance is recorded as
+            // what its month actually came to. Not a column.
+            'record_actual' => ['sometimes', 'boolean'],
             'ends_on' => ['nullable', 'date', 'after_or_equal:starts_on'],
             'holding_id' => ['nullable', 'integer', $this->owned(Holding::class)],
             'armada_id' => ['nullable', 'integer', $this->owned(Armada::class)],
@@ -223,7 +226,7 @@ class SaveFlowRequest extends FinanceRequest
      */
     public function flowAttributes(): array
     {
-        $validated = $this->validated();
+        $validated = $this->safe()->except('record_actual');
         $parentId = $validated['parent_id'] ?? null;
         $holdingId = $parentId ? null : ($validated['holding_id'] ?? null);
         $editing = $this->route('flow');

@@ -246,6 +246,46 @@ it('removes a one-off from the month along with what was recorded against it', f
         ->and(Actual::query()->count())->toBe(0);
 });
 
+/**
+ * @return array<string, mixed>
+ */
+function oneOffPayload(array $overrides = []): array
+{
+    return [
+        'direction' => 'expense', 'category' => 'subscriptions', 'name' => 'Car repair', 'amount' => 640,
+        'frequency' => 'once', 'annual_growth_rate' => 0, 'taxed_portion' => 100, 'is_essential' => true,
+        'starts_on' => '2026-10-12', 'record_actual' => true, ...$overrides,
+    ];
+}
+
+it('records a one-off added from the month as what the month actually came to', function (array $overrides, string $month) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), oneOffPayload($overrides))->assertSessionHasNoErrors();
+
+    $actual = Actual::query()->sole();
+
+    expect($actual->amount)->toEqual(640)
+        ->and($actual->month->format('Y-m'))->toBe($month);
+})->with([
+    'an expense this month' => [[], '2026-10'],
+    'an income this month' => [['direction' => 'income', 'category' => 'contract', 'name' => 'Gig'], '2026-10'],
+    'one dated in a past month' => [['starts_on' => '2026-08-20'], '2026-08'],
+]);
+
+it('leaves a one-off unrecorded when it is still to come or added from elsewhere', function (array $overrides) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), oneOffPayload($overrides))->assertSessionHasNoErrors();
+
+    expect(Flow::query()->count())->toBe(1)
+        ->and(Actual::query()->count())->toBe(0);
+})->with([
+    'dated in a month to come' => [['starts_on' => '2026-11-02']],
+    'added without asking' => [['record_actual' => false]],
+    'not one-time' => [['frequency' => 'monthly']],
+]);
+
 it('puts each amount on its day in the calendar and spreads the rest', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Pay', 'amount' => 2000, 'frequency' => 'semimonthly', 'schedule' => ['days' => [1, 15]], 'taxation' => null]);

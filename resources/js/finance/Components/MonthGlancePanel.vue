@@ -300,6 +300,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
             :open="form.open" :flow="form.flow" :direction="form.direction" :holdings="holdings"
             :frequency="form.flow ? null : 'once'" :starts-on="form.flow ? null : oneOffDate"
             :category="form.flow || form.direction !== 'income' ? null : 'contract'"
+            records-actual
             @close="form.open = false"
         />
     </section>
