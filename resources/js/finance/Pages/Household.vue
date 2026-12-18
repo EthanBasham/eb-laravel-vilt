@@ -33,7 +33,10 @@ const form = ref({ open: false, flow: null, parent: null, category: null });
 
 const setUp = () => { form.value = { open: true, flow: null, parent: null, category: 'household' }; };
 const addItem = (household) => { form.value = { open: true, flow: null, parent: { id: household.id, name: household.name }, category: null }; };
-const edit = (flow) => { form.value = { open: true, flow, parent: null, category: null }; };
+// An item is edited with its household expense, which its labels name.
+const edit = (flow, household = null) => {
+    form.value = { open: true, flow, parent: household ? { id: household.id, name: household.name } : null, category: null };
+};
 
 const remove = (flow) => {
     const items = flow.items?.length;
@@ -110,7 +113,7 @@ const splitTone = (part) => {
                                     </td>
                                     <td class="px-3 py-1.5 text-right text-fin-charcoal">{{ item.frequency === 'once' ? '—' : moneyExact(item.current_monthly_amount) }}</td>
                                     <td class="whitespace-nowrap px-5 py-1.5 text-right">
-                                        <button type="button" class="fin-icon-btn" :aria-label="`Edit ${item.name}`" @click="edit(item)"><IconPencil :size="16" /></button>
+                                        <button type="button" class="fin-icon-btn" :aria-label="`Edit ${item.name}`" @click="edit(item, household)"><IconPencil :size="16" /></button>
                                         <button type="button" class="fin-icon-btn" :aria-label="`Remove ${item.name}`" @click="remove(item)"><IconTrash :size="16" /></button>
                                     </td>
                                 </tr>

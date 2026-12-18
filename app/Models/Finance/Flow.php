@@ -40,8 +40,8 @@ use Database\Factories\Finance\FlowFactory;
  * an account. It then earns cashback: the card's base rate, the rate of one
  * of its bonus categories (`card_reward_id`), or a rate of its own
  * (`cashback_rate`), in that order of precedence from last to first. An item
- * inside another is charged to the outer flow's card unless it names its
- * own. Load `card` and `cardReward` before reading cashback across a list —
+ * inside another is charged to the outer flow's card unless it names a card
+ * or an account of its own. Load `card` and `cardReward` before reading cashback across a list —
  * Fleet::flows() does.
  *
  * An escrow expense (`is_escrow`) is the part of a loan's payment that goes to
@@ -870,11 +870,18 @@ class Flow extends OwnedModel
 
     /**
      * The credit card it is charged to, if any. An item inside another is
-     * charged wherever the outer flow is unless it names its own card.
+     * charged wherever the outer flow is unless it names a card of its own,
+     * or an account: then it is paid from that, off the card.
      */
     protected function chargedCardId(): Attribute
     {
-        return Attribute::get(fn (): ?int => $this->direction === 'expense' ? ($this->card_id ?? $this->parent?->card_id) : null);
+        return Attribute::get(function (): ?int {
+            if ($this->direction !== 'expense') {
+                return null;
+            }
+
+            return $this->card_id ?? ($this->account_id === null ? $this->parent?->card_id : null);
+        });
     }
 
     /** The card itself, read from whichever of the two names it. */
@@ -885,7 +892,7 @@ class Flow extends OwnedModel
                 return null;
             }
 
-            return $this->card_id !== null ? $this->card : $this->parent?->card;
+            return $this->card_id !== null ? $this->card : $this->parent->card;
         });
     }
 

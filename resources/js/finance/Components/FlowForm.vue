@@ -26,7 +26,8 @@ const props = defineProps({
     // itemising a household expense on its page, or adding to an income
     // bucket on its (direction 'income': the item is a one-time income). An item is always an expense, takes
     // any category that cannot itself hold items, and follows the flow it
-    // sits in for its armada and the account it is paid from.
+    // sits in for its armada, and for how it is paid unless it names an
+    // account or card. When editing an item, only its name is read, for labels.
     parent: { type: Object, default: null },
     // The armada a new flow starts in — set when adding from an armada's
     // page. Elsewhere it starts in the default armada, if there is one.
@@ -234,8 +235,9 @@ const paidWith = computed({
     },
 });
 const card = computed(() => cards.value.find((option) => option.id === form.card_id) ?? null);
-// An item can be charged to a card of its own; with none, it is charged
-// wherever the flow it sits in is.
+// An item can be paid from an account or a card of its own; with neither, it
+// is paid wherever the flow it sits in is.
+const parentName = computed(() => props.parent?.name ?? 'the flow it sits in');
 const offersCard = computed(() => !isIncome.value && cards.value.length > 0);
 
 /*
@@ -506,11 +508,20 @@ const save = () => {
                 </Field>
             </div>
 
-            <!-- An item has no account of its own, but may go on a card of its own. -->
-            <Field v-if="isItem && offersCard" label="Charged to" :hint="card ? '' : `Wherever ${parent?.name ?? 'the flow it sits in'} is paid from.`" :error="form.errors.card_id">
-                <select v-model="form.card_id" @change="cashbackChoice = 'base'">
-                    <option :value="null">The same as {{ parent?.name ?? 'the flow it sits in' }}</option>
-                    <option v-for="option in cards" :key="option.id" :value="option.id">{{ option.name }}</option>
+            <!-- An item is paid as the flow it sits in is, unless it names an account or a card of its own. -->
+            <Field
+                v-if="isItem && !isIncome && (accounts.length || offersCard)" label="Paid from"
+                :hint="card ? 'Charged to the card, which is paid when its statement is.' : (form.account_id ? 'The account it comes out of in the projections.' : `Wherever ${parentName} is paid from.`)"
+                :error="form.errors.account_id || form.errors.card_id"
+            >
+                <select v-model="paidWith">
+                    <option :value="null">The same as {{ parentName }}</option>
+                    <optgroup v-if="accounts.length" label="Accounts">
+                        <option v-for="account in accounts" :key="account.id" :value="`account:${account.id}`">{{ account.name }}</option>
+                    </optgroup>
+                    <optgroup v-if="cards.length" label="Credit cards">
+                        <option v-for="option in cards" :key="option.id" :value="`card:${option.id}`">{{ option.name }}</option>
+                    </optgroup>
                 </select>
             </Field>
 

@@ -190,9 +190,9 @@ class SaveFlowRequest extends FinanceRequest
                 }
 
                 // A bonus category is the card's own: an item with no card
-                // of its own earns on the outer flow's.
+                // or account of its own earns on the outer flow's.
                 if ($this->filled('card_reward_id')) {
-                    $cardId = $this->input('card_id') ?? ($this->filled('parent_id') ? Flow::query()->find($this->input('parent_id'))?->card_id : null);
+                    $cardId = $this->input('card_id') ?? ($this->filled('parent_id') && ! $this->filled('account_id') ? Flow::query()->find($this->input('parent_id'))?->card_id : null);
 
                     if ((int) CardReward::query()->whereKey($this->input('card_reward_id'))->value('holding_id') !== (int) $cardId) {
                         $validator->errors()->add('card_reward_id', 'Pick one of this card\'s categories.');
@@ -295,7 +295,8 @@ class SaveFlowRequest extends FinanceRequest
     /**
      * The card an expense is charged to and how its cashback is chosen. A
      * rate of its own wins over a category; an income, or an expense on no
-     * card that is no item inside one, keeps neither.
+     * card, keeps neither. An item with no card of its own is on the outer
+     * flow's, unless it names an account to be paid from instead.
      *
      * @param  array<string, mixed>  $validated
      * @return array{card_id: int|null, card_reward_id: int|null, cashback_rate: float|null}
@@ -304,7 +305,7 @@ class SaveFlowRequest extends FinanceRequest
     {
         $isExpense = $validated['direction'] === 'expense';
         $cardId = $isExpense ? ($validated['card_id'] ?? null) : null;
-        $onACard = $cardId !== null || ($isExpense && isset($validated['parent_id']) && Flow::query()->whereKey($validated['parent_id'])->whereNotNull('card_id')->exists());
+        $onACard = $cardId !== null || ($isExpense && isset($validated['parent_id']) && ! isset($validated['account_id']) && Flow::query()->whereKey($validated['parent_id'])->whereNotNull('card_id')->exists());
         $rate = $onACard ? ($validated['cashback_rate'] ?? null) : null;
 
         return [

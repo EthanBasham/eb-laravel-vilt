@@ -187,6 +187,18 @@ it('charges a household item wherever the household expenses are charged unless 
         ->and($rewards['monthly_cashback'])->toBe(8.0);
 });
 
+it('pays a household item from an account of its own, off the card the household expenses are charged to', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $household = Flow::factory()->create(['user_id' => $user->id, 'category' => 'household', 'amount' => 0, 'card_id' => $card->id]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), expensePayload(['parent_id' => $household->id, 'account_id' => $checking->id, 'cashback_rate' => 5]))
+        ->assertSessionHasNoErrors();
+
+    expect(Flow::query()->where('parent_id', $household->id)->sole())
+        ->charged_card_id->toBeNull()->routed_account_id->toBe($checking->id)->cashback_rate->toBeNull()
+        ->and(cardRewardsFor($card)['rows'])->toBeEmpty();
+});
+
 // What comes back
 
 it('earns a capped category\'s rate up to its cap and the base rate past it', function () {
