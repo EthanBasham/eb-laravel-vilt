@@ -25,7 +25,7 @@ function rewardsCard(array $card = []): array
 {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1986-03-01', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 0]);
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 10000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 10000, 'annual_rate' => 0]);
     $card = Holding::factory()->liability('credit_card')->create([
         'user_id' => $user->id, 'name' => 'Cashback card', 'balance' => 1000, 'credit_limit' => 10000, 'annual_rate' => 24, 'monthly_contribution' => 0,
         'cashback_rate' => 2, 'statement_day' => 24, 'payment_day' => 19, 'pays_in_full' => true, 'payment_account_id' => $checking->id, ...$card,

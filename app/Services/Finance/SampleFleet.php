@@ -106,7 +106,7 @@ class SampleFleet
             ];
 
             // Cash
-            $checking = $holding('cash', 'Everyday checking', 8200, ['institution' => 'First Prairie Bank', 'armada_id' => $foundational]);
+            $checking = $holding('checking', 'Everyday checking', 8200, ['institution' => 'First Prairie Bank', 'armada_id' => $foundational]);
             $savings = $holding('savings', 'Emergency fund', 45000, ['institution' => 'Harbor Online', 'annual_rate' => 4.1, 'monthly_contribution' => 400, 'armada_id' => $foundational]);
 
             // Investments, two of them itemised

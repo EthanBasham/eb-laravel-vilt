@@ -295,7 +295,7 @@ it('links the guest to the owner\'s Wargaming account without its token and copi
 
 it('copies a card\'s bonus categories, generically named with their caps scaled, and the expenses charged to it', function () {
     $owner = guestSource();
-    $checking = Holding::factory()->for($owner)->ofType('cash')->create();
+    $checking = Holding::factory()->for($owner)->ofType('checking')->create();
     $card = Holding::factory()->for($owner)->liability('credit_card')->create(['cashback_rate' => 2, 'rewards_account_id' => $checking->id]);
     $reward = CardReward::factory()->on($card)->create(['name' => 'Costco only', 'flow_category' => 'food', 'rate' => 4, 'cap_amount' => 1000, 'cap_period' => 'quarter']);
     Flow::factory()->for($owner)->create(['category' => 'food', 'card_id' => $card->id, 'card_reward_id' => $reward->id]);
@@ -306,7 +306,7 @@ it('copies a card\'s bonus categories, generically named with their caps scaled,
     $guestReward = CardReward::query()->onlyOwnedBy(guestUser())->sole();
 
     expect($guestCard)->cashback_rate->toBe(2.0)
-        ->rewards_account_id->toBe(Holding::query()->onlyOwnedBy(guestUser())->where('type', 'cash')->value('id'))
+        ->rewards_account_id->toBe(Holding::query()->onlyOwnedBy(guestUser())->where('type', 'checking')->value('id'))
         ->and($guestReward)->holding_id->toBe($guestCard->id)->name->toBe('Food')->rate->toBe(4.0)->cap_amount->toEqual(1500)
         ->and(Flow::query()->onlyOwnedBy(guestUser())->sole())->card_id->toBe($guestCard->id)->card_reward_id->toBe($guestReward->id);
 });

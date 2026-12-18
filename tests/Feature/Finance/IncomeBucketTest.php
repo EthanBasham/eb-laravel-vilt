@@ -55,7 +55,7 @@ it('adds a one-time income to a bucket, and refuses a recurring one', function (
 
 it('moves one-time incomes in, keeping their account and tax but not their armada, and leaves anything else out', function () {
     ['user' => $user, 'bucket' => $bucket] = preachingBucket();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id]);
     $first = gig($user, '2026-06-07', 125, ['account_id' => $checking->id, 'armada_id' => null]);
     $second = gig($user, '2026-12-13', 600);
     $salary = Flow::factory()->income()->create(['user_id' => $user->id]);
@@ -132,7 +132,7 @@ it('is no household expense, and shows no page for a flow that is not a bucket',
 
 it('lands a bucket item in its bucket\'s account on Month at a Glance when it names none of its own', function () {
     ['user' => $user, 'bucket' => $bucket] = preachingBucket();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 1000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'balance' => 1000, 'annual_rate' => 0]);
     $bucket->update(['account_id' => $checking->id]);
     $bucket->gather(collect([gig($user, '2026-11-08', 600)]));
 

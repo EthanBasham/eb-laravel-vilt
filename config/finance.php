@@ -63,7 +63,8 @@ return [
     */
 
     'holding_types' => [
-        'cash' => ['label' => 'Checking / cash', 'side' => 'asset', 'group' => 'Cash', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
+        'checking' => ['label' => 'Checking', 'side' => 'asset', 'group' => 'Cash', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
+        'cash' => ['label' => 'Cash', 'side' => 'asset', 'group' => 'Cash', 'rate' => 0.0, 'tax' => 'taxable', 'investable' => false],
         'savings' => ['label' => 'Savings / HYSA', 'side' => 'asset', 'group' => 'Cash', 'rate' => 4.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 'all'],
         'brokerage' => ['label' => 'Brokerage account', 'side' => 'asset', 'group' => 'Investments', 'rate' => 7.0, 'tax' => 'taxable', 'investable' => true, 'yield' => 1.5, 'follows_market' => true],
         'retirement' => [

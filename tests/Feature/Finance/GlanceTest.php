@@ -75,7 +75,7 @@ it('saves a biweekly payday and takes its weekday from it', function () {
 
 it('keeps each quick balance update with every account\'s balance and the net worth projected from it', function () {
     $user = User::factory()->create();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
     $card = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Card', 'balance' => 300, 'annual_rate' => 0]);
 
     $this->actingAs($user)->post(route('finance.balance-updates.store'), ['balances' => [['id' => $checking->id, 'balance' => 2500]]])
@@ -187,7 +187,7 @@ it('draws net worth from each month\'s last balance update, against the projecti
 it('lays an outlook beside the plan, and ignores another user\'s', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1976-03-01', 'retirement_age' => 65, 'life_expectancy' => 90]);
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 0]);
     Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 1000, 'taxation' => null]);
     $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Saving more']);
     OutlookHolding::query()->create(['outlook_id' => $outlook->id, 'holding_id' => $checking->id, 'monthly_contribution' => 1000]);
@@ -344,7 +344,7 @@ it('puts each loan\'s payment on its payment day, the month\'s last for a day pa
 
 it('follows a cash account through the month from today\'s balance', function () {
     $user = User::factory()->create();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 1000, 'annual_rate' => 0]);
     $pay = Flow::factory()->income()->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly', 'schedule' => ['day' => 20], 'account_id' => $checking->id]);
     PaycheckLine::factory()->on($pay, 'federal_withholding')->create(['basis' => 'per_paycheck', 'amount' => 600]);
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 1500, 'frequency' => 'monthly', 'schedule' => ['day' => 5], 'account_id' => $checking->id]);
@@ -366,7 +366,7 @@ it('follows a cash account through the month from today\'s balance', function ()
 
 it('walks a month gone by from its balance update', function () {
     $user = User::factory()->create();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 9999, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 9999, 'annual_rate' => 0]);
     Flow::factory()->create(['user_id' => $user->id, 'amount' => 100, 'frequency' => 'monthly', 'schedule' => ['day' => 10], 'account_id' => $checking->id]);
     $update = BalanceUpdate::factory()->for($user)->at('2026-08-20 10:00:00', 500)->create();
     $update->lines()->create(['holding_id' => $checking->id, 'name' => 'Checking', 'side' => 'asset', 'balance' => 500]);
@@ -380,7 +380,7 @@ it('walks a month gone by from its balance update', function () {
 
 it('takes the estimated tax payments out of the account chosen to pay them', function () {
     $user = User::factory()->create();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 0]);
     Flow::factory()->income('contract')->create(['user_id' => $user->id, 'amount' => 100000, 'frequency' => 'annual']);
     TaxPayment::factory()->for($user)->create(['quarter' => 3, 'paid_on' => '2026-09-10', 'amount' => 700]);
 
@@ -390,6 +390,15 @@ it('takes the estimated tax payments out of the account chosen to pay them', fun
     $balances = collect($september['series'])->pluck('balance', 'date');
 
     expect($balances['2026-09-09'] - $balances['2026-09-10'])->toEqual(700);
+});
+
+it('follows checking and cash through the month until other accounts are chosen', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id]);
+    $cash = Holding::factory()->ofType('cash')->create(['user_id' => $user->id]);
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id]);
+
+    expect(monthPage($user)['cash']['selected'])->toEqualCanonicalizing([$checking->id, $cash->id]);
 });
 
 it('saves which accounts the cash chart follows, only the user\'s own assets', function () {
@@ -407,7 +416,7 @@ it('saves which accounts the cash chart follows, only the user\'s own assets', f
 
 it('lists the month\'s balance updates, the latest in use, and removes one without touching the balances', function () {
     $user = User::factory()->create();
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'balance' => 800]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'balance' => 800]);
     $first = BalanceUpdate::factory()->for($user)->at('2026-10-02 09:00:00', 700)->create();
     $latest = BalanceUpdate::factory()->for($user)->at('2026-10-12 09:00:00', 800)->create();
     BalanceUpdate::factory()->for($user)->at('2026-09-30 09:00:00', 600)->create();

@@ -143,8 +143,8 @@ class MonthGlanceBoard
         $leafAccounts = $this->fleet->leaves($holdings)->where('side', 'asset')
             ->reject(fn (Holding $holding): bool => ! $holding->holds_cash)->values();
         $selected = collect($profile->glance_account_ids ?? [])->intersect($leafAccounts->pluck('id'))->values();
-        // With nothing chosen yet, the cash accounts.
-        $selected = $selected->isEmpty() ? $leafAccounts->where('type', 'cash')->pluck('id')->values() : $selected;
+        // With nothing chosen yet, the checking accounts and cash.
+        $selected = $selected->isEmpty() ? $leafAccounts->whereIn('type', ['checking', 'cash'])->pluck('id')->values() : $selected;
 
         $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $loans, $profile))->values();
 

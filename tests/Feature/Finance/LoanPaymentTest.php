@@ -27,7 +27,7 @@ function carLoan(array $loan = []): array
 {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1986-03-01', 'retirement_age' => 65, 'life_expectancy' => 90, 'inflation_rate' => 0]);
-    $checking = Holding::factory()->ofType('cash')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 10000, 'annual_rate' => 0]);
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id, 'name' => 'Checking', 'balance' => 10000, 'annual_rate' => 0]);
     $loan = Holding::factory()->liability('auto_loan')->create([
         'user_id' => $user->id, 'name' => 'Car loan', 'balance' => 3000, 'annual_rate' => 0, 'monthly_contribution' => 500, 'payment_day' => 20, ...$loan,
     ]);
@@ -115,7 +115,7 @@ it('copies the account to the guest fleet as the guest\'s own', function () {
 
     $copy = Holding::query()->where('user_id', $guest->id)->where('side', 'liability')->sole();
 
-    expect($copy->paymentAccount)->user_id->toBe($guest->id)->type->toBe('cash');
+    expect($copy->paymentAccount)->user_id->toBe($guest->id)->type->toBe('checking');
 });
 
 // Counting it
