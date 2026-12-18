@@ -71,8 +71,15 @@ class YearGlanceBoard
         $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
         $actuals = $this->actuals($leaves, $recorded);
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
-        $asEntered = $this->yearTotals($flows, $holdings, null, $profile, $year);
-        $compared = $compare ? $this->yearTotals($flows, $holdings, $compare, $profile, $year) : null;
+        // The outlooks cover this year on: its totals and each month's net
+        // worth, as entered and, if asked, under an outlook to compare.
+        $outlookYear = fn (?Outlook $outlook): array => $year >= now()->year
+            ? $this->outlooks->planWithNetWorth($user, $flows, $holdings, $outlook, $profile)
+            : ['totals' => [], 'net_worth' => []];
+        $asEnteredPlan = $outlookYear(null);
+        $comparedPlan = $compare ? $outlookYear($compare) : null;
+        $asEntered = collect($asEnteredPlan['totals'])->firstWhere('year', $year);
+        $compared = $comparedPlan ? collect($comparedPlan['totals'])->firstWhere('year', $year) : null;
 
         $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereYear('taken_at', $year)->inDefaultOrder()->get();
         $actualNetWorth = $updates->groupBy(fn (BalanceUpdate $update): string => $update->taken_at->format('Y-m'))
@@ -80,8 +87,8 @@ class YearGlanceBoard
         $before = BalanceUpdate::query()->onlyOwnedBy($user)->where('taken_at', '<', Carbon::create($year))->latest('taken_at')->latest('id')->first();
         $baseline = $before ?? $updates->first();
 
-        $projected = $year >= now()->year ? $this->outlooks->monthlyNetWorth($user) : [];
-        $comparedNetWorth = $compare && $year >= now()->year ? $this->outlooks->monthlyNetWorth($user, $compare) : [];
+        $projected = $asEnteredPlan['net_worth'];
+        $comparedNetWorth = $comparedPlan['net_worth'] ?? [];
 
         $rows = $months->map(function (Carbon $month) use ($planned, $actuals, $recordedIds, $compared, $actualNetWorth, $baseline, $projected, $comparedNetWorth): array {
             $key = $month->format('Y-m');
@@ -174,20 +181,4 @@ class YearGlanceBoard
             });
     }
 
-    /**
-     * The year's income, tax, expenses and net as the outlooks total them,
-     * or null for a year before this one, which they do not cover.
-     *
-     * @param  Collection<int, Flow>  $flows
-     * @param  Collection<int, Holding>  $holdings
-     * @return array<string, float>|null
-     */
-    private function yearTotals(Collection $flows, Collection $holdings, ?Outlook $outlook, Profile $profile, int $year): ?array
-    {
-        if ($year < now()->year) {
-            return null;
-        }
-
-        return collect($this->outlooks->totals($this->outlooks->plan($flows, $holdings, $outlook, $profile), $profile))->firstWhere('year', $year);
-    }
 }

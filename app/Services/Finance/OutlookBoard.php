@@ -234,12 +234,30 @@ class OutlookBoard
      */
     public function monthlyNetWorth(User $user, ?Outlook $outlook = null): array
     {
-        $profile = Profile::for($user);
-        $rows = $this->rows($this->fleet->flows($user), $outlook?->outlookFlows ?? collect(), $profile);
-        $leaves = $this->fleet->leaves($this->fleet->holdings($user));
-        $run = $this->ledgerRun($user, $leaves, $rows, $this->totals($rows, $profile), $profile, now()->month);
+        return $this->planWithNetWorth($user, $this->fleet->flows($user), $this->fleet->holdings($user), $outlook, Profile::for($user))['net_worth'];
+    }
 
-        return array_map(fn (array $month): float => round($month['net_worth'], 2), $run($this->holdingSettings($outlook?->outlookHoldings ?? collect()))['months']);
+    /**
+     * totals() of plan() and monthlyNetWorth() together, from the flows and
+     * holdings already listed, working the rows out once: what a page that
+     * shows both (Year at a Glance) would otherwise build twice. The loans'
+     * rows carry no tax, so the plan's totals tax the ledger's years as the
+     * flows' alone would.
+     *
+     * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
+     * @param  Collection<int, Holding>  $holdings  As listed — Fleet::holdings().
+     * @return array{totals: list<array<string, int|float>>, net_worth: array<string, float>}
+     */
+    public function planWithNetWorth(User $user, Collection $flows, Collection $holdings, ?Outlook $outlook, Profile $profile): array
+    {
+        $rows = $this->rows($flows, $outlook?->outlookFlows ?? collect(), $profile);
+        $totals = $this->totals($rows->concat($this->loanRows($holdings, $outlook?->outlookHoldings ?? collect(), $profile)), $profile);
+        $run = $this->ledgerRun($user, $this->fleet->leaves($holdings), $rows, $totals, $profile, now()->month);
+
+        return [
+            'totals' => $totals,
+            'net_worth' => array_map(fn (array $month): float => round($month['net_worth'], 2), $run($this->holdingSettings($outlook?->outlookHoldings ?? collect()))['months']),
+        ];
     }
 
     /**
