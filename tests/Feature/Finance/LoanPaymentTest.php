@@ -248,3 +248,15 @@ it('leaves a loan\'s payment alone when a market\'s prices run ahead', function 
     // $1,200 of spending up 10%; the $1,500 left on the loan as it was.
     expect($rows[1]['expenses'])->toEqual(1320 + 1500);
 });
+
+it('counts this month\'s payment, still to come, towards the payoff', function () {
+    ['loan' => $loan] = carLoan();
+
+    // Six payments of $500 from the 20th of this month: October to March.
+    expect($loan->payoff['on'])->toBe('2027-03-01');
+
+    $this->travelTo('2026-10-25 09:00:00');
+
+    // October's made: November to April.
+    expect($loan->fresh()->payoff['on'])->toBe('2027-04-01');
+});

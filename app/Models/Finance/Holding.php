@@ -648,8 +648,10 @@ class Holding extends OwnedModel
             $schedule = Amortization::schedule($this->value, $this->annual_rate, $this->contribution);
 
             return [
-                // Counted from this month, or the one before a first payment yet to come.
-                'on' => $schedule['paid_off'] ? max(now()->startOfMonth(), $this->firstPaymentDue()?->subMonth())->copy()->addMonths($schedule['months'])->toDateString() : null,
+                // The month of the last payment: counted on from this month,
+                // or from last month while this month's is still to come, or
+                // from the month before a first payment yet to come.
+                'on' => $schedule['paid_off'] ? max(now()->startOfMonth()->subMonths($this->isPaymentToCome() ? 1 : 0), $this->firstPaymentDue()?->subMonth())->copy()->addMonths($schedule['months'])->toDateString() : null,
                 'interest' => $schedule['total_interest'],
             ];
         });
