@@ -22,21 +22,23 @@ use Closure;
  * is also listed as settings alone (`strategies`), so building many costs the
  * page nothing.
  *
- * A strategy chooses three things: how to convert (ConversionStrategy::kind),
- * how fast prices and the tax tables rise, and who inherits. The outlook
- * is the column's, and everything else is the household's own.
+ * A strategy chooses how to convert (ConversionStrategy::kind) and who
+ * inherits. The outlook is the column's; how fast prices, the tax tables and
+ * the buckets grow is the tab's (profile conversion_inflation_rate and
+ * conversion_growth_rate, the same for every column); everything else is
+ * the household's own.
  *
  * The model, and so its limits:
  *
  *  - Three buckets: tax-deferred (traditional), tax-free (Roth, HSA) and
  *    taxable (the investable accounts that are neither), each growing at
- *    what its own holdings expect unless the strategy sets one rate for all.
+ *    what its own holdings expect unless the tab sets one rate for all.
  *    A Monte Carlo market moves all three by the same points each year.
  *  - Each year's income and expenses come from the projection
  *    (OutlookBoard), before tax, with what is paid on each loan until it is
  *    paid off. The RMD, any conversion and any traditional
  *    withdrawal are added as ordinary income, and the year is taxed whole by
- *    TaxCalculator::flowTaxFor() on tables raised by the column's inflation
+ *    TaxCalculator::flowTaxFor() on tables raised by the tab's inflation
  *    rate.
  *  - Social Security is not taxed at a fixed share, as the projection's
  *    flows carry it, but by the provisional-income test, year by year, on
@@ -167,7 +169,7 @@ class ConversionBoard
             'balances' => $world['balances'],
             'growth_rate' => $world['growth_rate'],
             // The tab's own inflation and growth, which every column is run
-            // under. Null follows each outlook's inflation, or each
+            // under. Null follows the profile's inflation, or each
             // bucket's own holdings' growth.
             'rates' => [
                 'inflation_rate' => $profile->conversion_inflation_rate,

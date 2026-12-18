@@ -73,9 +73,10 @@ class TaxCalculator
      *
      * Each is the same arithmetic as the federal tax with its own deduction
      * and table, applied to the same income. That is cruder than it sounds:
-     * states define taxable income their own way — New York, for one, leaves
-     * out Social Security and the first $20,000 of pension and IRA income —
-     * and none of that is modelled. For a retiree it will tend to overstate.
+     * states define taxable income their own way. This method excludes
+     * nothing; flowTaxFor() applies the chosen state's exclusions (config
+     * `finance.tax.states.*.exclusions`: New York's Social Security and up to
+     * $20,000 of pension and IRA income) before calling the same brackets.
      */
     public function stateAndLocalTax(float $grossIncome, Profile $profile, float $index = 1.0): float
     {

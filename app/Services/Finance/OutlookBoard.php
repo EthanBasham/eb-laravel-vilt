@@ -15,7 +15,7 @@ use App\Models\User;
 use Closure;
 
 /**
- * Outlooks & outlooks: every income and expense, year by year from now to
+ * Outlooks: every income and expense, year by year from now to
  * the end of the plan, under one outlook's assumptions.
  *
  * A year's figure for a flow is settled in two steps. The rate decides what it
@@ -31,9 +31,9 @@ use Closure;
  * the day, not deflated to today's.
  *
  * Each year's income is then taxed as a whole (TaxCalculator::flowTaxFor()),
- * by the treatment each flow carries, on tables indexed to that year by one
- * flat rate — the outlook's own when it has set one, the profile's inflation
- * rate when it has not, and always the profile's for the baseline — so "left over" is after tax. A flow's own row
+ * by the treatment each flow carries, on tables indexed to that year at the
+ * profile's inflation rate (an outlook's own inflation_rate is read only by
+ * the account projectors), so "left over" is after tax. A flow's own row
  * stays gross: tax is a property of the year's income together, and has no
  * honest share to hang on one flow.
  *
@@ -46,7 +46,7 @@ use Closure;
  * payments made by a transfer are not counted, nor do they end it sooner.
  *
  * The holdings are projected beside the flows, by FleetLedger, so what an
- * asset earns is kept apart from the money moved into or out of it. A
+ * asset earns is kept apart from the money moved into or out of it. An
  * outlook may give a holding its own rate and monthly contribution, and pin
  * a year-end to a value; the years after a pinned one carry on from it.
  */

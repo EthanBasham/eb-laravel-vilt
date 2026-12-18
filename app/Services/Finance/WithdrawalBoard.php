@@ -12,17 +12,18 @@ use App\Models\User;
  *
  * A strategy chooses the order the three buckets are emptied in
  * (WithdrawalStrategy::kind), how much a retired year takes (its spending
- * rule), and the outlook and rates it is run under.
+ * rule), and the outlook it is run on; the rates are the tab's (profile
+ * withdrawal_inflation_rate and withdrawal_growth_rate), the same for all.
  *
  * It is the conversion tab's model with the conversions taken out, and reads
  * the same household (ConversionBoard::world()), so the two tabs agree:
  *
  *  - Three buckets — taxable savings, traditional, Roth — each growing at
- *    what its own holdings expect unless the strategy sets one rate for all.
+ *    what its own holdings expect unless the tab sets one rate for all.
  *  - Each year's income and expenses, loan payments among them, come from
  *    the projection, before tax.
  *    The RMD and anything drawn from traditional are ordinary income, and the
- *    year is taxed whole on tables raised by the strategy's inflation rate.
+ *    year is taxed whole on tables raised by the tab's inflation rate.
  *  - While working, the year runs on the projection whatever the rule: its
  *    expenses, tax and the fleet's contributions are met from income, a
  *    shortfall is drawn in the strategy's order and a surplus is saved.
@@ -106,8 +107,8 @@ class WithdrawalBoard
             'balances' => [...$world['balances'], 'total' => $total],
             'growth_rate' => $world['growth_rate'],
             // The tab's own inflation and growth, which every strategy is run
-            // under. Null follows each strategy's outlook's inflation, or
-            // each bucket's own holdings' growth.
+            // under. Null follows the profile's inflation, or each
+            // bucket's own holdings' growth.
             'rates' => [
                 'inflation_rate' => $profile->withdrawal_inflation_rate,
                 'growth_rate' => $profile->withdrawal_growth_rate,
