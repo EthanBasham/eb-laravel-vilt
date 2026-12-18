@@ -29,6 +29,21 @@ it('adds up the holdings and flows in each armada, and lists what is in none', f
             ->where('unassigned.holdings.0.name', 'Loose brokerage'));
 });
 
+it('lists every holding on an armada\'s card, largest first', function () {
+    $user = User::factory()->create();
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+    foreach ([1000, 6000, 2000, 5000, 3000] as $balance) {
+        Holding::factory()->create(['user_id' => $user->id, 'armada_id' => $armada->id, 'balance' => $balance]);
+    }
+    Holding::factory()->create(['user_id' => $user->id, 'balance' => 9000]);
+
+    $this->actingAs($user)->get(route('finance.armadas'))
+        ->assertInertia(fn ($page) => $page
+            ->has('armadas.0.holding_rows', 5)
+            ->where('armadas.0.holding_rows.0.value', 6000)
+            ->where('armadas.0.holding_rows.4.value', 1000));
+});
+
 it('puts a flow in its holding\'s armada, whatever its own says', function () {
     $user = User::factory()->create();
     $armada = Armada::factory()->create(['user_id' => $user->id]);

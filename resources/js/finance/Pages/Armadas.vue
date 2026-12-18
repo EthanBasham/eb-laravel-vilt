@@ -114,8 +114,8 @@ const assign = () => {
                         </div>
                     </dl>
 
-                    <ul v-if="armada.top_holdings.length" class="mt-4 flex flex-col gap-1.5 border-t border-fin-grey-100 pt-3 text-sm">
-                        <li v-for="holding in armada.top_holdings" :key="holding.id" class="flex justify-between gap-3">
+                    <ul v-if="armada.holding_rows.length" class="mt-4 flex flex-col gap-1.5 border-t border-fin-grey-100 pt-3 text-sm">
+                        <li v-for="holding in armada.holding_rows" :key="holding.id" class="flex justify-between gap-3">
                             <Link :href="`/finance/fleet/${holding.id}`" class="truncate text-fin-charcoal hover:text-fin-green-600 hover:underline">{{ holding.name }}</Link>
                             <span class="tabular-nums" :class="holding.side === 'asset' ? 'text-fin-black' : 'text-fin-grey-500'">{{ holding.side === 'asset' ? '' : '−' }}{{ money(holding.value) }}</span>
                         </li>

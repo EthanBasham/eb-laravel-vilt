@@ -22,7 +22,6 @@ const props = defineProps({
     cashflow: Object,
     holdings_count: Number,
     flows_count: Number,
-    top_holdings: Array,
     assets: Array,
     liabilities: Array,
     income: Array,

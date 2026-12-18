@@ -41,6 +41,13 @@ class ArmadaBoard
             'armadas' => $armadas->map(fn (Armada $armada): array => [
                 ...$armada->props,
                 ...$this->summary($holdings->where('armada_key', $armada->id), $flows->where('armada_key', $armada->id)),
+                // Every holding in it, largest first, for its card.
+                'holding_rows' => $holdings->where('armada_key', $armada->id)->sortByDesc->value->map(fn (Holding $holding): array => [
+                    'id' => $holding->id,
+                    'name' => $holding->name,
+                    'side' => $holding->side,
+                    'value' => $holding->value,
+                ])->values(),
             ])->values(),
             'unassigned' => $this->members($holdings->whereNull('armada_key'), $flows->whereNull('armada_key')),
             'totals' => $this->fleet->totals($holdings),
@@ -101,13 +108,6 @@ class ArmadaBoard
             ],
             'holdings_count' => $holdings->count(),
             'flows_count' => $flows->reject->is_escrow->count(),
-            // The largest few, for the card on the list page.
-            'top_holdings' => $holdings->sortByDesc->value->take(4)->map(fn (Holding $holding): array => [
-                'id' => $holding->id,
-                'name' => $holding->name,
-                'side' => $holding->side,
-                'value' => $holding->value,
-            ])->values(),
         ];
     }
 
