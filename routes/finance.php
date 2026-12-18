@@ -15,6 +15,7 @@ use App\Http\Controllers\Finance\FlowController;
 use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
+use App\Http\Controllers\Finance\IncomeBucketController;
 use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\LoanRecordController;
 use App\Http\Controllers\Finance\MonteCarloController;
@@ -89,6 +90,9 @@ Route::delete('/armadas/{armada}', [ArmadaController::class, 'destroy'])->name('
 // Income and expenses.
 Route::get('/cashflow', [FlowController::class, 'index'])->name('cashflow');
 Route::get('/cashflow/household', [HouseholdController::class, 'index'])->name('household');
+// Income buckets: one-time incomes under one name.
+Route::get('/cashflow/buckets/{flow}', [IncomeBucketController::class, 'show'])->name('buckets.show');
+Route::post('/cashflow/buckets/{flow}/items', [IncomeBucketController::class, 'gather'])->name('buckets.gather');
 Route::post('/flows', [FlowController::class, 'store'])->name('flows.store');
 Route::patch('/flows/{flow}', [FlowController::class, 'update'])->name('flows.update');
 Route::delete('/flows/{flow}', [FlowController::class, 'destroy'])->name('flows.destroy');

@@ -76,7 +76,10 @@ const moves = (transfer) => {
 
             <div class="grid items-start gap-5 xl:grid-cols-3">
                 <div class="flex flex-col gap-5 xl:col-span-2">
-                    <Card title="Income" subtitle="One-time amounts, and anything that has not started yet, are listed but not in the monthly totals. Each property is one line, itemised on its page." flush>
+                    <Card title="Income" subtitle="One-time amounts, and anything that has not started yet, are listed but not in the monthly totals. Each property is one line, itemised on its page, and each bucket of one-time incomes is one line too." flush>
+                        <template #actions>
+                            <button type="button" class="fin-btn fin-btn-quiet" @click="form = { open: true, flow: null, direction: 'income', category: 'bucket' }"><IconPlus :size="16" /> Income bucket</button>
+                        </template>
                         <p v-if="!income.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">No income yet.</p>
                         <FlowTable v-else :flows="income" show-take-home @edit="edit" />
                     </Card>

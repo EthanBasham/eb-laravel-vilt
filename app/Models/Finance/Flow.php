@@ -53,6 +53,7 @@ use Database\Factories\Finance\FlowFactory;
  * before-tax deductions come off what is taxed (`pretax_shares`).
  *
  * @property-read bool $is_compound
+ * @property-read bool $is_bucket
  * @property-read bool $is_itemized
  * @property-read bool $is_past
  * @property-read ?int $armada_key
@@ -436,6 +437,49 @@ class Flow extends OwnedModel
     }
 
     /**
+     * Puts one-time incomes into this bucket as its items. Each keeps its
+     * category, tax treatment, date and account; its armada and holding go,
+     * an item following its bucket's. Returns how many moved.
+     *
+     * @param  Collection<int, self>  $incomes
+     */
+    public function gather(Collection $incomes): int
+    {
+        $incomes = $incomes->filter(fn (self $income): bool => $income->canJoinBucket($this));
+
+        $incomes->each(fn (self $income) => $income->update(['parent_id' => $this->id, 'armada_id' => null, 'holding_id' => null]));
+
+        return $incomes->count();
+    }
+
+    /**
+     * Takes a bucket's items back out to stand on their own, in the bucket's
+     * armada, before the bucket itself is removed: removing a bucket never
+     * removes the income in it.
+     */
+    public function ungroup(): void
+    {
+        $this->children()->update(['parent_id' => null, 'armada_id' => $this->armada_id]);
+        $this->unsetRelation('children');
+    }
+
+    /**
+     * Whether this flow can go into a bucket: another of the same user's
+     * incomes, one-time, standing on its own and not itself a bucket.
+     */
+    public function canJoinBucket(self $bucket): bool
+    {
+        return $bucket->is_bucket
+            && $this->user_id === $bucket->user_id
+            && $this->isNot($bucket)
+            && $this->direction === 'income'
+            && $this->frequency === 'once'
+            && $this->parent_id === null
+            && ! $this->is_itemized
+            && $this->percent_of_id === null;
+    }
+
+    /**
      * Records each month of an exact expense, from the month it was marked
      * exact up to the current one, at what that month was planned at. A
      * month that already has a figure keeps it, and one that plans nothing
@@ -639,6 +683,15 @@ class Flow extends OwnedModel
     protected function isItemized(): Attribute
     {
         return Attribute::get(fn (): bool => (bool) config("finance.flow_categories.{$this->direction}.{$this->category}.itemized", false));
+    }
+
+    /**
+     * Whether it is an income bucket: a name over one-time incomes, its items,
+     * with no amount of its own. See gather() and ungroup().
+     */
+    protected function isBucket(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->direction === 'income' && $this->is_itemized);
     }
 
     /**
@@ -876,6 +929,9 @@ class Flow extends OwnedModel
             'holding_id' => $this->holding_id,
             'holding_name' => $this->holding?->name,
             'parent_id' => $this->parent_id,
+            // The bucket or household expense it is an item of.
+            'parent_name' => $this->parent_id ? $this->parent?->name : null,
+            'is_bucket' => $this->is_bucket,
             'account_id' => $this->account_id,
             'account_name' => $this->account?->name,
             // The card it is charged to, and the cashback that earns.
@@ -889,6 +945,9 @@ class Flow extends OwnedModel
             'cashback_source' => $this->cashback_source,
             'is_itemized' => $this->is_itemized,
             'items_count' => $this->children->count(),
+            // A bucket's items landing this calendar year, and the next to come.
+            'bucket_year_amount' => $this->is_bucket ? round((float) $this->children->sum(fn (self $item): float => $item->landedInYear(now()->year)), 2) : null,
+            'bucket_next_on' => $this->is_bucket ? $this->children->filter(fn (self $item): bool => $item->starts_on?->gte(today()) ?? false)->min('starts_on')?->toDateString() : null,
             'direction' => $this->direction,
             'category' => $this->category,
             'category_label' => $this->category_label,

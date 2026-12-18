@@ -2,7 +2,7 @@
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import { IconArrowRight, IconCreditCard, IconPencil, IconTrash } from '@tabler/icons-vue';
-import { asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
+import { asDate, asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
 
 /**
  * A list of income streams or expenses, with edit and remove at the end of
@@ -73,6 +73,7 @@ const remove = (flow) => {
                 <tr v-for="flow in flows" :key="flow.id" class="border-b border-fin-grey-100 last:border-0">
                     <td class="px-5 py-3">
                         <Link v-if="flow.is_flotilla" :href="`/finance/flotillas/${flow.flotilla_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <Link v-else-if="flow.is_bucket" :href="`/finance/cashflow/buckets/${flow.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_itemized" href="/finance/cashflow/household" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_loan" :href="`/finance/fleet/${flow.holding_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <span v-else class="font-medium text-fin-black">{{ flow.name }}</span>
@@ -106,6 +107,12 @@ const remove = (flow) => {
                         <span class="whitespace-nowrap"><span class="text-fin-charcoal">{{ moneyExact(flow.monthly_amount) }}</span> a month</span>
                         <span v-if="flow.escrow" class="block text-xs text-fin-grey-500">Includes {{ moneyExact(flow.escrow) }} escrow</span>
                     </td>
+                    <td v-else-if="flow.is_bucket" class="px-3 py-3 text-fin-grey-600">
+                        <Link :href="`/finance/cashflow/buckets/${flow.id}`" class="text-fin-green-600 hover:underline">{{ flow.items_count }} one-time {{ flow.items_count === 1 ? 'income' : 'incomes' }}</Link>
+                        <span class="block text-xs text-fin-grey-500">
+                            {{ moneyExact(flow.bucket_year_amount) }} this year<template v-if="flow.bucket_next_on"> · next {{ asDate(flow.bucket_next_on, { month: 'short', day: 'numeric' }) }}</template>
+                        </span>
+                    </td>
                     <td v-else-if="flow.items_count" class="px-3 py-3 text-fin-grey-600">
                         <Link href="/finance/cashflow/household" class="text-fin-green-600 hover:underline">{{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}</Link>
                         <span class="block text-xs text-fin-grey-500">Set up on its page</span>
@@ -129,13 +136,13 @@ const remove = (flow) => {
                         </span>
                         <Link v-if="flow.is_itemized" href="/finance/cashflow/household" class="block text-xs text-fin-green-600 hover:underline">An estimate · itemise it</Link>
                     </td>
-                    <td class="px-3 py-3 text-right font-medium text-fin-black">{{ flow.frequency === 'once' ? '—' : moneyExact(flow.monthly_amount) }}</td>
+                    <td class="px-3 py-3 text-right font-medium text-fin-black">{{ flow.frequency === 'once' || flow.is_bucket ? '—' : moneyExact(flow.monthly_amount) }}</td>
                     <template v-if="showTakeHome">
                         <td class="px-3 py-3 text-right text-fin-grey-600">
                             <Link v-if="flow.withheld_monthly && flow.frequency !== 'once'" :href="`/finance/paychecks/${flow.id}`" class="text-fin-red-600 hover:underline">−{{ moneyExact(flow.withheld_monthly) }}</Link>
                             <span v-else class="text-fin-grey-400" :title="flow.has_paycheck ? 'Nothing recorded on its paycheck yet' : 'Nothing withheld from it'">—</span>
                         </td>
-                        <td class="px-3 py-3 text-right font-medium text-fin-green-600">{{ flow.frequency === 'once' ? '—' : moneyExact(landsMonthly(flow)) }}</td>
+                        <td class="px-3 py-3 text-right font-medium text-fin-green-600">{{ flow.frequency === 'once' || flow.is_bucket ? '—' : moneyExact(landsMonthly(flow)) }}</td>
                     </template>
                     <td v-if="flow.is_flotilla" class="whitespace-nowrap px-5 py-3 text-right">
                         <Link :href="`/finance/flotillas/${flow.flotilla_id}`" class="fin-icon-btn" :aria-label="`Open ${flow.name}`"><IconArrowRight :size="16" /></Link>

@@ -78,8 +78,10 @@ class HandleFinanceInertiaRequests extends Middleware
                     'cashback_rate' => $card->cashback_rate,
                     'rewards' => $card->cardRewards->map->only(['id', 'name', 'rate', 'flow_category'])->values(),
                 ])->values() : [],
+            // The income buckets a one-time income can be put in.
+            'income_buckets' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->onlyTopLevel()->whereIn('category', $this->bucketCategories())->orderBy('name')->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The incomes an expense can be a percentage of.
-            'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
+            'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->whereNotIn('category', $this->bucketCategories())->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an
             // inflation-adjusted income or expense rising by.
             'inflation_rate' => fn () => $user ? Profile::for($user)->inflation_rate : null,
@@ -93,5 +95,15 @@ class HandleFinanceInertiaRequests extends Middleware
                 'copied' => fn () => $request->session()->get('copied'),
             ],
         ];
+    }
+
+    /**
+     * The income categories that are buckets.
+     *
+     * @return list<string>
+     */
+    private function bucketCategories(): array
+    {
+        return collect(config('finance.flow_categories.income'))->filter(fn (array $category): bool => $category['itemized'] ?? false)->keys()->all();
     }
 }

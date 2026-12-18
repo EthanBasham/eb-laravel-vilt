@@ -46,6 +46,11 @@ class FlowController extends Controller
         abort_unless($flow->isOwnedBy($request->user()), 404);
         abort_if($flow->is_escrow, 404);
 
+        // A bucket's incomes stay, standing on their own again.
+        if ($flow->is_bucket) {
+            $flow->ungroup();
+        }
+
         // Its items go with it, by cascade. Expenses that were a percentage
         // of it stay, as amounts of their own.
         $flow->freezeShares();

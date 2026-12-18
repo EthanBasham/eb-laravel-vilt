@@ -6250,7 +6250,19 @@ Replaces the storage described in the entry above.
 - The sample fleet gains an "Everyday cashback card" on autopay with groceries (capped), gas and
   dining categories; GuestFleet copies card rewards with generic names and scaled caps.
 
-## 2026-12-17 — Dining category
+## 2026-12-17 — Dining category; income buckets
 
 - `Dining` expense category (a want by default); the sample fleet's "Eating out" and its card's Dining
   bonus category use it.
+- Income buckets: income category `bucket` (`itemized`), a compound income whose items are one-time
+  incomes — built on the household-expense parent/child machinery rather than a new table, so taxes,
+  outlooks and At a Glance see each item as before. No migration. Bucket page at
+  `/finance/cashflow/buckets/{flow}` (`IncomeBucketController`, `IncomeBucketBoard`): items by year,
+  received vs still to come, and moving standalone one-time incomes in (`Flow::gather()`). Removing a
+  bucket ungroups its items instead of deleting them. The flow form offers a Bucket for any one-time
+  income.
+- Fix that came with it: Month at a Glance cash on hand now reads `routed_account_id`, so an item with
+  no account of its own (a bucket item, or a household-expense item) lands in its parent's account, as
+  the projections already did.
+- Data: created the owner's "Preaching" bucket (account and armada of the jobs) and moved the twelve
+  one-time "Preaching at …" incomes into it via `Flow::gather()`.

@@ -307,6 +307,11 @@ return [
     | their sum; with none, its own amount stands as the estimate. An item
     | takes any of the other expense categories, never an itemized one.
     |
+    | An itemized income category is an income bucket: a name over one-time
+    | incomes ("Preaching"), one line on Income & expenses and set up on its
+    | own page. It has no amount of its own, only its items, and every item
+    | is one-time, keeping its own category and tax treatment.
+    |
     */
 
     'flow_categories' => [
@@ -319,6 +324,7 @@ return [
             'pension' => ['label' => 'Pension', 'earned' => false, 'taxation' => 'income_only'],
             'social_security' => ['label' => 'Social Security', 'earned' => false, 'taxation' => 'income_only'],
             'other_income' => ['label' => 'Other income', 'earned' => false, 'taxation' => 'income_only'],
+            'bucket' => ['label' => 'Income bucket', 'earned' => false, 'taxation' => null, 'itemized' => true],
         ],
         'expense' => [
             'household' => ['label' => 'Household expenses', 'essential' => true, 'itemized' => true],

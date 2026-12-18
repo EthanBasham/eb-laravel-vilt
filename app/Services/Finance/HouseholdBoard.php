@@ -85,7 +85,7 @@ class HouseholdBoard
              * wants, the largest of each first. Without items it stands at the
              * one estimate it was given.
              */
-            'households' => $flows->filter->is_itemized->map(fn (Flow $flow): array => [
+            'households' => $flows->filter(fn (Flow $flow): bool => $flow->is_itemized && ! $flow->is_bucket)->map(fn (Flow $flow): array => [
                 ...$flow->props,
                 'is_itemised' => $flow->is_compound,
                 'items' => $flow->children

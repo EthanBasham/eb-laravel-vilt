@@ -352,7 +352,9 @@ class MonthGlanceBoard
             }
         };
 
-        $routed = $leaves->where('account_id', $account->id);
+        // An item with no account of its own is paid wherever its bucket or
+        // household expense is, as in the projections.
+        $routed = $leaves->filter(fn (Flow $flow): bool => $flow->routed_account_id === $account->id);
         $paidFromHere = $loans->where('payment_account_id', $account->id);
 
         for ($month = $from->copy()->startOfMonth(); $month->lte($to); $month->addMonth()) {

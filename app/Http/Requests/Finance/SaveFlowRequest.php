@@ -133,6 +133,10 @@ class SaveFlowRequest extends FinanceRequest
                         $validator->errors()->add('category', 'An item cannot itself hold items. Pick an ordinary category.');
                     }
 
+                    if ($parent->is_bucket && $this->input('frequency') !== 'once') {
+                        $validator->errors()->add('frequency', "{$parent->name} holds one-time incomes only.");
+                    }
+
                     // Moving a flow that holds items inside another would
                     // put its own items two levels down.
                     if ($editing?->children()->exists()) {
@@ -220,6 +224,33 @@ class SaveFlowRequest extends FinanceRequest
         $holdingId = $parentId ? null : ($validated['holding_id'] ?? null);
         $editing = $this->route('flow');
         $isExact = $validated['direction'] === 'expense' && ($validated['is_exact'] ?? $editing?->is_exact ?? false);
+
+        // A bucket is a name over its items, with no amount or timing of its own.
+        if ($validated['direction'] === 'income' && config("finance.flow_categories.income.{$validated['category']}.itemized", false)) {
+            return [
+                ...$validated,
+                'parent_id' => null,
+                'holding_id' => null,
+                'armada_id' => $validated['armada_id'] ?? null,
+                'account_id' => $validated['account_id'] ?? null,
+                'card_id' => null,
+                'card_reward_id' => null,
+                'cashback_rate' => null,
+                'percent_of_id' => null,
+                'percent' => null,
+                'amount' => 0,
+                'frequency' => 'monthly',
+                'hours_per_week' => null,
+                'schedule' => null,
+                'annual_growth_rate' => 0,
+                'is_inflation_adjusted' => false,
+                'taxation' => null,
+                'starts_on' => null,
+                'ends_on' => null,
+                'is_exact' => false,
+                'exact_from' => null,
+            ];
+        }
 
         return [
             ...$validated,

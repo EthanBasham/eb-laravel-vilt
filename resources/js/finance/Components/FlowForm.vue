@@ -22,8 +22,9 @@ const props = defineProps({
     holdingId: { type: Number, default: null },
     // Holdings to offer in "belongs to". Empty hides the field.
     holdings: { type: Array, default: () => [] },
-    // The flow a new one is an item of, as { id, name } — set when itemising
-    // a household expense on its page. An item is always an expense, takes
+    // The flow a new one is an item of, as { id, name, direction } — set when
+    // itemising a household expense on its page, or adding to an income
+    // bucket on its (direction 'income': the item is a one-time income). An item is always an expense, takes
     // any category that cannot itself hold items, and follows the flow it
     // sits in for its armada and the account it is paid from.
     parent: { type: Object, default: null },
@@ -51,6 +52,8 @@ const inflationRate = computed(() => usePage().props.inflation_rate);
 const incomes = computed(() => usePage().props.incomes ?? []);
 // The credit cards an expense can be charged to, with their cashback.
 const cards = computed(() => usePage().props.cards ?? []);
+// The income buckets a one-time income can be put in.
+const buckets = computed(() => usePage().props.income_buckets ?? []);
 const dialog = ref(null);
 
 // Every schedule field at once, so switching frequency back and forth keeps
@@ -136,6 +139,12 @@ const categories = computed(() => {
 const firstCategory = () => Object.keys(categories.value).find((key) => !categories.value[key].itemized) ?? Object.keys(categories.value)[0];
 
 const isItemized = computed(() => !isItem.value && Boolean(categories.value[form.category]?.itemized));
+// An income bucket: a name over one-time incomes, with no amount of its own.
+const isBucket = computed(() => isItemized.value && form.direction === 'income');
+// A one-time income in a bucket, which has to stay one-time.
+const isInBucket = computed(() => form.direction === 'income' && form.parent_id !== null);
+// Offered on a one-time income that holds nothing itself.
+const offersBucket = computed(() => form.direction === 'income' && form.frequency === 'once' && buckets.value.length > 0 && !isBucket.value && !props.flow?.items_count);
 
 watch(() => props.open, (open) => {
     if (!open) return;
@@ -161,7 +170,7 @@ watch(() => props.open, (open) => {
     cashbackChoice.value = 'base';
     growthMode.value = 'static';
     costKind.value = 'amount';
-    form.direction = props.parent ? 'expense' : props.direction;
+    form.direction = props.parent?.direction ?? (props.parent ? 'expense' : props.direction);
     form.holding_id = props.holdingId;
     form.armada_id = props.armadaId ?? armadas.value.find((armada) => armada.is_default)?.id ?? null;
     form.parent_id = props.parent?.id ?? null;
@@ -268,6 +277,9 @@ const save = () => {
         percent_of_id: isShare.value ? data.percent_of_id : null,
         percent: isShare.value ? data.percent : null,
         card_id: isIncome.value ? null : data.card_id,
+        // A bucket has no amount or timing of its own, and an item in one is one-time.
+        ...(isBucket.value ? { amount: 0, frequency: 'monthly', taxation: null } : {}),
+        ...(isInBucket.value ? { frequency: 'once' } : {}),
         card_reward_id: typeof cashbackChoice.value === 'number' ? cashbackChoice.value : null,
         cashback_rate: cashbackChoice.value === 'custom' ? data.cashback_rate : null,
     }));
@@ -305,6 +317,10 @@ const save = () => {
                 This holds {{ flow.items_count }} {{ flow.items_count === 1 ? 'item' : 'items' }}, so it comes to their sum and the amount, schedule and dates below are ignored.
                 Edit the items on the Household expenses page.
             </p>
+            <p v-else-if="isBucket" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
+                A bucket groups one-time incomes — a gig, a speaking fee — under one name and one line on Income &amp; expenses.
+                It has no amount of its own: add the incomes to it on its page, each with its own date, amount and tax treatment.
+            </p>
             <p v-else-if="isItemized" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
                 Enter one estimate for everything the household spends, or leave it rough and itemise it on the Household expenses page — once it has items, it comes to their sum.
             </p>
@@ -339,10 +355,10 @@ const save = () => {
                 </p>
             </template>
 
-            <template v-else>
+            <template v-else-if="!isBucket">
                 <div class="grid gap-4 sm:grid-cols-3">
-                    <Field label="How often" :error="form.errors.frequency">
-                        <select v-model="form.frequency">
+                    <Field label="How often" :hint="isInBucket ? 'A bucket holds one-time incomes.' : ''" :error="form.errors.frequency">
+                        <select v-model="form.frequency" :disabled="isInBucket">
                             <option v-for="(frequency, key) in lists.frequencies" :key="key" :value="key">{{ frequency.label }}</option>
                         </select>
                     </Field>
@@ -436,7 +452,14 @@ const save = () => {
                 </div>
             </template>
 
-            <Field v-if="holdings.length && !holdingId && !isItem" label="Belongs to" hint="Hang it off an asset or a debt — rent on a property, its insurance." :error="form.errors.holding_id">
+            <Field v-if="offersBucket || isInBucket" label="Bucket" hint="Group it with other one-time incomes like it." :error="form.errors.parent_id">
+                <select v-model="form.parent_id">
+                    <option :value="null">None — it stands on its own</option>
+                    <option v-for="bucket in buckets" :key="bucket.id" :value="bucket.id">{{ bucket.name }}</option>
+                </select>
+            </Field>
+
+            <Field v-if="holdings.length && !holdingId && !isItem && !isBucket" label="Belongs to" hint="Hang it off an asset or a debt — rent on a property, its insurance." :error="form.errors.holding_id">
                 <select v-model="form.holding_id">
                     <option :value="null">The household</option>
                     <option v-for="holding in holdings" :key="holding.id" :value="holding.id">{{ holding.name }}</option>
@@ -504,7 +527,7 @@ const save = () => {
                 </div>
             </div>
 
-            <div v-if="isIncome" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="isIncome && !isBucket" class="grid gap-4 sm:grid-cols-2">
                 <Field label="Taxed as" :hint="lists.flow_taxations[form.taxation]?.hint ?? 'No tax is taken from this income.'" :error="form.errors.taxation">
                     <select v-model="form.taxation">
                         <option v-for="(taxation, key) in lists.flow_taxations" :key="key" :value="key">{{ taxation.label }}</option>
