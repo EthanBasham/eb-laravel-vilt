@@ -140,14 +140,16 @@ it('deducts 20% of qualified business income, at most 20% of taxable income', fu
 
 /**
  * Single, the deduction shrinks to nothing over $75,000 past $201,750 of
- * taxable income. $233,900 is $32,150 past it: 57.13% of the $46,780 is left.
+ * taxable income. $233,900 is $32,150 past it, so 57.13% of the business
+ * income counts: 20% of $142,833 is $28,567, under the cap of 20% of taxable
+ * income ($46,780), which applies after the phase-out, not before.
  */
 it('phases the QBI deduction out above the threshold', function (float $business, float $deduction) {
     $tax = (new TaxCalculator)->flowTaxFor(new Profile)(['income_only' => $business], 1.0, 40, ['qualified_business' => $business]);
 
     expect($tax['qbi_deduction'])->toEqualWithDelta($deduction, 0.01);
 })->with([
-    'partway through' => [250000, 26726.97],
+    'partway through' => [250000, 28566.67],
     'past the phase-in' => [300000, 0],
 ]);
 

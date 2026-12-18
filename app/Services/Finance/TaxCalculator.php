@@ -239,15 +239,14 @@ class TaxCalculator
 
             $deduction = $federal->deduction($status, $index, $age);
             $taxableBeforeQbi = max(0.0, $adjusted + $gains - $deduction);
+            // The phase-out shrinks the business income's deduction first;
+            // the cap of 20% of taxable income (less gains) applies after.
+            $overThreshold = $taxableBeforeQbi - $qbi['threshold'][$status] * $index;
+            $applicable = $overThreshold > 0 ? max(0.0, 1 - $overThreshold / ($qbi['phase_in'][$status] * $index)) : 1.0;
             $qbiDeduction = $qbi['rate'] / 100 * min(
-                max(0.0, ($kinds['qualified_business'] ?? 0.0) - $seDeduction),
+                $applicable * max(0.0, ($kinds['qualified_business'] ?? 0.0) - $seDeduction),
                 max(0.0, $taxableBeforeQbi - $gains),
             );
-            $overThreshold = $taxableBeforeQbi - $qbi['threshold'][$status] * $index;
-
-            if ($overThreshold > 0) {
-                $qbiDeduction *= max(0.0, 1 - $overThreshold / ($qbi['phase_in'][$status] * $index));
-            }
 
             $taxableOrdinary = max(0.0, $adjusted - $deduction - $qbiDeduction);
             $taxableGains = max(0.0, $gains - max(0.0, $deduction + $qbiDeduction - $adjusted));
