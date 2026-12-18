@@ -92,6 +92,17 @@ it('takes a fixed amount whatever the year needs, and leaves what that gives to 
         ->and($result['summary'])->toMatchArray(['withdrawn' => 80000.0, 'ending_taxable' => 20000.0, 'least_spendable' => 40000.0]);
 });
 
+it('says when a fixed amount can no longer be drawn', function () {
+    $user = retiree(2000, ['taxable' => 50000, 'traditional' => 0, 'roth' => 20000]);
+    $strategy = WithdrawalStrategy::factory()->ofKind('conventional', ['spending_rule' => 'fixed', 'spending_amount' => 40000])->create(['user_id' => $user->id]);
+
+    $result = withdrawn($user, $strategy);
+
+    // 40,000 at 66, then only the 30,000 left at 67.
+    expect($result['rows'][1])->toMatchArray(['from_taxable' => 10000.0, 'from_roth' => 20000.0, 'unmet' => 0.0])
+        ->and($result['summary']['short_at_age'])->toBe(67);
+});
+
 it('takes a share of whatever is left each year', function () {
     $user = retiree();
     $strategy = WithdrawalStrategy::factory()->ofKind('conventional', ['spending_rule' => 'percent', 'spending_percent' => 4])->create(['user_id' => $user->id]);

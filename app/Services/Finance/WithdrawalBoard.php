@@ -268,6 +268,7 @@ class WithdrawalBoard
             $saving = $isRetired ? 0.0 : array_sum($contributions);
             $rule = $isRetired ? $strategy->spending_rule : 'projection';
             $saved = 0.0;
+            $shortfall = 0.0;
 
             if ($rule === 'projection') {
                 /*
@@ -305,12 +306,15 @@ class WithdrawalBoard
                 // The RMD is taken whatever the rule says, and counts
                 // towards it.
                 $draw = $this->allocate(max(0.0, $target - $rmd), $balances, $kind, $room);
+                // Expenses are not this rule's measure, so none go unmet;
+                // but a target the accounts can no longer supply has run out.
+                $shortfall = $draw['unmet'];
                 $draw['unmet'] = 0.0;
                 $tax = $taxWith($draw);
                 $spendable = $cashIncome + $rmd + $draw['taxable'] + $draw['deferred'] + $draw['free'] - $tax - $irmaa;
             }
 
-            if ($draw['unmet'] > 1 && $shortAtAge === null) {
+            if (($draw['unmet'] > 1 || $shortfall > 1) && $shortAtAge === null) {
                 $shortAtAge = $age;
             }
 
