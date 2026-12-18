@@ -144,7 +144,7 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                         {{ who.label }} · {{ money(who.pia_today) }}
                     </button>
                 </div>
-                <p v-else class="text-xs text-fin-grey-500">Projecting for a spouse too? <Link href="/finance/retirement/social-security" class="font-medium text-fin-green-600 hover:underline">Add their birth date in the Strategizer</Link>.</p>
+                <span v-else />
 
                 <button
                     type="button" class="fin-btn fin-btn-primary"

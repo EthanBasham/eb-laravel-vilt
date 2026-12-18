@@ -81,19 +81,13 @@ const fra = (person) => `${person.full_retirement_age.years}${person.full_retire
                 Your profile has no birth date, so every strategy assumes you are 40. Set it in Profile &amp; settings: full retirement age depends on the year you were born.
             </p>
 
-            <Card title="Your benefits" subtitle="The monthly benefit at full retirement age, in today's dollars, from each person's Social Security statement (ssa.gov/myaccount). Everything on this page is worked from these.">
+            <Card title="Your benefits" subtitle="The monthly benefit at full retirement age, in today's dollars, from each person's Social Security statement (ssa.gov/myaccount), or projected by the Social Security projector. Everything on this page is worked from these. Whether you are married is set in Profile & settings.">
                 <form class="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-5" @submit.prevent="saveBenefits">
                     <Field label="Your benefit" prefix="$" suffix="/ mo" :hint="`At ${fra(people.self)}, your full retirement age.`" :error="benefitsForm.errors.ss_monthly_benefit">
                         <input v-model.number="benefitsForm.ss_monthly_benefit" type="number" min="0" step="1">
                     </Field>
-                    <Field label="Spouse's birth date" hint="Blank if there is no spouse to claim for." :error="benefitsForm.errors.spouse_birth_date">
-                        <input v-model="benefitsForm.spouse_birth_date" type="date">
-                    </Field>
-                    <Field label="Spouse's benefit" prefix="$" suffix="/ mo" :hint="people.spouse ? `At ${fra(people.spouse)}. Zero if they have no record of their own.` : 'At their full retirement age.'" :error="benefitsForm.errors.spouse_ss_monthly_benefit">
+                    <Field v-if="has_spouse" label="Spouse's benefit" prefix="$" suffix="/ mo" :hint="`At ${fra(people.spouse)}. Zero if they have no record of their own.`" :error="benefitsForm.errors.spouse_ss_monthly_benefit">
                         <input v-model.number="benefitsForm.spouse_ss_monthly_benefit" type="number" min="0" step="1">
-                    </Field>
-                    <Field label="Spouse plans to age" :hint="`Blank is the same as you (${profile.life_expectancy}).`" :error="benefitsForm.errors.spouse_life_expectancy">
-                        <input v-model.number="benefitsForm.spouse_life_expectancy" type="number" min="50" max="120" step="1" :placeholder="String(profile.life_expectancy)">
                     </Field>
                     <div class="sm:pt-6">
                         <button type="submit" class="fin-btn fin-btn-primary" :disabled="benefitsForm.processing || !benefitsForm.isDirty">Save benefits</button>
@@ -213,10 +207,10 @@ const fra = (person) => `${person.full_retirement_age.years}${person.full_retire
 
                 <p class="text-xs text-fin-grey-500">
                     A planning model, not advice. A benefit claimed before full retirement age loses 5/9 of 1% for each of the first 36 months and 5/12 of 1% for each month beyond; one claimed after gains 2/3 of 1% a month up to 70.
-                    A spouse is topped up to half the other's full benefit once both have claimed, and a survivor keeps the larger of the two. Someone already past a strategy's age claims now.
+                    <template v-if="has_spouse">A spouse is topped up to half the other's full benefit once both have claimed, and a survivor keeps the larger of the two.</template> Someone already past a strategy's age claims now.
                     "Worth today" discounts each year by what the money could have earned over inflation. The taxable share is the provisional-income test, whose thresholds are not indexed, run against the rest of your taxed income as entered.
                     It leaves out the earnings test for someone claiming while still working, the restricted-application and widow's-limit rules, and benefits for children.
-                    The <IconArrowsExchange :size="12" class="inline" /> button writes a strategy into Income &amp; expenses; the step up a survivor takes is not written there.
+                    The <IconArrowsExchange :size="12" class="inline" /> button writes a strategy into Income &amp; expenses<template v-if="has_spouse">; the step up a survivor takes is not written there</template>.
                 </p>
             </template>
         </div>

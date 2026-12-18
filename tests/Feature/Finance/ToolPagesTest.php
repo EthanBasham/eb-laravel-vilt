@@ -157,6 +157,54 @@ it('saves the profile the tools read', function () {
             ->where('tax.deduction', 32200));
 });
 
+/** The fields every profile save sends. */
+function settingsPayload(array $overrides = []): array
+{
+    return [
+        'birth_date' => '1962-07-04', 'filing_status' => 'married_joint', 'retirement_age' => 63, 'life_expectancy' => 95, 'inflation_rate' => 3,
+        'state' => null, 'state_deduction' => 0, 'state_brackets' => [], 'local_name' => null, 'local_deduction' => 0, 'local_brackets' => [],
+        ...$overrides,
+    ];
+}
+
+it('saves a spouse for someone married', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->put(route('finance.settings.update'), settingsPayload(['is_married' => true, 'spouse_birth_date' => '1964-03-01', 'spouse_life_expectancy' => 97]))
+        ->assertSessionHasNoErrors();
+
+    $this->actingAs($user)->get(route('finance.settings'))
+        ->assertInertia(fn ($page) => $page
+            ->where('profile.is_married', true)
+            ->where('profile.spouse_birth_date', '1964-03-01')
+            ->where('profile.spouse_life_expectancy', 97));
+});
+
+it('needs a spouse\'s birth date to be married', function () {
+    $this->actingAs(User::factory()->create())
+        ->put(route('finance.settings.update'), settingsPayload(['is_married' => true, 'spouse_birth_date' => null]))
+        ->assertSessionHasErrors(['spouse_birth_date' => "Your spouse's birth date is needed to plan for them."]);
+});
+
+it('clears the spouse for someone unmarried', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'spouse_birth_date' => '1964-03-01', 'spouse_life_expectancy' => 97, 'spouse_ss_monthly_benefit' => 1200]);
+
+    $this->actingAs($user)->put(route('finance.settings.update'), settingsPayload(['is_married' => false, 'spouse_birth_date' => '1964-03-01']))
+        ->assertSessionHasNoErrors();
+
+    expect(Profile::for($user))->spouse_birth_date->toBeNull()->spouse_life_expectancy->toBeNull()->spouse_ss_monthly_benefit->toBeNull();
+});
+
+it('leaves the spouse alone when a save does not say', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'spouse_birth_date' => '1964-03-01']);
+
+    $this->actingAs($user)->put(route('finance.settings.update'), settingsPayload())->assertSessionHasNoErrors();
+
+    expect(Profile::for($user)->spouse_birth_date->toDateString())->toBe('1964-03-01');
+});
+
 it('shows the IRMAA tiers for the saved filing status', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'filing_status' => 'married_joint']);

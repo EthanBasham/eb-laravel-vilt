@@ -27,6 +27,14 @@ class SaveProfileRequest extends FinanceRequest
             // out, as older callers do, it stays as it was.
             'market_return_rate' => ['sometimes', 'required', 'numeric', 'between:-20,30'],
 
+            // Married brings a spouse into the tools that plan for one, and
+            // takes their birth date; unmarried clears it, which is what
+            // every tool reads to leave the spouse out. Left out, as older
+            // callers do, the spouse stays as they were.
+            'is_married' => ['sometimes', 'boolean'],
+            'spouse_birth_date' => ['nullable', 'required_if_accepted:is_married', 'date', 'before:today', 'after:1900-01-01'],
+            'spouse_life_expectancy' => ['nullable', 'integer', 'between:50,120'],
+
             // A preset's key, or "other" for a state typed in by hand. The
             // figures below are taken as given either way: a preset only
             // fills the form in, it is not looked up again on save.
@@ -94,6 +102,25 @@ class SaveProfileRequest extends FinanceRequest
     }
 
     /**
+     * The validated input as the profile's columns. Being married is not a
+     * column of its own: a spouse is a spouse's birth date, so unmarried
+     * clears the spouse's details, and their benefit with them.
+     *
+     * @return array<string, mixed>
+     */
+    public function profileAttributes(): array
+    {
+        $validated = $this->validated();
+        unset($validated['is_married']);
+
+        if ($this->has('is_married') && ! $this->boolean('is_married')) {
+            return [...$validated, 'spouse_birth_date' => null, 'spouse_life_expectancy' => null, 'spouse_ss_monthly_benefit' => null];
+        }
+
+        return $validated;
+    }
+
+    /**
      * Get custom messages for validator errors.
      *
      * @return array<string, string>
@@ -103,6 +130,7 @@ class SaveProfileRequest extends FinanceRequest
         return [
             '*.*.rate.required' => 'Each bracket needs a rate.',
             '*.*.rate.between' => 'A rate is a percentage between 0 and 100.',
+            'spouse_birth_date.required_if_accepted' => 'Your spouse\'s birth date is needed to plan for them.',
         ];
     }
 

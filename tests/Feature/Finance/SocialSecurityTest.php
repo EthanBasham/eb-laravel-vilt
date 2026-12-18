@@ -160,7 +160,6 @@ it('shows the tab with each person, their full retirement age and the strategies
             ->where('has_benefit', true)
             ->where('people.self.full_retirement_age', ['years' => 67, 'months' => 0])
             ->where('people.spouse.full_retirement_age', ['years' => 66, 'months' => 6])
-            ->where('benefits.spouse_birth_date', '1957-02-01')
             ->has('strategies', 1)
             ->where('strategies.0.name', 'At 67')
             ->has('strategies.0.summary.present_value'));
@@ -171,13 +170,11 @@ it('shows the tab with each person, their full retirement age and the strategies
 it('saves the household\'s benefits on the profile', function () {
     $user = User::factory()->create();
 
-    $this->actingAs($user)->put(route('finance.retirement.social-security.benefits'), ['ss_monthly_benefit' => 2400, 'spouse_birth_date' => '1962-04-09', 'spouse_ss_monthly_benefit' => 1100, 'spouse_life_expectancy' => 94])->assertSessionHasNoErrors();
+    $this->actingAs($user)->put(route('finance.retirement.social-security.benefits'), ['ss_monthly_benefit' => 2400, 'spouse_ss_monthly_benefit' => 1100])->assertSessionHasNoErrors();
 
     $profile = Profile::for($user);
     expect($profile->ss_monthly_benefit)->toBe(2400.0)
-        ->and($profile->spouse_birth_date->toDateString())->toBe('1962-04-09')
-        ->and($profile->spouse_ss_monthly_benefit)->toBe(1100.0)
-        ->and($profile->spouse_life_expectancy)->toBe(94);
+        ->and($profile->spouse_ss_monthly_benefit)->toBe(1100.0);
 });
 
 it('adds, changes and removes a strategy', function () {

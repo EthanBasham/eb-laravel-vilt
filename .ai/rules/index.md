@@ -13,6 +13,6 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/Services/Finance/**, app/Services/Finance/{ConversionBoard,WithdrawalBoard}.php, app/Services/Finance/{TaxCalculator,OutlookBoard,ConversionBoard,WithdrawalBoard}.php, app/Services/Finance/{AccountProjectorBoard,ContributionLimits,AccountProjectionCsv}.php, app/Services/Finance/CashflowBoard.php, app/Services/Finance/HouseholdBoard.php, app/Services/Finance/{YearGlanceBoard,BalanceRecorder,FleetLedger,OutlookBoard}.php, app/Services/Finance/MonthGlanceBoard.php, app/Services/Finance/{Fleet,FleetBoard}.php, app/Services/Finance/SocialSecurity*.php | .ai/rules/finance.md |
 | app/Http/Controllers/Wot/GrindController.php, app/Services/Wargaming/FreeXpBoard.php, app/Models/WotTank*.php, resources/js/wot/Components/Module*.vue | .ai/rules/grinding.md |
 | resources/js/wot/** | .ai/rules/js-wot.md |
-| app/Models/Finance/*.php, app/Models/Finance/Conversion*.php, app/Models/Finance/Flow.php, app/Models/Finance/Holding.php, app/Models/Finance/Flotilla.php, app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php | .ai/rules/models-finance.md |
+| app/Models/Finance/*.php, app/Models/Finance/Conversion*.php, app/Models/Finance/Flow.php, app/Models/Finance/Holding.php, app/Models/Finance/Flotilla.php, app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php, app/Models/Finance/Profile.php | .ai/rules/models-finance.md |
 | app/Http/Requests/Finance/** | .ai/rules/requests-finance.md |
 | tests/Feature/Wot/** | .ai/rules/wot.md |

@@ -6,6 +6,7 @@ paths:
   - app/Models/Finance/Holding.php
   - app/Models/Finance/Flotilla.php
   - 'app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php'
+  - app/Models/Finance/Profile.php
 ---
 
 # Models Finance
@@ -57,3 +58,6 @@ fin_holdings: cashback_rate, statement_day, pays_in_full, rewards_account_id (cl
 
 ## Income buckets are compound incomes of one-time items
 Since 2026-12-17 an itemized income category ('bucket', Flow::is_bucket) groups one-time incomes as its children (parent_id), exactly as household expenses hold items, so every tool reads its items through flowLeaves() and taxes each by its own taxation. A bucket stores amount 0 / monthly / no taxation (SaveFlowRequest forces it); its items must be frequency 'once'. Move items in only through Flow::gather() (canJoinBucket), and FlowController::destroy calls ungroup() first so removing a bucket never removes income. Anything listing household expenses must filter is_itemized AND not is_bucket (HouseholdBoard does). Month at a Glance cash on hand reads routed_account_id, so an item with no account lands in its bucket's (household items in the household expense's).
+
+## Married is fin_profiles.spouse_birth_date, set only in Settings
+Since 2026-12-18 there is no is_married column: a profile is married when spouse_birth_date is set (Profile props.is_married), and every tool's has_spouse reads that. Settings' "Are you married?" radio sends is_married; SaveProfileRequest::profileAttributes() requires the spouse's birth date for Yes and nulls spouse_birth_date, spouse_life_expectancy and spouse_ss_monthly_benefit for No. The Strategizer's benefits form keeps only the two benefit figures; don't put spouse dates back there. Flows with earner='spouse' are kept when unmarried, and count again on remarrying.

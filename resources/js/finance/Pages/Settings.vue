@@ -23,6 +23,10 @@ const form = useForm({
     filing_status: props.profile.filing_status,
     retirement_age: props.profile.retirement_age,
     life_expectancy: props.profile.life_expectancy,
+    // Married brings the spouse's card, and the spouse, into the tools.
+    is_married: props.profile.is_married,
+    spouse_birth_date: props.profile.spouse_birth_date,
+    spouse_life_expectancy: props.profile.spouse_life_expectancy,
     inflation_rate: props.profile.inflation_rate,
     market_return_rate: props.profile.market_return_rate,
     state: props.profile.state,
@@ -49,6 +53,9 @@ const FEDERAL_FIELDS = ['standard_deduction', 'qcd_limit', 'ltcg_brackets', 'se_
 // The two tax cards on the right read as plain tables until Edit is pressed.
 const editingTax = ref(false);
 const editingFederal = ref(false);
+
+// An emptied spouse's plan is "the same as yours", not zero.
+form.transform((data) => ({ ...data, spouse_life_expectancy: data.spouse_life_expectancy === '' ? null : data.spouse_life_expectancy }));
 
 // One form, two Save buttons: the profile is saved whole whichever is pressed.
 const save = () => form.put('/finance/settings', {
@@ -212,6 +219,30 @@ const clear = () => {
                                     <input v-model.number="form.market_return_rate" type="number" min="-20" max="30" step="0.1" required>
                                 </Field>
                             </div>
+
+                            <fieldset class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-fin-charcoal">
+                                <legend class="mb-1 text-xs font-medium text-fin-grey-600">Are you married?</legend>
+                                <label class="flex items-center gap-2">
+                                    <input v-model="form.is_married" type="radio" name="is_married" :value="true">
+                                    Yes
+                                </label>
+                                <label class="flex items-center gap-2">
+                                    <input v-model="form.is_married" type="radio" name="is_married" :value="false">
+                                    No
+                                </label>
+                                <span class="text-xs text-fin-grey-500">A spouse is planned for in the Social Security tools and the account projectors.</span>
+                            </fieldset>
+                        </div>
+                    </Card>
+
+                    <Card v-if="form.is_married" title="About your spouse">
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <Field label="Date of birth" hint="Sets their full retirement age for Social Security." :error="form.errors.spouse_birth_date">
+                                <input v-model="form.spouse_birth_date" type="date" required>
+                            </Field>
+                            <Field label="Plan to" suffix="years old" :hint="`Blank is the same as you (${form.life_expectancy}).`" :error="form.errors.spouse_life_expectancy">
+                                <input v-model="form.spouse_life_expectancy" type="number" min="50" max="120" step="1" :placeholder="String(form.life_expectancy)">
+                            </Field>
                         </div>
                     </Card>
 

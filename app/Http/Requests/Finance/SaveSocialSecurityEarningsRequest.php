@@ -41,7 +41,7 @@ class SaveSocialSecurityEarningsRequest extends FinanceRequest
         return [
             function (Validator $validator): void {
                 if ($this->input('person') === 'spouse' && Profile::for($this->user())->spouse_birth_date === null) {
-                    $validator->errors()->add('person', "Add your spouse's birth date on the Retirement Strategizer's Social Security tab before giving their earnings.");
+                    $validator->errors()->add('person', 'Say you are married, with your spouse\'s birth date, in Profile & settings before giving their earnings.');
                 }
 
                 foreach (array_keys((array) $this->input('earnings', [])) as $year) {

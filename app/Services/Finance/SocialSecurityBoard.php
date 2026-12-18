@@ -73,9 +73,7 @@ class SocialSecurityBoard
             // What the benefits form is filled from.
             'benefits' => [
                 'ss_monthly_benefit' => $profile->ss_monthly_benefit,
-                'spouse_birth_date' => $profile->spouse_birth_date?->toDateString(),
                 'spouse_ss_monthly_benefit' => $profile->spouse_ss_monthly_benefit,
-                'spouse_life_expectancy' => $profile->spouse_life_expectancy,
             ],
             'people' => collect($people)->map(fn (array $person): array => [
                 'label' => $person['label'],

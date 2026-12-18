@@ -191,7 +191,7 @@ it('keeps only years before this one in the record', function () {
 
 it('refuses a spouse\'s earnings on a profile with no spouse', function () {
     $this->actingAs(earner())->put(route('finance.projectors.social-security.earnings'), ['person' => 'spouse', 'earnings' => [2020 => 1000]])
-        ->assertSessionHasErrors(['person' => "Add your spouse's birth date on the Retirement Strategizer's Social Security tab before giving their earnings."]);
+        ->assertSessionHasErrors(['person' => 'Say you are married, with your spouse\'s birth date, in Profile & settings before giving their earnings.']);
 });
 
 it('leaves another user\'s record alone', function () {

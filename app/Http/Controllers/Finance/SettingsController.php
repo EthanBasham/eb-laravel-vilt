@@ -25,7 +25,7 @@ class SettingsController extends Controller
 
     public function update(SaveProfileRequest $request): RedirectResponse
     {
-        Profile::saveFor($request->user(), $request->validated());
+        Profile::saveFor($request->user(), $request->profileAttributes());
 
         return back(fallback: route('finance.settings'))->with('success', 'Profile saved.');
     }

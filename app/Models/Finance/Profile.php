@@ -165,6 +165,10 @@ class Profile extends OwnedModel
             'filing_status' => $this->filing_status,
             'retirement_age' => $this->retirement_age,
             'life_expectancy' => $this->life_expectancy,
+            // A spouse is a spouse's birth date: none is unmarried.
+            'is_married' => $this->spouse_birth_date !== null,
+            'spouse_birth_date' => $this->spouse_birth_date?->toDateString(),
+            'spouse_life_expectancy' => $this->spouse_life_expectancy,
             'inflation_rate' => $this->inflation_rate,
             'market_return_rate' => $this->market_return_rate,
             'rmd_start_age' => $this->rmd_start_age,
