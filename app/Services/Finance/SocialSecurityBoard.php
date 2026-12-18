@@ -422,7 +422,12 @@ class SocialSecurityBoard
     {
         // Soonest to pay; among those, whichever has paid most by the end
         // of its first year.
-        $earliest = $strategies->whereNotNull('summary.first_year')->sortBy([['summary.first_year', 'asc'], ['id', 'asc']])->first();
+        $paidInFirstYear = fn (array $strategy): float => (float) (collect($strategy['rows'])->firstWhere('year', $strategy['summary']['first_year'])['cumulative'] ?? 0.0);
+        $earliest = $strategies->whereNotNull('summary.first_year')->sortBy([
+            ['summary.first_year', 'asc'],
+            fn (array $a, array $b): int => $paidInFirstYear($b) <=> $paidInFirstYear($a),
+            ['id', 'asc'],
+        ])->first();
 
         return $strategies->map(function (array $strategy) use ($earliest): array {
             $breakeven = null;

@@ -136,6 +136,16 @@ it('names the age a later claim overtakes the earliest one', function () {
         ->and(claimed($user, $early)['breakeven'])->toBe(['age' => null, 'against' => null]);
 });
 
+it('measures against whichever of those first paying in the same year has paid most by its end', function () {
+    $user = claimant(['inflation_rate' => 0]);
+    // Both first pay in 2027: from November, and from June.
+    $later = SocialSecurityStrategy::factory()->claimingAt(67, 5)->create(['user_id' => $user->id, 'name' => 'At 67 and 5 months']);
+    $sooner = SocialSecurityStrategy::factory()->claimingAt(67)->create(['user_id' => $user->id, 'name' => 'At 67']);
+
+    expect(claimed($user, $later)['breakeven']['against'])->toBe('At 67')
+        ->and(claimed($user, $sooner)['breakeven'])->toBe(['age' => null, 'against' => null]);
+});
+
 it('claims now for someone already past the age the strategy names', function () {
     // 66 and four months in October 2026: eight months short of 67, at 5/9 of 1% each.
     $user = claimant();
