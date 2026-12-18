@@ -161,7 +161,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
 </script>
 
 <template>
-    <FinShell title="Fleet">
+    <FinShell title="Fleet" subtitle="Everything you own and owe, each with its balance, rate and what goes in or out a month — the facts every other tool works from. Keep the balances current and the rest stays honest.">
         <EmptyState v-if="isEmpty" title="Nothing in the fleet yet" body="Start with whatever is easiest — a savings account is a name, a balance and a rate.">
             <button type="button" class="fin-btn fin-btn-primary" @click="adding = 'asset'"><IconPlus :size="16" /> Add an asset</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="adding = 'liability'"><IconPlus :size="16" /> Add a liability</button>
