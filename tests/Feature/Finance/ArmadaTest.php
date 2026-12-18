@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Finance\Armada;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\User;
@@ -171,6 +172,20 @@ it('will not show, change or disband another user\'s armada', function (string $
 ]);
 
 // Assigning
+
+it('moves a flotilla and all its holdings when one of them is moved', function () {
+    $user = User::factory()->create();
+    $armada = Armada::factory()->create(['user_id' => $user->id]);
+    $flotilla = Flotilla::factory()->create(['user_id' => $user->id]);
+    $house = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id]);
+    $mortgage = Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'secured_by_id' => $house->id]);
+
+    $this->actingAs($user)->put(route('finance.armadas.assign'), ['armada_id' => $armada->id, 'holdings' => [$house->id]])->assertRedirect();
+
+    expect($flotilla->fresh()->armada_id)->toBe($armada->id)
+        ->and($house->fresh()->armada_id)->toBe($armada->id)
+        ->and($mortgage->fresh()->armada_id)->toBe($armada->id);
+});
 
 it('moves holdings and standalone flows into an armada, and out again', function () {
     $user = User::factory()->create();

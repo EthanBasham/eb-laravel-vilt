@@ -4,10 +4,12 @@ namespace App\Http\Controllers\Finance;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\AssignArmadaRequest;
 use App\Http\Requests\Finance\SaveArmadaRequest;
 use App\Models\Finance\Armada;
+use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Services\Finance\ArmadaBoard;
@@ -54,15 +56,23 @@ class ArmadaController extends Controller
      * Moves holdings and standalone flows into an armada, or out of all of
      * them. Only top-level rows carry an armada: an account inside another,
      * an item inside an expense and a flow hung off a holding follow their
-     * owner, so they are left alone here.
+     * owner, so they are left alone here. A flotilla's holdings share its
+     * armada, so moving one of them moves the flotilla and all of them.
      */
     public function assign(AssignArmadaRequest $request): RedirectResponse
     {
         $armadaId = $request->validated('armada_id');
+        $holdingIds = $request->validated('holdings', []);
+        $flotillaIds = Holding::query()->onlyOwnedBy($request->user())->whereIn('id', $holdingIds)
+            ->whereNotNull('flotilla_id')->distinct()->pluck('flotilla_id');
 
-        Holding::query()->onlyOwnedBy($request->user())->onlyTopLevel()
-            ->whereIn('id', $request->validated('holdings', []))
-            ->update(['armada_id' => $armadaId]);
+        DB::transaction(function () use ($request, $armadaId, $holdingIds, $flotillaIds): void {
+            Flotilla::query()->onlyOwnedBy($request->user())->whereKey($flotillaIds)->update(['armada_id' => $armadaId]);
+
+            Holding::query()->onlyOwnedBy($request->user())->onlyTopLevel()
+                ->where(fn ($query) => $query->whereIn('id', $holdingIds)->orWhereIn('flotilla_id', $flotillaIds))
+                ->update(['armada_id' => $armadaId]);
+        });
 
         Flow::query()->onlyOwnedBy($request->user())->onlyTopLevel()->whereNull('holding_id')
             ->whereIn('id', $request->validated('flows', []))
