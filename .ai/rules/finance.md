@@ -10,6 +10,8 @@ paths:
   - app/Services/Finance/MonthGlanceBoard.php
   - 'app/Services/Finance/{Fleet,FleetBoard}.php'
   - 'app/Services/Finance/SocialSecurity*.php'
+  - 'app/Services/Finance/{FleetLedger,OutlookBoard,YearGlanceBoard}.php'
+  - app/Services/Finance/ContributionLimits.php
 ---
 
 # Finance
@@ -60,7 +62,7 @@ Glance views count a flow when it lands (Flow::occurrencesIn: dated by schedule,
 BudgetBoard/BudgetController/Budget.vue are gone (2026-12-16); actuals are recorded via ActualController (PUT /glance/actuals/{flow}) and read by MonthGlanceBoard/YearGlanceBoard, which call recordExactActuals() first. A month's "planned" is Flow::landedIn() (occurrences summed) and recordExactActuals()/revise() use it too, so an exact annual bill is recorded whole in its month. plannedFor() is only the run rate behind current_monthly_amount. The quick balance update lives on Month at a Glance (BalanceUpdateController), not the Fleet page. Cash on hand ignores growth/contributions and runs transfers on the month's last day.
 
 ## A loan's terms have a history: fin_loan_records; read payments by month and rental interest through Holding
-A loan's original and each refinance are LoanRecords (see the models-finance rules). A month's loan payment is Holding::paymentIn($month) / Flotilla::loanPaymentsIn($month) (each record's payment through the month the next one closes, none until that one's first_payment_on); Month/Year at a Glance use these, never loan_payments, which is today's run rate. Rental tax uses Holding::rentalLoanDeductionsByYear() (interest × the property's share of the loan, plus loan costs amortized over the term, remainder written off when refinanced again) in both TaxCalculator::runRateAmounts and OutlookBoard::rows — not interestByYear(). Cash-out is borrowed, not income: it appears only in cash on hand (on closed_on) and as a dated event.
+A loan's original and each refinance are LoanRecords (see the models-finance rules). A month's loan payment is Holding::paymentIn($month) / Flotilla::loanLandingsIn($month) (each record's payment through the month the next one closes, none until that one's first_payment_on); Month/Year at a Glance use these, never loan_payments, which is today's run rate. Rental tax uses Holding::rentalLoanDeductionsByYear() (interest × the property's share of the loan, plus loan costs amortized over the term, remainder written off when refinanced again) in both TaxCalculator::runRateAmounts and OutlookBoard::rows — not interestByYear(). Cash-out is borrowed, not income: it appears only in cash on hand (on closed_on) and as a dated event.
 
 ## SE tax and QBI live in flowTaxFor(); keep qualified_business in $kinds
 Since 2026-12-17 TaxCalculator::flowTaxFor() applies self-employment tax on 92.35% (none under $400), stops Social Security at config finance.tax.social_security_wage_base (wages first), takes half the SE tax off ordinary and state income, and applies the QBI deduction (config finance.tax.qbi, phased out above the threshold). QBI is figured on $kinds['qualified_business'] (categories flagged qualified_business: contract, business, via kindsOf()). A caller that rebuilds $kinds must spread the original (`[...$kinds, 'social_security' => ...]`, as ConversionBoard/WithdrawalBoard do) or the QBI deduction silently drops to zero. The Taxes page estimate uses TaxCalculator::yearAmounts() (Flow::landedInYear: one-offs included, payments as they land), not runRateAmounts(); the projection's current-year row is replaced by that estimate.
@@ -76,3 +78,12 @@ Since 2026-12-18 the Social Security projector (SocialSecurityProjectorBoard + S
 
 ## Glance boards stay cheap: no TaxBoard::for(), and deferrals skip untouched years
 Every actual recorded on At a Glance re-renders both YearGlanceBoard and MonthGlanceBoard, so their cost is felt on each save. Another board that needs the estimated-tax payments calls TaxBoard::schedule(), not TaxBoard::for()['schedule']: for() also builds the 10-year projection (a full OutlookBoard::rows()). Flow::deferredInto() skips a deferral whose held months and paid_on miss the year asked for; without that check a projection works out every held month again for each of its ~65 years (this cut the year board from 1.3s to 0.4s on 2026-12-18).
+
+## The wage base is per earner; shifts move $kinds too
+Since 2026-12-18 a spouse's payroll income travels in $kinds as spouse_wages / spouse_self_employed (TaxCalculator::spousePayroll(), from fin_flows.earner), and flowTaxFor() applies the Social Security wage base and the $400 SE minimum per earner. Any new builder of $kinds from flows must add them, or a two-earner household pays Social Security on one base. An IncomeShift moves its income's kinds (QBI, retirement, spouse payroll) with its taxed amounts via TaxCalculator::shiftedKinds(), in both amountsOf() and OutlookBoard::yearly(); keep the two in step.
+
+## Ledger nets paycheck deductions; tax rate is over amount × taxable_share
+A routed income lands in FleetLedger less Flow::deduction_share (every paycheck deduction line: 401(k)/HSA ones reach their account as its monthly_contribution, premiums are spent) and less taxable_share × the year's rate. OutlookBoard::taxRates() divides the year's tax by Σ amount × taxable_share over taxed incomes — the same base the ledger applies it to — not by what is left taxed after rental deductions/pretax/shifts, or the ledger withholds more than the year's tax. A page needing both a year's totals and monthly net worth calls OutlookBoard::planWithNetWorth() rather than plan()+totals() and monthlyNetWorth(), which would build the rows twice.
+
+## A known year's limit is its own; add next year's figures in November
+ContributionLimits::for() reports a year the IRS has set as its own figure (current = that year's base, increase 0); only years past the latest known are the latest base plus a projected increase. So the next year's figures can be added as soon as announced without disturbing this year's rows. 2027 was added 2026-12-18 (IR-2026-136, Rev. Proc. 2026-24); AccountProjectorTest's datasets are pinned to the latest known year and move when one is added.
