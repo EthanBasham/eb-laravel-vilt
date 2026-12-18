@@ -35,6 +35,11 @@ class HandleFinanceInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
+        // Read once, by whichever of the props below asks first.
+        $profile = null;
+        $profileOf = function () use ($user, &$profile): Profile {
+            return $profile ??= Profile::for($user);
+        };
 
         return [
             ...parent::share($request),
@@ -67,7 +72,7 @@ class HandleFinanceInertiaRequests extends Middleware
              * that does not ask for them does not pay for them.
              */
             'armadas' => fn () => $user ? Armada::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'is_default'])->values() : [],
-            'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user))
+            'accounts' => fn () => $user ? app(Fleet::class)->leaves(app(Fleet::class)->holdings($user, $profileOf()))
                 ->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name, 'side' => $holding->side, 'holds_cash' => $holding->holds_cash])->values() : [],
             // The credit cards an expense can be charged to, with their base
             // cashback and bonus categories for the flow form to offer.
@@ -84,13 +89,13 @@ class HandleFinanceInertiaRequests extends Middleware
             'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->whereNotIn('category', $this->bucketCategories())->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an
             // inflation-adjusted income or expense rising by.
-            'inflation_rate' => fn () => $user ? Profile::for($user)->inflation_rate : null,
+            'inflation_rate' => fn () => $user ? $profileOf()->inflation_rate : null,
             // Whether the profile has a spouse: the flow form then asks whose
             // a wage is, for their Social Security records.
-            'has_spouse' => fn () => $user ? Profile::for($user)->spouse_birth_date !== null : false,
+            'has_spouse' => fn () => $user ? $profileOf()->spouse_birth_date !== null : false,
             // The profile's market return: what the holding form shows an
             // account that follows the market growing at.
-            'market_return_rate' => fn () => $user ? Profile::for($user)->market_return_rate : null,
+            'market_return_rate' => fn () => $user ? $profileOf()->market_return_rate : null,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),
