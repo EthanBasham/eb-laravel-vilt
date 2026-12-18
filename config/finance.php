@@ -695,6 +695,7 @@ return [
             'known' => [
                 2025 => ['base' => 7000, 'catch_up' => 1000],
                 2026 => ['base' => 7500, 'catch_up' => 1100],
+                2027 => ['base' => 7500, 'catch_up' => 1100],
             ],
             'projection' => ['step' => 500, 'every' => 3, 'until' => 10000, 'then_step' => 1000, 'then_every' => 4],
         ],
@@ -705,6 +706,7 @@ return [
             'known' => [
                 2025 => ['base' => 23500, 'catch_up' => 7500, 'super_catch_up' => 11250],
                 2026 => ['base' => 24500, 'catch_up' => 8000, 'super_catch_up' => 11250],
+                2027 => ['base' => 25500, 'catch_up' => 8500, 'super_catch_up' => 11750],
             ],
             'projection' => ['step' => 1000, 'every' => 2],
         ],
@@ -714,6 +716,7 @@ return [
             'known' => [
                 2025 => ['base' => 4300, 'catch_up' => 1000],
                 2026 => ['base' => 4400, 'catch_up' => 1000],
+                2027 => ['base' => 4500, 'catch_up' => 1000],
             ],
             'projection' => ['step' => 100, 'every' => 1],
         ],
@@ -723,6 +726,7 @@ return [
             'known' => [
                 2025 => ['base' => 8550, 'catch_up' => 1000],
                 2026 => ['base' => 8750, 'catch_up' => 1000],
+                2027 => ['base' => 9000, 'catch_up' => 1000],
             ],
             'projection' => ['step' => 200, 'every' => 1],
         ],

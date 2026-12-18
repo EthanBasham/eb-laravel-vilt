@@ -82,38 +82,42 @@ it('starts from the latest known limit and projects it up', function (int $year,
     expect(app(ContributionLimits::class)->for('ira', $year, [$age]))->toBe(['current' => 7500.0, 'increase' => $increase, 'catch_up' => $catchUp, 'total' => $total]);
 })->with([
     'this year' => [2026, 40, 0.0, 0.0, 7500.0],
-    'not yet three years on' => [2028, 40, 0.0, 0.0, 7500.0],
-    'three years on, $500 up' => [2029, 40, 500.0, 0.0, 8000.0],
-    'reaching $10,000 in five steps' => [2041, 40, 2500.0, 0.0, 10000.0],
-    'not yet four years past $10,000' => [2044, 40, 2500.0, 0.0, 10000.0],
-    'then $1,000 every four years' => [2049, 40, 4500.0, 0.0, 12000.0],
-    'with the catch-up from 50, unchanged' => [2049, 50, 4500.0, 1100.0, 13100.0],
+    // Projected from 2027, the latest known.
+    'not yet three years on' => [2029, 40, 0.0, 0.0, 7500.0],
+    'three years on, $500 up' => [2030, 40, 500.0, 0.0, 8000.0],
+    'reaching $10,000 in five steps' => [2042, 40, 2500.0, 0.0, 10000.0],
+    'not yet four years past $10,000' => [2045, 40, 2500.0, 0.0, 10000.0],
+    'then $1,000 every four years' => [2050, 40, 4500.0, 0.0, 12000.0],
+    'with the catch-up from 50, unchanged' => [2050, 50, 4500.0, 1100.0, 13100.0],
 ]);
 
 it('projects from a newer year once its limits are added', function () {
-    config(['finance.contribution_limits.ira.known.2027' => ['base' => 8000, 'catch_up' => 1200]]);
+    config(['finance.contribution_limits.ira.known.2028' => ['base' => 8000, 'catch_up' => 1200]]);
 
-    expect(app(ContributionLimits::class)->for('ira', 2030, [55]))->toBe(['current' => 8000.0, 'increase' => 500.0, 'catch_up' => 1200.0, 'total' => 9700.0]);
+    expect(app(ContributionLimits::class)->for('ira', 2031, [55]))->toBe(['current' => 8000.0, 'increase' => 500.0, 'catch_up' => 1200.0, 'total' => 9700.0]);
 });
 
-it('raises 401(k) limits $1,000 every two years, with the catch-up from 50 and the larger one from 60 to 63', function (int $year, int $age, float $increase, float $catchUp, float $total) {
-    expect(app(ContributionLimits::class)->for('elective', $year, [$age]))->toBe(['current' => 24500.0, 'increase' => $increase, 'catch_up' => $catchUp, 'total' => $total]);
+it('raises 401(k) limits $1,000 every two years, with the catch-up from 50 and the larger one from 60 to 63', function (int $year, int $age, float $current, float $increase, float $catchUp, float $total) {
+    expect(app(ContributionLimits::class)->for('elective', $year, [$age]))->toBe(['current' => $current, 'increase' => $increase, 'catch_up' => $catchUp, 'total' => $total]);
 })->with([
-    'this year' => [2026, 40, 0.0, 0.0, 24500.0],
-    'a year on, unchanged' => [2027, 40, 0.0, 0.0, 24500.0],
-    'two years on, $1,000 up' => [2028, 40, 1000.0, 0.0, 25500.0],
-    'ten years on' => [2036, 40, 5000.0, 0.0, 29500.0],
-    'catch-up at 50' => [2026, 50, 0.0, 8000.0, 32500.0],
-    'larger catch-up at 60' => [2026, 60, 0.0, 11250.0, 35750.0],
-    'larger catch-up through 63' => [2026, 63, 0.0, 11250.0, 35750.0],
-    'back to the ordinary one at 64' => [2026, 64, 0.0, 8000.0, 32500.0],
+    'this year' => [2026, 40, 24500.0, 0.0, 0.0, 24500.0],
+    'next year, as announced' => [2027, 40, 25500.0, 0.0, 0.0, 25500.0],
+    'a year past it, unchanged' => [2028, 40, 25500.0, 0.0, 0.0, 25500.0],
+    'two years past it, $1,000 up' => [2029, 40, 25500.0, 1000.0, 0.0, 26500.0],
+    'ten years past it' => [2037, 40, 25500.0, 5000.0, 0.0, 30500.0],
+    'catch-up at 50' => [2026, 50, 24500.0, 0.0, 8000.0, 32500.0],
+    'larger catch-up at 60' => [2026, 60, 24500.0, 0.0, 11250.0, 35750.0],
+    'larger catch-up through 63' => [2026, 63, 24500.0, 0.0, 11250.0, 35750.0],
+    'back to the ordinary one at 64' => [2026, 64, 24500.0, 0.0, 8000.0, 32500.0],
+    'the year\'s own catch-ups' => [2027, 61, 25500.0, 0.0, 11750.0, 37250.0],
 ]);
 
 it('raises HSA limits a little each year, by coverage, with a catch-up from 55 for each owner', function () {
     $limits = app(ContributionLimits::class);
 
     expect($limits->for('hsa_self', 2027, [40])['total'])->toBe(4500.0)
-        ->and($limits->for('hsa_family', 2027, [40])['total'])->toBe(8950.0)
+        ->and($limits->for('hsa_family', 2027, [40])['total'])->toBe(9000.0)
+        ->and($limits->for('hsa_family', 2028, [40])['total'])->toBe(9200.0)
         ->and($limits->for('hsa_self', 2026, [55])['total'])->toBe(5400.0)
         ->and($limits->for('hsa_family', 2026, [55, 56])['total'])->toBe(10750.0);
 });
@@ -149,8 +153,8 @@ it('contributes a share of the limit, the catch-up included, every year when no 
             ->where("views.{$ira->id}.0.limit", ['current' => 7500, 'increase' => 0, 'catch_up' => 1100, 'total' => 8600])
             ->where("views.{$ira->id}.0.contribution", 4300)
             ->where("views.{$ira->id}.0.limit_share", 50)
-            ->where("views.{$ira->id}.3.limit.total", 9100)
-            ->where("views.{$ira->id}.3.contribution", 4550)
+            ->where("views.{$ira->id}.3.limit.total", 8600)
+            ->where("views.{$ira->id}.3.contribution", 4300)
             ->where("views.{$ira->id}.5.contribution", 4550));
 });
 

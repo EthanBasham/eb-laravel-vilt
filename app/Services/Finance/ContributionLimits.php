@@ -4,8 +4,8 @@ namespace App\Services\Finance;
 
 /**
  * What may be put into one kind of account in a year: the limit the IRS has
- * set for the latest year known, what it is projected to have risen by
- * since, and the catch-up for each person sharing the limit who is old
+ * set for it, or for a year past the latest known, that latest limit and
+ * what it is projected to have risen by since; and the catch-up for each person sharing the limit who is old
  * enough. See config `finance.contribution_limits`.
  */
 class ContributionLimits
@@ -22,11 +22,14 @@ class ContributionLimits
         $config = config("finance.contribution_limits.{$kind}");
         $known = $config['known'];
         $latest = max(array_keys($known));
-        $current = (float) $known[$latest]['base'];
+        // A year the IRS has set is its own figure, with nothing projected
+        // on it, even once a later year is known; past the latest, the
+        // latest's, raised as projected.
         $figures = $known[$year] ?? $known[$latest];
+        $current = (float) $figures['base'];
 
         $base = isset($known[$year])
-            ? (float) $known[$year]['base']
+            ? $current
             : $this->projectedBase($current, max(0, $year - $latest), $config['projection']);
 
         $catchUp = array_sum(array_map(fn (int $age): float => $this->catchUp($config, $figures, $age), $ages));
