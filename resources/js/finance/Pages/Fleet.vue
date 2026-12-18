@@ -40,9 +40,6 @@ const adding = ref(null);
 // Whether the form to add a flotilla is open.
 const launching = ref(false);
 
-// What a flotilla clears a month once its loans are paid.
-const cashflowOf = (flotilla) => flotilla.monthly_net - flotilla.loan_payments;
-
 // The holding being edited from its row, or null.
 const editing = ref(null);
 
@@ -281,7 +278,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                 <td class="px-3 py-3 text-right text-fin-grey-600">{{ money(flotilla.value) }}</td>
                                 <td class="px-3 py-3 text-right text-fin-grey-600">{{ flotilla.owed ? money(flotilla.owed) : '—' }}</td>
                                 <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(flotilla.equity) }}</td>
-                                <td class="px-5 py-3 text-right font-medium" :class="cashflowOf(flotilla) >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'">{{ moneySigned(cashflowOf(flotilla)) }}</td>
+                                <td class="px-5 py-3 text-right font-medium" :class="flotilla.cash_flow >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'">{{ moneySigned(flotilla.cash_flow) }}</td>
                             </tr>
                         </tbody>
                     </table>

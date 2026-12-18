@@ -44,6 +44,7 @@ use Database\Factories\Finance\FlotillaFactory;
  * @property-read float $principal_and_interest
  * @property-read float $escrow
  * @property-read float $loan_payments
+ * @property-read float $cash_flow
  * @property-read array<string, mixed> $props
  */
 #[Fillable(['user_id', 'armada_id', 'kind', 'name', 'notes'])]
@@ -220,6 +221,12 @@ class Flotilla extends OwnedModel
         return Attribute::get(fn (): float => $this->principal_and_interest + $this->escrow);
     }
 
+    /** What it clears a month once its loans are paid. */
+    protected function cashFlow(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->monthly_income - $this->monthly_expenses - $this->loan_payments);
+    }
+
     /**
      * Its loans' payments in a month, each as Holding::landingIn() gives it,
      * less those with nothing paid.
@@ -252,6 +259,7 @@ class Flotilla extends OwnedModel
             'monthly_expenses' => round($this->monthly_expenses, 2),
             'monthly_net' => round($this->monthly_income - $this->monthly_expenses, 2),
             'loan_payments' => round($this->loan_payments, 2),
+            'cash_flow' => round($this->cash_flow, 2),
             'escrow' => round($this->escrow, 2),
         ]);
     }

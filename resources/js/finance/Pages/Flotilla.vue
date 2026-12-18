@@ -31,9 +31,6 @@ const props = defineProps({
 const armadaName = computed(() => (usePage().props.armadas ?? []).find((armada) => armada.id === props.flotilla.armada_id)?.name);
 const asFlotilla = computed(() => ({ id: props.flotilla.id, name: props.flotilla.name, kind: props.flotilla.kind }));
 
-// What it clears a month once the loans are paid.
-const monthlyCashflow = computed(() => props.flotilla.monthly_net - props.flotilla.loan_payments);
-
 const editing = ref(false);
 // The holding being edited, or `{ side }` for a new one, or null.
 const holdingForm = ref(null);
@@ -75,9 +72,9 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                 <StatTile label="Owed" :value="money(flotilla.owed)" :hint="flotilla.loans.length ? `${flotilla.loans.length} ${flotilla.loans.length === 1 ? 'loan' : 'loans'} against it` : 'Owned outright'" />
                 <StatTile label="Equity" :value="money(flotilla.equity)" />
                 <StatTile
-                    label="Monthly cash flow" :value="moneySigned(monthlyCashflow)"
+                    label="Monthly cash flow" :value="moneySigned(flotilla.cash_flow)"
                     :hint="flotilla.cash_yield !== null && (flows.length || flotilla.loans.length) ? `After loan payments · ${percent(flotilla.cash_yield)} cash yield a year` : 'Income less costs and loan payments'"
-                    :tone="monthlyCashflow >= 0 ? 'good' : 'bad'"
+                    :tone="flotilla.cash_flow >= 0 ? 'good' : 'bad'"
                 />
             </div>
 

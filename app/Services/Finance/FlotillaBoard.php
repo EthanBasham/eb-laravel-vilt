@@ -34,7 +34,7 @@ class FlotillaBoard
                 ...$summary,
                 // Cash thrown off in a year, after the loans' payments,
                 // against what the asset is worth.
-                'cash_yield' => $flotilla->value > 0 ? round(($summary['monthly_net'] - $summary['loan_payments']) * 12 / $flotilla->value * 100, 2) : null,
+                'cash_yield' => $flotilla->value > 0 ? round($flotilla->cash_flow * 12 / $flotilla->value * 100, 2) : null,
             ],
             'flows' => $flotilla->flows->sortBy([['direction', 'desc'], ['id', 'asc']])->map->props->values(),
             // Each of its loans back to its closing, newest first.
