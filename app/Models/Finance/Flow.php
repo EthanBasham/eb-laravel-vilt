@@ -74,6 +74,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read bool $is_rental
  * @property-read Collection<int, Holding> $property_loans
  * @property-read array{income: float, both: float} $pretax_shares
+ * @property-read float $deduction_share
  * @property-read float $covered_share
  * @property-read float $annual_amount
  * @property-read float $monthly_amount
@@ -854,6 +855,27 @@ class Flow extends OwnedModel
             }
 
             return array_map(fn (float $share): float => min(1.0, $share), $shares);
+        });
+    }
+
+    /**
+     * The share of a paycheck's gross its deductions take before it reaches
+     * the bank: before- and after-tax alike, a 401(k) or HSA (which reach
+     * their account as its monthly contribution) as much as a premium.
+     * Withholding is not counted: what tax takes is figured elsewhere.
+     * Nothing for an income with no paycheck lines loaded.
+     */
+    protected function deductionShare(): Attribute
+    {
+        return Attribute::get(function (): float {
+            if (! $this->has_paycheck || ! $this->relationLoaded('paycheckLines') || $this->annual_amount <= 0) {
+                return 0.0;
+            }
+
+            $taken = (float) $this->paycheckLines->where('section', 'deduction')
+                ->sum(fn (PaycheckLine $line): float => $line->setRelation('flow', $this)->annual_amount);
+
+            return min(1.0, $taken / $this->annual_amount);
         });
     }
 

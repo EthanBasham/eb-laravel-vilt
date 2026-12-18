@@ -64,6 +64,17 @@ it('works a paycheck from gross to take-home, with benefits on top and never as 
             ->where('cashflow.income', 4800));
 });
 
+it('knows the share of a paycheck its deductions take, withholding and benefits aside', function () {
+    [, $job, $plan] = salaried();
+    PaycheckLine::saveFor($job, ['type' => 'traditional_401k', 'basis' => 'percent', 'amount' => 10, 'account_id' => $plan->id]);
+    PaycheckLine::saveFor($job, ['type' => 'medical', 'basis' => 'per_paycheck', 'amount' => 120]);
+    PaycheckLine::saveFor($job, ['type' => 'federal_withholding', 'basis' => 'per_paycheck', 'amount' => 300]);
+    PaycheckLine::saveFor($job, ['type' => 'employer_match', 'basis' => 'percent', 'amount' => 5, 'account_id' => $plan->id]);
+
+    // 10%, plus $120 of a $2,400 paycheck.
+    expect($job->fresh()->load('paycheckLines')->deduction_share)->toEqualWithDelta(0.15, 0.0001);
+});
+
 it('keeps a linked account\'s contribution in step with the lines paid into it', function () {
     [$user, $job, $plan] = salaried();
     $deferral = PaycheckLine::saveFor($job, ['type' => 'traditional_401k', 'basis' => 'percent', 'amount' => 10, 'account_id' => $plan->id]);

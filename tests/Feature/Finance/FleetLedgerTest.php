@@ -97,6 +97,19 @@ it('pays a routed income in after the year\'s tax, and a routed expense out', fu
         ->and($year['end'])->toEqualWithDelta(3000, 0.01);
 });
 
+it('lands a paycheck less its deductions, which reach their account as its contribution instead', function () {
+    $user = User::factory()->create();
+    $checking = cashAccount($user, 0);
+
+    // 10% to a 401(k), and a quarter of the taxed pay withheld.
+    $year = ledgerYears($checking, [2026], [
+        'routed' => [['account_id' => $checking->id, 'direction' => 'income', 'taxable_share' => 1.0, 'deduction_share' => 0.1, 'amounts' => [2026 => 12000.0]]],
+        'taxRates' => [2026 => 0.25],
+    ])[0];
+
+    expect($year['deposits'])->toEqualWithDelta(12000 * 0.65, 0.01);
+});
+
 it('counts what an account could not pay as unfunded rather than going below nothing', function () {
     $user = User::factory()->create();
     $checking = cashAccount($user, 1000);

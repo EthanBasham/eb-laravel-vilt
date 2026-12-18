@@ -276,6 +276,7 @@ class OutlookBoard
             'cashback' => $row['cashback'] ?? 0.0,
             'direction' => $row['direction'],
             'taxable_share' => $row['taxable_share'],
+            'deduction_share' => $row['deduction_share'] ?? 0.0,
             'amounts' => array_column($row['series'], 'amount', 'year'),
         ])->values()->all();
 
@@ -287,7 +288,11 @@ class OutlookBoard
 
     /**
      * The share of a taxed income each year loses to tax: the year's tax
-     * over everything taxed in it. What FleetLedger nets a routed income by.
+     * over the taxable share of every taxed income. What FleetLedger nets a
+     * routed income by, on that same base (amount × taxable_share), so that
+     * were every income routed the ledger would take the year's tax exactly
+     * — not more, as it would over what is left taxed once rental expenses,
+     * before-tax deductions and shifts have come off.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  list<array<string, int|float>>  $totals
@@ -295,7 +300,18 @@ class OutlookBoard
      */
     private function taxRates(Collection $rows, array $totals): array
     {
-        $taxed = array_map(fn (array $year): float => array_sum($year['taxed']), $this->yearly($rows));
+        $taxed = [];
+
+        foreach ($rows as $row) {
+            if ($row['direction'] !== 'income' || $row['taxation'] === null) {
+                continue;
+            }
+
+            foreach ($row['series'] as $point) {
+                $taxed[$point['year']] = ($taxed[$point['year']] ?? 0.0) + $point['amount'] * $row['taxable_share'];
+            }
+        }
+
         $rates = [];
 
         foreach ($totals as $year) {
@@ -654,6 +670,8 @@ class OutlookBoard
             'taxable_share' => $flow->taxable_share,
             // A W-2 wage's before-tax deductions, as shares of it.
             'pretax' => $flow->pretax_shares,
+            // What its paycheck deductions take before it reaches the bank.
+            'deduction_share' => $flow->deduction_share,
             // Whose Social Security record it builds, and how much of it
             // counts there (SocialSecurityProjectorBoard).
             'earner' => $flow->earner,

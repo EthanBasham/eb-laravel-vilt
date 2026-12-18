@@ -50,7 +50,7 @@ class FleetLedger
     /**
      * @param  Collection<int, Holding>  $holdings  Leaves — Fleet::leaves().
      * @param  list<int>  $years  The calendar years to walk, in order.
-     * @param  list<array{account_id: int|null, card_id?: int|null, cashback?: float, direction: string, taxable_share: float, amounts: array<int, float>}>  $routed  Each flow that names an account or is charged to a card, with what it comes to in each year; `cashback` is the share of a charge paid back (0.02 for 2%).
+     * @param  list<array{account_id: int|null, card_id?: int|null, cashback?: float, direction: string, taxable_share: float, deduction_share?: float, amounts: array<int, float>}>  $routed  Each flow that names an account or is charged to a card, with what it comes to in each year; `cashback` is the share of a charge paid back (0.02 for 2%); `deduction_share` is what an income's paycheck deductions take before it lands (Flow::deduction_share).
      * @param  Collection<int, Transfer>  $transfers  In the order they run.
      * @param  array<int, array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}>  $settings  An outlook's say, keyed by holding id.
      * @param  array<int, float>  $taxRates  The share of a taxed income lost to tax in each year, 0–1.
@@ -200,7 +200,10 @@ class FleetLedger
                     }
 
                     if ($flow['direction'] === 'income') {
-                        $net = $amount * (1 - $flow['taxable_share'] * $taxRate);
+                        // Less its tax, and what its paycheck deductions
+                        // took: those reach their account as its monthly
+                        // contribution, or are spent.
+                        $net = $amount * max(0.0, 1 - ($flow['deduction_share'] ?? 0.0) - $flow['taxable_share'] * $taxRate);
 
                         $values[$id] += $net;
                         $current[$id]['deposits'] += $net;
