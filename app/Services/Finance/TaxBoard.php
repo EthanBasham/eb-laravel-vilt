@@ -46,12 +46,13 @@ class TaxBoard
         $flows = $this->fleet->flows($user);
         $profile = Profile::for($user);
         $incomes = $flows->where('direction', 'income');
-        $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
+
+        [
+            'amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted,
+            'estimate' => $estimate, 'estimated' => $estimated, 'withheld' => $withheld, 'payments' => $payments,
+        ] = $this->standing($user, $flows, $profile);
 
         $year = now()->year;
-        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($flows, $year, $profile->inflation_rate);
-        $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
-
         $landed = $incomes->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->landedInYear($year, $profile->inflation_rate)]);
         $gross = (float) $landed->sum();
         $wagePayroll = $estimate['wage_payroll'];
@@ -60,8 +61,6 @@ class TaxBoard
         $beforeTax = (float) $incomes->sum(fn (Flow $flow): float => array_sum($flow->pretax_shares) * $landed[$flow->id]);
         $deduction = $this->tax->forProfile($profile)->deduction($profile->filing_status, 1.0, $profile->age);
 
-        $withheld = $this->paid($incomes);
-        $payments = TaxPayment::query()->onlyOwnedBy($user)->where('tax_year', '>=', now()->year - 1)->inDefaultOrder()->get();
         $paidByHand = ['federal' => 0.0, 'payroll' => 0.0, 'state_local' => 0.0];
 
         foreach ($payments->where('tax_year', now()->year) as $payment) {
@@ -73,11 +72,6 @@ class TaxBoard
         foreach ($withheld as $group => $amount) {
             $paid[$group] = $amount + $paidByHand[$group];
         }
-        $estimated = [
-            'federal' => $estimate['income'] + $estimate['capital_gains'] + $estimate['self_employment'],
-            'payroll' => $wagePayroll,
-            'state_local' => $estimate['state_local'],
-        ];
 
         return [
             'year' => $year,
@@ -138,11 +132,58 @@ class TaxBoard
             'projection' => $this->projection($flows, $profile, $gross, $estimate),
             // This year's and last year's, the last for January's payment.
             'payments' => $payments->sortByDesc(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())->map->props->values(),
-            'schedule' => $this->schedule($payments->where('tax_year', now()->year), $estimated, $withheld),
+            'schedule' => $this->quarters($payments->where('tax_year', now()->year), $estimated, $withheld),
             'jurisdictions' => config('finance.tax_payment_jurisdictions'),
             'shifts' => IncomeShift::query()->onlyOwnedBy($user)->with('flow')->orderByDesc('from_year')->orderBy('id')->get()->map->props->values(),
             // What a shift can move: the taxed incomes.
             'taxed_incomes' => $incomes->whereNotNull('taxation')->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->name])->values(),
+        ];
+    }
+
+    /**
+     * This year's estimated payments, as for() lists them under `schedule`,
+     * without the rest of the page: Month at a Glance's cash on hand reads
+     * only these, and the projection for() also works out is costly.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function schedule(User $user): array
+    {
+        ['estimated' => $estimated, 'withheld' => $withheld, 'payments' => $payments] = $this->standing($user, $this->fleet->flows($user), Profile::for($user));
+
+        return $this->quarters($payments->where('tax_year', now()->year), $estimated, $withheld);
+    }
+
+    /**
+     * This year's estimate and what is paid against it, which both for()
+     * and schedule() start from: the incomes' taxable amounts, the tax on
+     * them, that tax in the three groups the money moves in, what the
+     * paychecks withhold, and the payments recorded this year and last.
+     *
+     * @param  Collection<int, Flow>  $flows
+     * @return array{amounts: array<string, float>, kinds: array<string, mixed>, rental_deductions: float, shifted: float, estimate: array<string, float>, estimated: array{federal: float, payroll: float, state_local: float}, withheld: array{federal: float, payroll: float, state_local: float}, payments: Collection<int, TaxPayment>}
+     */
+    private function standing(User $user, Collection $flows, Profile $profile): array
+    {
+        $incomes = $flows->where('direction', 'income');
+        $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
+
+        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($flows, now()->year, $profile->inflation_rate);
+        $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
+
+        return [
+            'amounts' => $amounts,
+            'kinds' => $kinds,
+            'rental_deductions' => $rentalDeductions,
+            'shifted' => $shifted,
+            'estimate' => $estimate,
+            'estimated' => [
+                'federal' => $estimate['income'] + $estimate['capital_gains'] + $estimate['self_employment'],
+                'payroll' => $estimate['wage_payroll'],
+                'state_local' => $estimate['state_local'],
+            ],
+            'withheld' => $this->paid($incomes),
+            'payments' => TaxPayment::query()->onlyOwnedBy($user)->where('tax_year', '>=', now()->year - 1)->inDefaultOrder()->get(),
         ];
     }
 
@@ -156,7 +197,7 @@ class TaxBoard
      * @param  array{federal: float, payroll: float, state_local: float}  $withheld
      * @return list<array<string, mixed>>
      */
-    private function schedule(Collection $payments, array $estimated, array $withheld): array
+    private function quarters(Collection $payments, array $estimated, array $withheld): array
     {
         $year = now()->year;
         $quarterOf = fn (string $group): float => round(max(0.0, $estimated[$group] - $withheld[$group]) / 4, 2);

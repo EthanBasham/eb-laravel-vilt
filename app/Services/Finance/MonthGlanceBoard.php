@@ -433,7 +433,8 @@ class MonthGlanceBoard
             ->groupBy(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())
             ->map(fn (Collection $onDay): float => (float) $onDay->sum('amount'));
 
-        $due = collect($this->taxes->for($user)['schedule'])
+        // Nothing is still due in a walk that ends before today.
+        $due = collect($to->lt(today()) ? [] : $this->taxes->schedule($user))
             ->filter(fn (array $payment): bool => Carbon::parse($payment['due_on'])->between($from->copy()->max(today()), $to))
             ->mapWithKeys(fn (array $payment): array => [$payment['due_on'] => max(0.0, $payment['federal']['due'] - $payment['federal']['paid'])
                 + max(0.0, $payment['state_local']['due'] - $payment['state_local']['paid'])]);
