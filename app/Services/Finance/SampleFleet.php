@@ -163,7 +163,7 @@ class SampleFleet
             ]);
             $groceries = $bonus('Groceries', 'food', 4, 6000, 'year');
             $gas = $bonus('Gas & transit', 'transport', 3);
-            $dining = $bonus('Dining', 'entertainment', 3);
+            $dining = $bonus('Dining', 'dining', 3);
 
             // A side business, with its own money in and out
             $business = $holding('business', 'Basalt Consulting LLC', 60000, ['armada_id' => $businessArmada]);
@@ -198,7 +198,7 @@ class SampleFleet
             $onCard($item('transport', 'Fuel & upkeep', 260, 'monthly'), $gas);
             $onCard($item('subscriptions', 'Netflix', 22.99, 'monthly'));
             $onCard($item('subscriptions', 'Music & cloud storage', 26.98, 'monthly'));
-            $onCard($item('entertainment', 'Eating out', 380, 'monthly'), $dining);
+            $onCard($item('dining', 'Eating out', 380, 'monthly'), $dining);
             $item('travel', 'Summer trip', 4800, 'annual');
 
             // What is left over is put to work: keep a cushion in checking,

@@ -208,9 +208,9 @@ it('earns a capped category\'s rate up to its cap and the base rate past it', fu
 
 it('suggests the card and category that would earn an expense more, and nothing for one already earning the most', function () {
     ['user' => $user, 'card' => $card] = rewardsCard();
-    $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'entertainment', 'rate' => 4]);
-    Flow::factory()->create(['user_id' => $user->id, 'category' => 'entertainment', 'name' => 'Eating out', 'amount' => 250]);
-    chargeTo($card, ['category' => 'entertainment', 'name' => 'Takeout', 'card_reward_id' => $dining->id]);
+    $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'dining', 'rate' => 4]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'dining', 'name' => 'Eating out', 'amount' => 250]);
+    chargeTo($card, ['category' => 'dining', 'name' => 'Takeout', 'card_reward_id' => $dining->id]);
 
     $suggestions = app(CardRewards::class)->suggestions(app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), collect([$card->load('cardRewards')]));
 
@@ -313,4 +313,14 @@ it('gives a page that is not a card no card section', function () {
 
     $this->actingAs($user)->get(route('finance.fleet.show', $checking))->assertOk()
         ->assertInertia(fn ($page) => $page->where('card', null));
+});
+
+it('takes Dining as an expense category, and as the one a bonus category matches', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), expensePayload(['category' => 'dining', 'name' => 'Eating out', 'is_essential' => false]))->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('finance.card-rewards.store', $card), ['name' => 'Restaurants', 'flow_category' => 'dining', 'rate' => 3])->assertSessionHasNoErrors();
+
+    expect(Flow::query()->sole())->category_label->toBe('Dining')
+        ->and(CardReward::query()->sole()->props['flow_category_label'])->toBe('Dining');
 });

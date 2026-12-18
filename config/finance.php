@@ -325,6 +325,7 @@ return [
             'housing' => ['label' => 'Housing', 'essential' => true],
             'utilities' => ['label' => 'Utilities', 'essential' => true],
             'food' => ['label' => 'Food', 'essential' => true],
+            'dining' => ['label' => 'Dining', 'essential' => false],
             'transport' => ['label' => 'Transport', 'essential' => true],
             'insurance' => ['label' => 'Insurance', 'essential' => true],
             'healthcare' => ['label' => 'Healthcare', 'essential' => true],

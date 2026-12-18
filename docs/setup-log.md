@@ -6249,3 +6249,8 @@ Replaces the storage described in the entry above.
   yet due is not paid separately.
 - The sample fleet gains an "Everyday cashback card" on autopay with groceries (capped), gas and
   dining categories; GuestFleet copies card rewards with generic names and scaled caps.
+
+## 2026-12-17 — Dining category
+
+- `Dining` expense category (a want by default); the sample fleet's "Eating out" and its card's Dining
+  bonus category use it.
