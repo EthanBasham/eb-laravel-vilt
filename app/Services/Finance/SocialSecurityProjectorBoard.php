@@ -131,7 +131,11 @@ class SocialSecurityProjectorBoard
         }
 
         foreach ($people as $key => $person) {
-            $people[$key] = $this->person($user, $key, $person['label'], $person['birth_year'], $projected[$key] ?? [], $formula, $inflationRate, $profile);
+            // The last age worth stopping at: the profile's retirement age,
+            // when every wage projected stops; for a spouse, their age then.
+            $lastStopAge = $profile->retirement_year - $person['birth_year'];
+
+            $people[$key] = $this->person($user, $key, $person['label'], $person['birth_year'], $projected[$key] ?? [], $formula, $inflationRate, $profile, $lastStopAge);
         }
 
         return [
@@ -148,9 +152,10 @@ class SocialSecurityProjectorBoard
      * One person's record and the benefit it comes to.
      *
      * @param  array<int, float>  $projected  year => covered earnings from the flows, this year on.
+     * @param  int  $lastStopAge  The last age `by_stop_age` runs to.
      * @return array<string, mixed>
      */
-    private function person(User $user, string $key, string $label, int $birthYear, array $projected, SocialSecurityFormula $formula, float $inflationRate, Profile $profile): array
+    private function person(User $user, string $key, string $label, int $birthYear, array $projected, SocialSecurityFormula $formula, float $inflationRate, Profile $profile, int $lastStopAge): array
     {
         $thisYear = now()->year;
         $record = SocialSecurityEarning::recordFor($user, $key);
@@ -169,6 +174,33 @@ class SocialSecurityProjectorBoard
         $fullAgeYear = $birthYear + intdiv($fullAge, 12);
         $price = fn (int $year): float => (1 + $inflationRate / 100) ** ($year - $thisYear);
 
+        /*
+         * The full benefit for stopping work at each age from now to the
+         * last: no earnings projected from the year that age is reached,
+         * as a retirement age stops them everywhere else. The record of the
+         * past is left as it is.
+         */
+        $byStopAge = [];
+
+        foreach (range($thisYear - $birthYear, max($thisYear - $birthYear, $lastStopAge)) as $stopAge) {
+            $stopYear = $birthYear + $stopAge;
+            $kept = [];
+
+            foreach ($earnings as $year => $earned) {
+                $kept[$year] = $year >= $thisYear && $year >= $stopYear ? 0.0 : $earned;
+            }
+
+            $stopped = $formula->benefit($kept, $birthYear);
+
+            $byStopAge[] = [
+                'age' => $stopAge,
+                'year' => $stopYear,
+                'pia_today' => round($stopped['pia'] / $price($stopped['eligibility_year']), 2),
+                'pia_at_full_age' => round($stopped['pia'] * $price($fullAgeYear) / $price($stopped['eligibility_year']), 2),
+                'is_insured' => $stopped['is_insured'],
+            ];
+        }
+
         return [
             'key' => $key,
             'label' => $label,
@@ -182,6 +214,7 @@ class SocialSecurityProjectorBoard
             'pia_today' => round($benefit['pia'] / $price($benefit['eligibility_year']), 2),
             // What the Retirement Strategizer has now, to set beside it.
             'saved_benefit' => $key === 'self' ? $profile->ss_monthly_benefit : $profile->spouse_ss_monthly_benefit,
+            'by_stop_age' => $byStopAge,
             'years' => array_map(fn (array $year): array => [
                 ...$year,
                 'age' => $year['year'] - $birthYear,

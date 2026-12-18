@@ -4,12 +4,13 @@ import { computed, ref, watch } from 'vue';
 import { IconAlertTriangle, IconCheck, IconUsers } from '@tabler/icons-vue';
 import Card from '../Components/Card.vue';
 import Field from '../Components/Field.vue';
+import LineChart from '../Components/LineChart.vue';
 import FinShell from '../Components/FinShell.vue';
 import ProjectorTabs from '../Components/ProjectorTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import ToolNumber from '../Components/ToolNumber.vue';
 import { useToolQuery } from '../composables/useToolQuery';
-import { money, moneyExact, number, percent } from '../lib/format';
+import { chartColors, money, moneyExact, number, percent } from '../lib/format';
 
 /**
  * The Social Security projector: each person's full benefit worked out of
@@ -109,6 +110,21 @@ const fullAge = (who) => `${who.full_age.years}${who.full_age.months ? ` and ${w
 const inTodaysDollars = computed(() => props.dollars === 'today');
 const benefitOf = (who) => (inTodaysDollars.value ? who.pia_today : who.pia_at_full_age);
 
+/*
+ * The full benefit for stopping work at each age from now to the planned
+ * retirement age, in the dollars chosen: worked out by the server.
+ */
+const byStopAge = computed(() => person.value.by_stop_age);
+const stopFirst = computed(() => byStopAge.value[0]);
+const stopLast = computed(() => byStopAge.value[byStopAge.value.length - 1]);
+const stopLines = computed(() => [{
+    label: 'Full benefit',
+    color: chartColors[0],
+    area: true,
+    points: byStopAge.value.map((point) => ({ x: point.age, y: benefitOf(point) })),
+}]);
+const stopAgeLabel = (age) => `Stop at ${age}`;
+
 const differsFromSaved = (who) => who.saved_benefit === null || Math.abs(who.saved_benefit - who.pia_today) >= 1;
 
 const countedYears = computed(() => person.value.years.filter((year) => year.is_counted).length);
@@ -199,6 +215,15 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                     <Link href="/finance/retirement/social-security" class="font-medium text-fin-green-600 hover:underline">compare claiming ages in the Strategizer</Link>.
                 </span>
             </p>
+
+            <Card v-if="byStopAge.length > 1" title="If you stopped working at…">
+                <template #subtitle>
+                    {{ person.label === 'You' ? 'Your' : 'Their' }} full benefit at {{ fullAge(person) }} for each age work could stop at, in {{ inTodaysDollars ? 'today\'s dollars' : `${person.full_age_year}'s dollars` }}:
+                    no earnings from the year that age is reached.
+                    Stopping at {{ stopFirst.age }} gives {{ moneyExact(benefitOf(stopFirst)) }}; working to {{ stopLast.age }} gives {{ moneyExact(benefitOf(stopLast)) }}.
+                </template>
+                <LineChart :series="stopLines" :height="260" :format-x="stopAgeLabel" :format-y="money" :x-ticks="8" />
+            </Card>
 
             <div class="grid items-start gap-5 2xl:grid-cols-[minmax(0,1100px)_minmax(18rem,1fr)]">
                 <Card class="w-full max-w-[1100px]" title="Earnings record" flush>

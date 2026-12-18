@@ -159,6 +159,26 @@ it('gives each projected year\'s earnings in today\'s dollars too, and none for 
         ->and($years[2028])->earned->toEqualWithDelta(60000, 0.01)->earned_today->toEqualWithDelta(60000 / 1.02 ** 2, 0.01);
 });
 
+it('works the full benefit out for stopping work at each age from now to retirement', function () {
+    $user = earner(['spouse_birth_date' => '1992-03-01']);
+    Flow::factory()->income('salary')->create(['user_id' => $user->id, 'amount' => 60000, 'frequency' => 'annual']);
+    SocialSecurityEarning::factory()->create(['user_id' => $user->id, 'year' => 2020, 'amount' => 41000]);
+
+    $people = app(SocialSecurityProjectorBoard::class)->project($user, ['wage_growth' => 0])['people'];
+    $byAge = collect($people['self']['by_stop_age'])->keyBy('age');
+
+    expect($byAge->keys()->first())->toBe(36)
+        ->and($byAge->keys()->last())->toBe(65)
+        // Stopping now leaves one year of record: too few credits for a benefit.
+        ->and($byAge[36])->is_insured->toBeFalse()->pia_today->toBe(0.0)
+        // Working to the retirement age is the benefit the page leads with.
+        ->and($byAge[65]['pia_today'])->toBe($people['self']['pia_today'])
+        ->and($byAge[50]['pia_today'])->toBeGreaterThan($byAge[45]['pia_today'])->toBeLessThan($byAge[65]['pia_today'])
+        // A spouse's runs from their age now to their age when wages stop.
+        ->and(collect($people['spouse']['by_stop_age'])->pluck('age')->only([0])->first())->toBe(34)
+        ->and(collect($people['spouse']['by_stop_age'])->last()['age'])->toBe(63);
+});
+
 // The page
 
 it('is a projector tab for everyone', function () {
