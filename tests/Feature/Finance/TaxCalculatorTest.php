@@ -94,6 +94,28 @@ it('stops Social Security at the wage base, wages first', function () {
         ->and($tax['self_employment'])->toEqualWithDelta(1339.08, 0.01);
 });
 
+/**
+ * The wage base is each earner's own: $150,000 and $100,000 of wages are both
+ * under it, so all $250,000 pays Social Security, (12.4% + 2.9%) / 2 of it.
+ * A spouse's $40,000 of contract work has the spouse's own room left.
+ */
+it('gives each earner a wage base of their own', function () {
+    $tax = (new TaxCalculator)->flowTaxFor(new Profile(['filing_status' => 'married_joint']))(
+        ['w2' => 250000, 'self_employed' => 40000],
+        kinds: ['spouse_wages' => 100000, 'spouse_self_employed' => 40000],
+    );
+
+    expect($tax['wage_payroll'])->toEqualWithDelta(250000 * 0.0765, 0.01)
+        ->and($tax['self_employment'])->toEqualWithDelta(40000 * 0.9235 * 0.153, 0.01);
+});
+
+it('reads the spouse\'s payroll income from an earner\'s flows', function () {
+    expect(TaxCalculator::spousePayroll('spouse', ['w2' => 80000, TaxCalculator::PAYROLL_ONLY => 10000, 'income_only' => 5000]))
+        ->toBe(['spouse_wages' => 90000.0])
+        ->and(TaxCalculator::spousePayroll('spouse', ['self_employed' => 20000]))->toBe(['spouse_self_employed' => 20000.0])
+        ->and(TaxCalculator::spousePayroll('self', ['w2' => 80000]))->toBe([]);
+});
+
 it('charges no self-employment tax on net earnings under $400', function () {
     expect((new TaxCalculator)->flowTaxFor(new Profile)(['self_employed' => 400])['self_employment'])->toBe(0.0);
 });

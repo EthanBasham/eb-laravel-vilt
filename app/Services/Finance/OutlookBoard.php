@@ -706,7 +706,7 @@ class OutlookBoard
      * flow is not taxed at all is still left untaxed.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, fixed_expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, social_security: float, indexed_social_security: float}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, fixed_expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, social_security: float, indexed_social_security: float}>
      */
     public function yearly(Collection $rows, bool $socialSecurityWhole = false): array
     {
@@ -765,12 +765,19 @@ class OutlookBoard
                     $taxed = $point['amount'] * $row['taxable_share'];
 
                     // A wage's before-tax deductions come out first.
-                    foreach (TaxCalculator::splitWages($row['taxation'], $taxed, $point['amount'], $row['pretax'] ?? null) as $taxation => $part) {
+                    $parts = TaxCalculator::splitWages($row['taxation'], $taxed, $point['amount'], $row['pretax'] ?? null);
+
+                    foreach ($parts as $taxation => $part) {
                         $years[$point['year']]['taxed'][$taxation] = ($years[$point['year']]['taxed'][$taxation] ?? 0.0) + $part;
 
                         if ($indexed) {
                             $years[$point['year']]['indexed_taxed'][$taxation] = ($years[$point['year']]['indexed_taxed'][$taxation] ?? 0.0) + $part;
                         }
+                    }
+
+                    // Each earner has a wage base of their own.
+                    foreach (TaxCalculator::spousePayroll($row['earner'] ?? null, $parts) as $kind => $amount) {
+                        $years[$point['year']]['kinds'][$kind] = ($years[$point['year']]['kinds'][$kind] ?? 0.0) + $amount;
                     }
 
                     foreach (TaxCalculator::kindsOf([$row], fn (): float => $taxed) as $kind => $amount) {

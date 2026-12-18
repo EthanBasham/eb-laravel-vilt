@@ -156,12 +156,15 @@ class TaxCalculator
      * part) and `retirement` (pensions, and anything from a traditional
      * account) — and `qualified_business`, what the QBI deduction is figured
      * on. Left out, nothing is excluded and there is no QBI deduction.
+     * `spouse_wages` and `spouse_self_employed` are the spouse's part of the
+     * payroll-taxed income (spousePayroll()), so each earner has a wage base
+     * of their own; left out, it is all the owner's.
      *
      * `payroll` is `wage_payroll` plus `self_employment`. `se_deduction` (half
      * the self-employment tax) and `qbi_deduction` are what came off
      * ordinary income on the way to `taxable_ordinary`.
      *
-     * @return Closure(array<string, float>, float=, int|null=, array{social_security?: float, retirement?: float, qualified_business?: float}=): array{income: float, capital_gains: float, payroll: float, wage_payroll: float, self_employment: float, se_deduction: float, qbi_deduction: float, taxable_ordinary: float, state_local: float, total: float}
+     * @return Closure(array<string, float>, float=, int|null=, array{social_security?: float, retirement?: float, qualified_business?: float, spouse_wages?: float, spouse_self_employed?: float}=): array{income: float, capital_gains: float, payroll: float, wage_payroll: float, self_employment: float, se_deduction: float, qbi_deduction: float, taxable_ordinary: float, state_local: float, total: float}
      */
     public function flowTaxFor(Profile $profile): Closure
     {
@@ -214,13 +217,23 @@ class TaxCalculator
                 }
             }
 
+            // The wage base and the self-employment minimum are each
+            // earner's own, so a spouse's pay is taxed apart.
             $wageBase = config('finance.tax.social_security_wage_base') * $index;
-            $wagePayroll = $wageShare * ($socialSecurityRate * min($wages, $wageBase) + $medicareRate * $wages);
+            $spouseWages = min($wages, $kinds['spouse_wages'] ?? 0.0);
+            $spouseSelfEmployed = min($selfEmployed, $kinds['spouse_self_employed'] ?? 0.0);
+            $wagePayroll = 0.0;
+            $selfEmployment = 0.0;
 
-            $earnings = $selfEmployed * config('finance.tax.se_earnings_share');
-            $selfEmployment = $earnings < config('finance.tax.se_minimum')
-                ? 0.0
-                : $socialSecurityRate * min($earnings, max(0.0, $wageBase - $wages)) + $medicareRate * $earnings;
+            foreach ([[$wages - $spouseWages, $selfEmployed - $spouseSelfEmployed], [$spouseWages, $spouseSelfEmployed]] as [$earnerWages, $earnerSelfEmployed]) {
+                $wagePayroll += $wageShare * ($socialSecurityRate * min($earnerWages, $wageBase) + $medicareRate * $earnerWages);
+
+                $earnings = $earnerSelfEmployed * config('finance.tax.se_earnings_share');
+                $selfEmployment += $earnings < config('finance.tax.se_minimum')
+                    ? 0.0
+                    : $socialSecurityRate * min($earnings, max(0.0, $wageBase - $earnerWages)) + $medicareRate * $earnings;
+            }
+
             $seDeduction = $selfEmployment / 2;
             $adjusted = max(0.0, $ordinary - $seDeduction);
 
@@ -301,7 +314,7 @@ class TaxCalculator
      * actually brings in, one-time amounts included, use yearAmounts().
      *
      * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
      */
     public static function runRateAmounts(Collection $flows, ?int $year = null): array
     {
@@ -315,7 +328,7 @@ class TaxCalculator
      * Shifts into and out of the year are applied.
      *
      * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
      */
     public static function yearAmounts(Collection $flows, int $year, ?float $inflationRate = null): array
     {
@@ -328,7 +341,7 @@ class TaxCalculator
      *
      * @param  Collection<int, Flow>  $flows
      * @param  Closure(Flow): float  $gross
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
      */
     private static function amountsOf(Collection $flows, Closure $gross, int $year, ?int $shiftsFor): array
     {
@@ -337,9 +350,17 @@ class TaxCalculator
         $amounts = [];
         $properties = [];
 
+        $spouse = [];
+
         foreach ($taxed as $flow) {
-            foreach (self::splitWages($flow->taxation, $yearly($flow), $gross($flow), $flow->pretax_shares) as $taxation => $amount) {
+            $parts = self::splitWages($flow->taxation, $yearly($flow), $gross($flow), $flow->pretax_shares);
+
+            foreach ($parts as $taxation => $amount) {
                 $amounts[$taxation] = ($amounts[$taxation] ?? 0.0) + $amount;
+            }
+
+            foreach (self::spousePayroll($flow->earner, $parts) as $kind => $amount) {
+                $spouse[$kind] = ($spouse[$kind] ?? 0.0) + $amount;
             }
 
             if ($flow->is_rental) {
@@ -371,7 +392,7 @@ class TaxCalculator
             }
         }
 
-        return ['amounts' => $amounts, 'kinds' => self::kindsOf($taxed, $yearly), 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
+        return ['amounts' => $amounts, 'kinds' => [...self::kindsOf($taxed, $yearly), ...$spouse], 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
     }
 
     /**
@@ -391,6 +412,37 @@ class TaxCalculator
         $sign = $pay < 0 ? -1.0 : 1.0;
 
         return array_map(fn (float $amount): float => $sign * $amount, self::splitWages($taxation, abs($pay) * $taxableShare, abs($pay), $pretax));
+    }
+
+    /**
+     * The spouse's part of one income's payroll-taxed amounts, as `$kinds`
+     * entries for flowTaxFor(): `spouse_wages` (a wage, its traditional
+     * 401(k) share included) and `spouse_self_employed`. Nothing for the
+     * owner's income, or for income no payroll tax is due on.
+     *
+     * @param  array<string, float>  $parts  splitWages()'s result for the income.
+     * @return array{spouse_wages?: float, spouse_self_employed?: float}
+     */
+    public static function spousePayroll(?string $earner, array $parts): array
+    {
+        if ($earner !== 'spouse') {
+            return [];
+        }
+
+        $kinds = [];
+
+        foreach ($parts as $taxation => $amount) {
+            $payroll = $taxation === self::PAYROLL_ONLY ? 0.5 : config("finance.flow_taxations.{$taxation}.payroll", 0.0);
+
+            if ($payroll <= 0.0) {
+                continue;
+            }
+
+            $kind = $payroll >= 1.0 ? 'spouse_self_employed' : 'spouse_wages';
+            $kinds[$kind] = ($kinds[$kind] ?? 0.0) + $amount;
+        }
+
+        return $kinds;
     }
 
     /**
