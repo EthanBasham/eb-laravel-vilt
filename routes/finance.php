@@ -137,6 +137,8 @@ Route::put('/glance/settings', [GlanceSettingsController::class, 'update'])->nam
 // The Projectors are tabs, one tool to a tab; each account projector (IRAs,
 // 401(k)s, 457(b)s, HSAs) only for a fleet holding such an account. The old
 // single projector's address still lands here.
+// Which dollars every projector shows: one choice, kept on the profile.
+Route::put('/projectors/dollars', [ProjectorController::class, 'updateDollars'])->name('projectors.dollars');
 Route::get('/projectors/{tool}/export.csv', [ProjectorController::class, 'export'])->whereIn('tool', array_keys(config('finance.account_projectors')))->name('projectors.export');
 Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', 'social-security', ...array_keys(config('finance.account_projectors'))])->name('projectors');
 // The Social Security projector's saved past earnings, a person's whole

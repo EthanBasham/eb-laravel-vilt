@@ -102,13 +102,34 @@ it('projects only the investable accounts, across three outlooks', function () {
             ->where('series.1.optimistic', 10900));
 });
 
-it('takes inflation out when asked for today\'s dollars', function () {
+it('takes inflation out when the projectors are set to today\'s dollars', function () {
+    $user = User::factory()->create();
+    Profile::query()->create(['user_id' => $user->id, 'inflation_rate' => 7, 'projector_dollars' => 'today']);
+    Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 7]);
+
+    $this->actingAs($user)->get(route('finance.projectors', ['years' => 1]))
+        ->assertInertia(fn ($page) => $page->where('dollars', 'today')->where('series.1.expected', 10000));
+});
+
+it('keeps the projectors\' dollars on the profile, whatever the address says', function () {
     $user = User::factory()->create();
     Profile::query()->create(['user_id' => $user->id, 'inflation_rate' => 7]);
     Holding::factory()->create(['user_id' => $user->id, 'balance' => 10000, 'annual_rate' => 7]);
 
-    $this->actingAs($user)->get(route('finance.projectors', ['years' => 1, 'real' => 1]))
-        ->assertInertia(fn ($page) => $page->where('series.1.expected', 10000));
+    $this->actingAs($user)->get(route('finance.projectors', ['years' => 1, 'dollars' => 'today']))
+        ->assertInertia(fn ($page) => $page->where('dollars', 'each_year')->where('series.1.expected', 10700));
+
+    $this->actingAs($user)->put(route('finance.projectors.dollars'), ['dollars' => 'today'])->assertRedirect();
+
+    expect(Profile::for($user)->projector_dollars)->toBe('today');
+
+    $this->actingAs($user)->get(route('finance.projectors', 'social-security'))
+        ->assertInertia(fn ($page) => $page->where('dollars', 'today'));
+});
+
+it('refuses dollars the projectors do not show', function () {
+    $this->actingAs(User::factory()->create())->put(route('finance.projectors.dollars'), ['dollars' => 'gold'])
+        ->assertSessionHasErrors('dollars');
 });
 
 // Calculators

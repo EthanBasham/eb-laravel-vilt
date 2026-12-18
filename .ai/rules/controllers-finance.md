@@ -2,6 +2,7 @@
 paths:
   - 'app/Http/Controllers/Finance/**'
   - app/Http/Controllers/Finance/GlanceController.php
+  - app/Http/Controllers/Finance/ProjectorController.php
 ---
 
 # Controllers Finance
@@ -11,3 +12,6 @@ Page props come from a `*Board::for()` (HoldingBoard, CashflowBoard, SettingsBoa
 
 ## At a Glance is one page: year_glance and month_glance as lazy props
 Since 2026-12-16 Year and Month at a Glance are one Inertia page, Glance.vue (YearGlanceCard + MonthGlancePanel). Its address is always /finance/glance/{year}/{month}; /glance and /glance/{year} redirect there (this month in this year, January otherwise, keeping ?outlook). The two boards' outputs are separate closure props, `year_glance` and `month_glance`, so a month tab's Link with only: ['month_glance'] doesn't recompute YearGlanceBoard. Keep both as closures and nested; don't flatten them into top-level props (their keys collide: year, is_current, ...). Tests read inertiaProps()['month_glance'] / where('year_glance....').
+
+## Projector dollars come from the profile, not the query
+Since 2026-12-18 every projector's Today's / Each year's dollars is one saved choice, fin_profiles.projector_dollars (default each_year), set from ProjectorTabs (PUT finance.projectors.dollars). ProjectorController::index/export put it into the boards' input as `dollars`, overriding any query value, and pass it as the `dollars` page prop. Don't put dollars/real back into a tool's `options`: useToolQuery sends every option in the address, which would pin a stale choice. A new projector reads $input['dollars'] and renders ProjectorTabs.

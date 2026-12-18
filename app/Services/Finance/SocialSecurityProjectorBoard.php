@@ -187,6 +187,11 @@ class SocialSecurityProjectorBoard
                 'age' => $year['year'] - $birthYear,
                 'source' => $year['year'] < $thisYear ? (isset($record[$year['year']]) ? 'record' : 'none') : 'projected',
                 'wage_base' => $formula->wageBase($year['year']),
+                // A projected year's earnings with the inflation to it taken
+                // out, for the page to show in today's dollars. Past years
+                // stay as the statement gives them, and the formula always
+                // works in each year's own.
+                'earned_today' => $year['year'] < $thisYear ? null : round($year['earned'] / $price($year['year']), 2),
             ], $benefit['years']),
         ];
     }

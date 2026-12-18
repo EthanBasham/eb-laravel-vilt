@@ -30,6 +30,8 @@ const props = defineProps({
     people: Array,
     spousal_top_up: Object,
     tools: Array,
+    // Which dollars every projector shows, chosen in the tab bar.
+    dollars: String,
 });
 
 const params = useToolQuery(props.options);
@@ -100,6 +102,13 @@ const labelOf = (key) => props.people.find((who) => who.key === key)?.label;
 const yours = (key) => (key === 'self' ? 'yours' : 'your spouse\'s');
 
 const fullAge = (who) => `${who.full_age.years}${who.full_age.months ? ` and ${who.full_age.months} months` : ''}`;
+/*
+ * A full benefit in the dollars chosen: today's, or those of the year it is
+ * first paid at full retirement age. The Strategizer always takes today's.
+ */
+const inTodaysDollars = computed(() => props.dollars === 'today');
+const benefitOf = (who) => (inTodaysDollars.value ? who.pia_today : who.pia_at_full_age);
+
 const differsFromSaved = (who) => who.saved_benefit === null || Math.abs(who.saved_benefit - who.pia_today) >= 1;
 
 const countedYears = computed(() => person.value.years.filter((year) => year.is_counted).length);
@@ -131,7 +140,8 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                 </div>
                 <p class="mt-3 text-xs text-fin-grey-500">
                     The benefit rises with the cost of living from 62, taken to be {{ percent(inflation_rate, 1) }} a year.
-                    Today's dollars take that inflation out between now and then.
+                    <template v-if="inTodaysDollars">Today's dollars take that inflation out between now and then.</template>
+                    <template v-else>Each year's dollars leave it in: a benefit is shown as first paid, at full retirement age.</template>
                 </p>
             </Card>
 
@@ -141,7 +151,7 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                         v-for="who in people" :key="who.key" type="button" class="fin-pill"
                         :aria-pressed="shown === who.key" @click="shown = who.key"
                     >
-                        {{ who.label }} · {{ money(who.pia_today) }}
+                        {{ who.label }} · {{ money(benefitOf(who)) }}
                     </button>
                 </div>
                 <span v-else />
@@ -159,12 +169,12 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
 
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile
-                    feature :label="`${person.label === 'You' ? 'Your' : 'Their'} full benefit, today's dollars`" :value="`${moneyExact(person.pia_today)} / mo`"
-                    :hint="person.saved_benefit !== null ? `The Strategizer has ${moneyExact(person.saved_benefit)}` : 'Not yet in the Strategizer'"
+                    feature :label="`${person.label === 'You' ? 'Your' : 'Their'} full benefit`" :value="`${moneyExact(benefitOf(person))} / mo`"
+                    :hint="`At ${fullAge(person)}, in ${person.full_age_year} · ${inTodaysDollars ? 'today\'s dollars' : `${person.full_age_year}'s dollars`}`"
                 />
                 <StatTile
-                    :label="`At full retirement age, ${person.full_age_year}`" :value="`${moneyExact(person.pia_at_full_age)} / mo`"
-                    :hint="`Age ${fullAge(person)}, in that year's dollars`"
+                    label="In the Strategizer" :value="person.saved_benefit !== null ? `${moneyExact(person.saved_benefit)} / mo` : '—'"
+                    :hint="person.saved_benefit !== null ? `Today's dollars; this projects ${moneyExact(person.pia_today)}` : `Not yet saved; this projects ${moneyExact(person.pia_today)} in today's dollars`"
                 />
                 <StatTile
                     label="Average indexed monthly earnings" :value="money(person.aime)"
@@ -194,7 +204,8 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                 <Card class="w-full max-w-[1100px]" title="Earnings record" flush>
                     <template #subtitle>
                         Type each past year from {{ person.label === 'You' ? 'your' : 'their' }}
-                        <a :href="statementUrl" target="_blank" rel="noopener" class="font-medium text-fin-green-600 hover:underline">Social Security statement</a>; this year on is projected.
+                        <a :href="statementUrl" target="_blank" rel="noopener" class="font-medium text-fin-green-600 hover:underline">Social Security statement</a>; this year on is projected<template v-if="inTodaysDollars">, in today's dollars</template>.
+                        Counted, indexed and credits are Social Security's own arithmetic, always in each year's dollars.
                         {{ countedYears }} of the best 35 years have earnings<template v-if="person.zero_years">, and {{ person.zero_years }} count as zero</template>.
                     </template>
                     <template #actions>
@@ -232,6 +243,10 @@ const countedYears = computed(() => person.value.years.filter((year) => year.is_
                                             <span class="text-fin-grey-500">$</span>
                                             <input v-model="form.earnings[year.year]" type="number" min="0" step="1" class="w-32 py-1 text-right" placeholder="0">
                                         </label>
+                                        <span v-else-if="inTodaysDollars" class="block text-fin-charcoal" :title="`Projected from your incomes: ${money(year.earned)} in ${year.year}'s dollars`">
+                                            {{ money(year.earned_today) }} <span class="text-xs text-fin-grey-500">projected</span>
+                                            <span v-if="year.year > this_year" class="block text-xs text-fin-grey-500">{{ money(year.earned) }} in {{ year.year }}</span>
+                                        </span>
                                         <span v-else class="text-fin-charcoal" :title="`Projected from your incomes, ${money(year.wage_base)} wage base`">
                                             {{ money(year.earned) }} <span class="text-xs text-fin-grey-500">projected</span>
                                         </span>

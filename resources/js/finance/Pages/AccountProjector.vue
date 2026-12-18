@@ -33,6 +33,8 @@ const props = defineProps({
     super_catch_up_ages: Array,
     latest_known_year: Number,
     tools: Array,
+    // Which dollars every projector shows, chosen in the tab bar.
+    dollars: String,
 });
 
 const params = useToolQuery(props.options);
@@ -43,7 +45,7 @@ const rebalance = computed({
     set: (checked) => { params.rebalance = checked ? 1 : 0; },
 });
 
-const inTodaysDollars = computed(() => props.options.dollars === 'today');
+const inTodaysDollars = computed(() => props.dollars === 'today');
 
 // Under family HSA coverage, one limit is the whole household's.
 const isFamily = computed(() => props.options.coverage === 'family');
@@ -164,14 +166,6 @@ const views = computed(() => [{ key: 'all', label: `All ${props.tool.accounts}` 
                             <span class="block text-xs text-fin-grey-500">{{ isFamily ? 'The household\'s' : 'Each person\'s' }} contributions go to the smaller {{ tool.accounts }} until all are within {{ rebalance_tolerance }}% of each other, then split as set above.</span>
                         </span>
                     </label>
-                    <div class="flex shrink-0 gap-1.5" role="group" aria-label="Dollars the projection is in">
-                        <button
-                            v-for="choice in [{ value: 'today', label: 'Today\'s dollars' }, { value: 'each_year', label: 'Each year\'s dollars' }]" :key="choice.value" type="button"
-                            class="fin-pill" :aria-pressed="params.dollars === choice.value" @click="params.dollars = choice.value"
-                        >
-                            {{ choice.label }}
-                        </button>
-                    </div>
                 </div>
             </Card>
 

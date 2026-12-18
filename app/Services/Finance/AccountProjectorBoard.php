@@ -113,6 +113,7 @@ class AccountProjectorBoard
             ? $outlook->outlookHoldings()->whereNotNull('annual_rate')->pluck('annual_rate', 'holding_id')->map(fn (mixed $rate): float => (float) $rate)->all()
             : [];
         $inflationRate = $outlook?->inflation_rate ?? $profile->inflation_rate;
+        // The profile's choice for every projector (ProjectorController).
         $inTodaysDollars = ($input['dollars'] ?? null) === 'today';
         $rebalance = in_array($input['rebalance'] ?? null, ['1', 1, true], true);
 
@@ -161,7 +162,6 @@ class AccountProjectorBoard
             'tool' => $this->naming($tool, $accounts),
             'options' => [
                 'outlook' => $outlook?->id,
-                'dollars' => $inTodaysDollars ? 'today' : 'each_year',
                 'rebalance' => $rebalance ? 1 : 0,
                 'coverage' => $coverage,
                 'accounts' => $settings,

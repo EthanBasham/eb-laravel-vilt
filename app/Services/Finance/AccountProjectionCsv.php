@@ -21,13 +21,13 @@ class AccountProjectionCsv
      * The whole file. Balances are at the end of each year.
      *
      * @param  string  $tool  A key of `finance.account_projectors`.
-     * @param  array<string, mixed>  $input  The page's query string.
+     * @param  array<string, mixed>  $input  The page's query string, with the profile's `dollars`.
      */
     public function for(User $user, string $tool, array $input): string
     {
         $board = $this->board->for($user, $tool, $input);
         $outlook = collect($board['outlooks'])->firstWhere('id', $board['options']['outlook'])['name'] ?? 'As entered';
-        $dollars = $board['options']['dollars'] === 'today' ? "Today's" : "Each year's";
+        $dollars = ($input['dollars'] ?? null) === 'today' ? "Today's" : "Each year's";
 
         $views = collect($board['accounts'])->map(fn (array $account): array => ['name' => $account['name'], 'rows' => $board['views'][$account['id']]]);
 

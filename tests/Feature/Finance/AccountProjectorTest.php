@@ -214,7 +214,7 @@ it('grows an IRA the outlook gives no rate of its own at the outlook\'s market r
 });
 
 it('shows today\'s dollars at the outlook\'s inflation, or the profile\'s without one', function () {
-    $user = iraOwner(['inflation_rate' => 10]);
+    $user = iraOwner(['inflation_rate' => 10, 'projector_dollars' => 'today']);
     $ira = ira($user);
     $outlook = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 10, 'market_return_rate' => 10]);
     $flat = ['mode' => 'flat', 'amount' => 1000];
@@ -222,9 +222,9 @@ it('shows today\'s dollars at the outlook\'s inflation, or the profile\'s withou
     // Growth that only keeps pace with inflation: the balance is today's
     // 10,000 plus the 1,000 put in, in today's dollars, and nothing is gained.
     foreach ([['outlook' => $outlook->id], []] as $chosen) {
-        $this->actingAs($user)->get(route('finance.projectors', ['tool' => 'ira', 'dollars' => 'today', ...$chosen, 'accounts' => [$ira->id => $flat]]))
+        $this->actingAs($user)->get(route('finance.projectors', ['tool' => 'ira', ...$chosen, 'accounts' => [$ira->id => $flat]]))
             ->assertInertia(fn ($page) => $page
-                ->where('options.dollars', 'today')
+                ->where('dollars', 'today')
                 ->where('inflation_rate', 10)
                 ->where("views.{$ira->id}.0.contribution", 953.46)
                 ->where("views.{$ira->id}.0.balance", 10953.46)

@@ -147,6 +147,18 @@ it('gives the benefit in today\'s dollars by taking out inflation to the year of
         ->and($self['pia_at_full_age'])->toEqualWithDelta($self['pia'] * 1.02 ** 5, 0.01);
 });
 
+it('gives each projected year\'s earnings in today\'s dollars too, and none for the past', function () {
+    $user = earner(['inflation_rate' => 2]);
+    Flow::factory()->income('salary')->create(['user_id' => $user->id, 'amount' => 60000, 'frequency' => 'annual']);
+    SocialSecurityEarning::factory()->create(['user_id' => $user->id, 'year' => 2020, 'amount' => 41000]);
+
+    $years = projectedYears($user);
+
+    expect($years[2020]['earned_today'])->toBeNull()
+        ->and($years[2026]['earned_today'])->toEqualWithDelta(60000, 0.01)
+        ->and($years[2028])->earned->toEqualWithDelta(60000, 0.01)->earned_today->toEqualWithDelta(60000 / 1.02 ** 2, 0.01);
+});
+
 // The page
 
 it('is a projector tab for everyone', function () {

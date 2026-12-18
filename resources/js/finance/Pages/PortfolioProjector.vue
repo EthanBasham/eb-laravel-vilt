@@ -20,15 +20,13 @@ const props = defineProps({
     holdings: Array,
     milestones: Array,
     tools: Array,
+    // Which dollars every projector shows, chosen in the tab bar.
+    dollars: String,
 });
 
 const params = useToolQuery(props.options);
 
-// The checkbox edits a 0 / 1 query parameter, which is what the server reads.
-const real = computed({
-    get: () => Number(params.real) === 1,
-    set: (checked) => { params.real = checked ? 1 : 0; },
-});
+const real = computed(() => props.dollars === 'today');
 
 const line = (key) => props.series.map((row) => ({ x: row.year, y: row[key] }));
 
@@ -51,14 +49,10 @@ const lastYear = computed(() => props.series[props.series.length - 1]?.year);
 
         <div v-else class="flex flex-col gap-5">
             <Card title="Assumptions">
-                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <ToolNumber v-model="params.years" label="Years to project" suffix="years" step="1" min="1" max="60" />
                     <ToolNumber v-model="params.extra_monthly" label="Extra saved each month" prefix="$" step="50" min="0" hint="On top of each account's own contribution." />
                     <ToolNumber v-model="params.spread" label="Return spread" suffix="± pts" step="0.5" min="0" hint="How far the outer lines sit from expected." />
-                    <label class="flex items-center gap-2 text-sm text-fin-charcoal sm:pt-7">
-                        <input v-model="real" type="checkbox">
-                        In today's dollars ({{ percent(inflation_rate, 1) }} inflation)
-                    </label>
                 </div>
             </Card>
 
@@ -69,7 +63,7 @@ const lastYear = computed(() => props.series[props.series.length - 1]?.year);
                 <StatTile label="You put in" :value="money(summary.contributed)" hint="Contributions over the period" />
             </div>
 
-            <Card title="Projected balance" :subtitle="real ? 'In today\'s dollars.' : 'In future dollars — tick the box above to take inflation out.'">
+            <Card title="Projected balance" :subtitle="real ? `In today's dollars, at ${percent(inflation_rate, 1)} inflation.` : 'In each year\'s dollars.'">
                 <LineChart :series="lines" :height="320" :x-ticks="8" />
             </Card>
 

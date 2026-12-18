@@ -32,8 +32,9 @@ class ProjectorBoard
             'years' => [30, 1, 60],
             'spread' => [config('finance.defaults.scenario_spread'), 0, 10],
             'extra_monthly' => [0, 0, 1_000_000],
-            'real' => [0, 0, 1],
         ]);
+        // The profile's choice for every projector (ProjectorController).
+        $real = ($input['dollars'] ?? null) === 'today';
 
         $holdings = $this->fleet->leaves($this->fleet->holdings($user))->filter->is_investable->values();
         $months = (int) $options['years'] * 12;
@@ -42,7 +43,7 @@ class ProjectorBoard
         // Today's dollars when asked: each year-end divided by the price
         // level it will be spent at.
         $shown = fn (array $monthly): array => collect($this->projector->yearly($monthly))
-            ->map(fn (float $value, int $year): float => $options['real'] ? round($value / $inflation ** $year) : round($value))
+            ->map(fn (float $value, int $year): float => $real ? round($value / $inflation ** $year) : round($value))
             ->all();
 
         $expected = $this->projector->project($holdings, $months, 0.0, $options['extra_monthly']);
@@ -55,7 +56,7 @@ class ProjectorBoard
         // In the same dollars as the balances: in today's, each deposit is
         // counted at what it is worth today, or the growth would be a real
         // balance less nominal deposits.
-        $contributed = $options['real']
+        $contributed = $real
             ? Amortization::depositsInTodaysDollars($expected['contributed'] / $months, $profile->inflation_rate, $months)
             : $expected['contributed'];
         $thisYear = now()->year;
