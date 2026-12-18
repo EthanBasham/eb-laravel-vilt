@@ -2,7 +2,7 @@
 import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import { IconArrowRight, IconCreditCard, IconPencil, IconTrash } from '@tabler/icons-vue';
-import { asDate, asMonth, moneyExact, percent, rateTextTone } from '../lib/format';
+import { asDate, asMonth, heldMonths, moneyExact, percent, rateTextTone } from '../lib/format';
 
 /**
  * A list of income streams or expenses, with edit and remove at the end of
@@ -12,7 +12,8 @@ import { asDate, asMonth, moneyExact, percent, rateTextTone } from '../lib/forma
  * payments included on the expense side: it links to the flotilla, where
  * they are itemised and edited, rather than being edited here. A household
  * expense links to its own page, where its items are set up. A loan's
- * payment is edited on the loan, so its row links there.
+ * payment is edited on the loan, so its row links there. A recurring income
+ * links to its own page, where its payments can be deferred.
  */
 const props = defineProps({
     flows: { type: Array, required: true },
@@ -46,6 +47,9 @@ const yearlyChange = (flow) => (flow.is_inflation_adjusted ? inflationRate.value
 // Signed even at nothing, so every row's change reads the same way: +0%.
 const yearlyChangeLabel = (flow) => `${yearlyChange(flow) >= 0 ? '+' : ''}${percent(yearlyChange(flow), 1)}`;
 
+// A recurring income has a page of its own, where its payments can be deferred.
+const hasPage = (flow) => flow.direction === 'income' && flow.frequency !== 'once' && !flow.is_flotilla && !flow.is_bucket;
+
 const remove = (flow) => {
     if (window.confirm(flow.items_count ? `Remove ${flow.name} and the ${flow.items_count} items inside it?` : `Remove ${flow.name}?`)) {
         router.delete(`/finance/flows/${flow.id}`, { preserveScroll: true });
@@ -76,6 +80,7 @@ const remove = (flow) => {
                         <Link v-else-if="flow.is_bucket" :href="`/finance/cashflow/buckets/${flow.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_itemized" href="/finance/cashflow/household" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_loan" :href="`/finance/fleet/${flow.holding_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <Link v-else-if="hasPage(flow)" :href="`/finance/cashflow/incomes/${flow.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <span v-else class="font-medium text-fin-black">{{ flow.name }}</span>
                         <span v-if="!flow.is_running" class="ml-2 whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] text-fin-gold-600">
                             {{ flow.starts_later ? `Starts ${asMonth(flow.starts_on)}` : 'Ended' }}
@@ -86,6 +91,9 @@ const remove = (flow) => {
                             <IconCreditCard :size="13" aria-hidden="true" />
                             {{ flow.card_name }}
                             <span v-if="flow.cashback_percent" class="font-medium text-fin-green-600" :title="flow.card_reward_name ? `${flow.card_reward_name} bonus category` : (flow.cashback_source === 'custom' ? 'A rate of its own' : 'The card\'s base rate')">· {{ percent(flow.cashback_percent) }} back</span>
+                        </span>
+                        <span v-for="deferral in flow.deferrals ?? []" :key="deferral.id" class="block text-xs text-fin-gold-600">
+                            Deferred: payments due {{ heldMonths(deferral) }}, paid {{ asDate(deferral.paid_on) }}
                         </span>
                         <Link v-if="flow.has_paycheck && !flow.is_flotilla" :href="`/finance/paychecks/${flow.id}`" class="block text-xs text-fin-green-600 hover:underline">
                             Paycheck: deductions, taxes, benefits

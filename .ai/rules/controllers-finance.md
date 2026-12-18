@@ -15,3 +15,6 @@ Since 2026-12-16 Year and Month at a Glance are one Inertia page, Glance.vue (Ye
 
 ## Projector dollars come from the profile, not the query
 Since 2026-12-18 every projector's Today's / Each year's dollars is one saved choice, fin_profiles.projector_dollars (default each_year), set from ProjectorTabs (PUT finance.projectors.dollars). ProjectorController::index/export put it into the boards' input as `dollars`, overriding any query value, and pass it as the `dollars` page prop. Don't put dollars/real back into a tool's `options`: useToolQuery sends every option in the address, which would pin a stale choice. A new projector reads $input['dollars'] and renders ProjectorTabs.
+
+## A recurring income has its own page; deferrals are managed there
+Since 2026-12-18 every recurring, non-bucket income links from FlowTable to /finance/cashflow/incomes/{flow} (IncomeController::show + IncomeBoard, Income.vue): its year month by month (?year=), what deferrals hold and when paid, and the deferrals' CRUD (IncomeDeferralController). The user wanted deferrals here, like income buckets, not as a card on Income & expenses — don't move them back. FlowController::destroy redirects to finance.cashflow when the request came from the flow's own page (income or bucket), since back() would land on a 404.

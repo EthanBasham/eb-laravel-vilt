@@ -90,6 +90,11 @@ export const asDate = (value, options = { month: 'short', day: 'numeric', year: 
 
 export const asMonth = (value) => asDate(value, { month: 'short', year: 'numeric' });
 
+/** The months a deferral holds, from its "Y-m" ends: "Jan 2026 – Nov 2026", or one month alone. */
+export const heldMonths = ({ from_month: from, through_month: through }) => (from === through
+    ? asMonth(`${from}-01`)
+    : `${asMonth(`${from}-01`)} – ${asMonth(`${through}-01`)}`);
+
 /** 18 months reads "1 yr 6 mo". */
 export const duration = (months) => {
     if (missing(months)) return '—';

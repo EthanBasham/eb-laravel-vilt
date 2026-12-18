@@ -162,6 +162,9 @@ class Flow extends OwnedModel
      * A one-time flow lands whole in the year of its start date (this year,
      * when it has none) and nowhere else.
      *
+     * Pay a deferral holds in one year and pays in another (IncomeDeferral)
+     * leaves the first and is added to the second, at the flow's own growth.
+     *
      * `$growthRate` stands in for the flow's own rate when an outlook has
      * given it a different one. Without one, the flow grows at its own rate,
      * or at `$inflationRate` if it follows inflation: see growthRateFor().
@@ -194,8 +197,10 @@ class Flow extends OwnedModel
             return 0.0;
         }
 
+        $deferred = $this->deferredInto($year, $inflationRate, $retirementYear);
+
         if ($retirementYear !== null && $this->is_earned && $this->ends_on === null && $year >= $retirementYear) {
-            return 0.0;
+            return $deferred;
         }
 
         $firstMonth = match (true) {
@@ -214,12 +219,12 @@ class Flow extends OwnedModel
         $growth = 1 + ($growthRate ?? $this->growthRateFor($inflationRate)) / 100;
 
         if ($restart !== null && $year > $restart['year']) {
-            return $restart['amount'] * $growth ** ($year - $restart['year']) * $monthsActive / 12;
+            return $restart['amount'] * $growth ** ($year - $restart['year']) * $monthsActive / 12 + $deferred;
         }
 
         $yearsOut = $this->yearsOfGrowth($year);
 
-        return $this->annual_amount * $growth ** $yearsOut * $monthsActive / 12;
+        return $this->annual_amount * $growth ** $yearsOut * $monthsActive / 12 + $deferred;
     }
 
     /**
@@ -276,6 +281,9 @@ class Flow extends OwnedModel
      * start and end dates, and earned income with no end date stops at
      * `$retirementYear`, as amountInYear() stops it.
      *
+     * An income's deferrals (IncomeDeferral) hold back every payment landing
+     * in their months, and pay the lot on their `paid_on` instead.
+     *
      * @return list<array{on: string|null, amount: float}>
      */
     public function occurrencesIn(CarbonInterface $month, ?float $inflationRate = null, ?int $retirementYear = null): array
@@ -291,6 +299,37 @@ class Flow extends OwnedModel
             return $this->children->flatMap(fn (self $item): array => $item->occurrencesIn($month, $inflationRate, $retirementYear))->values()->all();
         }
 
+        $deferrals = $this->deferrals();
+
+        if ($deferrals->isEmpty()) {
+            return $this->scheduledIn($month, $inflationRate, $retirementYear);
+        }
+
+        $start = Carbon::instance($month)->startOfMonth();
+        $landings = array_values(array_filter(
+            $this->scheduledIn($start, $inflationRate, $retirementYear),
+            fn (array $landing): bool => ! $deferrals->contains(fn (IncomeDeferral $deferral): bool => $deferral->holds($start, $landing['on'])),
+        ));
+
+        foreach ($deferrals as $deferral) {
+            $held = $deferral->paid_on->isSameMonth($start) ? $this->heldBy($deferral, $inflationRate, $retirementYear) : 0.0;
+
+            if ($held > 0) {
+                $landings[] = ['on' => $deferral->paid_on->toDateString(), 'amount' => $held];
+            }
+        }
+
+        return $landings;
+    }
+
+    /**
+     * When it lands in a month by its schedule alone, before any deferral
+     * holds a payment back: see occurrencesIn().
+     *
+     * @return list<array{on: string|null, amount: float}>
+     */
+    private function scheduledIn(CarbonInterface $month, ?float $inflationRate, ?int $retirementYear): array
+    {
         $start = Carbon::instance($month)->startOfMonth();
         $end = $start->copy()->endOfMonth();
 
@@ -373,6 +412,68 @@ class Flow extends OwnedModel
         }
 
         return $total;
+    }
+
+    /**
+     * The deferrals that hold its pay back: a recurring income's, read from
+     * the relation (Fleet::flows() loads it). Nothing for anything else.
+     *
+     * @return Collection<int, IncomeDeferral>
+     */
+    private function deferrals(): Collection
+    {
+        if (! $this->is_income || $this->frequency === 'once' || (! $this->exists && ! $this->relationLoaded('incomeDeferrals'))) {
+            return collect();
+        }
+
+        return $this->incomeDeferrals;
+    }
+
+    /** What a deferral holds back of its pay: every payment in its months. */
+    public function heldBy(IncomeDeferral $deferral, ?float $inflationRate, ?int $retirementYear): float
+    {
+        return array_sum($this->heldByMonth($deferral, $inflationRate, $retirementYear));
+    }
+
+    /**
+     * What a deferral holds back in each of its months, keyed "Y-m".
+     *
+     * @return array<string, float>
+     */
+    public function heldByMonth(IncomeDeferral $deferral, ?float $inflationRate, ?int $retirementYear): array
+    {
+        $held = [];
+
+        for ($month = $deferral->from_month->copy()->startOfMonth(); $month <= $deferral->through_month; $month->addMonth()) {
+            $landings = array_filter($this->scheduledIn($month, $inflationRate, $retirementYear), fn (array $landing): bool => $deferral->holds($month, $landing['on']));
+            $held[$month->format('Y-m')] = array_sum(array_column($landings, 'amount'));
+        }
+
+        return $held;
+    }
+
+    /**
+     * What its deferrals move into a year, less what they move out: pay
+     * held in one year and paid in another. Nothing for a deferral paid in
+     * the year it holds.
+     */
+    private function deferredInto(int $year, ?float $inflationRate, ?int $retirementYear): float
+    {
+        $net = 0.0;
+
+        foreach ($this->deferrals() as $deferral) {
+            // Working out what it holds is costly, and a projection asks
+            // for every year: one that touches none of its years moves nothing.
+            if ($deferral->paid_on->year !== $year && ($year < $deferral->from_month->year || $year > $deferral->through_month->year)) {
+                continue;
+            }
+
+            foreach ($this->heldByMonth($deferral, $inflationRate, $retirementYear) as $month => $amount) {
+                $net += ($deferral->paid_on->year === $year ? $amount : 0.0) - ((int) substr($month, 0, 4) === $year ? $amount : 0.0);
+            }
+        }
+
+        return $net;
     }
 
     /**
@@ -999,6 +1100,8 @@ class Flow extends OwnedModel
             'is_escrow' => (bool) $this->is_escrow,
             'starts_on' => $this->starts_on?->toDateString(),
             'ends_on' => $this->ends_on?->toDateString(),
+            // Pay held back and paid later, still to land or landing this year.
+            'deferrals' => $this->deferrals()->filter(fn (IncomeDeferral $deferral): bool => $deferral->paid_on->year >= now()->year)->map(fn (IncomeDeferral $deferral): array => $deferral->setRelation('flow', $this)->props)->values()->all(),
             'monthly_amount' => round($this->monthly_amount, 2),
             'annual_amount' => round($this->annual_amount, 2),
             // What it brings in or costs a month today, which a table totals.
@@ -1120,6 +1223,12 @@ class Flow extends OwnedModel
     public function incomeShifts(): HasMany
     {
         return $this->hasMany(IncomeShift::class);
+    }
+
+    /** @return HasMany<IncomeDeferral, $this> */
+    public function incomeDeferrals(): HasMany
+    {
+        return $this->hasMany(IncomeDeferral::class)->orderBy('from_month');
     }
 
     /** @return HasMany<PaycheckLine, $this> */

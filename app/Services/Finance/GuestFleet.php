@@ -57,6 +57,7 @@ class GuestFleet
             $this->copyActuals($source, $guest, $flows);
             $this->copyPaycheckLines($source, $guest, $flows, $holdings);
             $this->copyIncomeShifts($source, $guest, $flows);
+            $this->copyIncomeDeferrals($source, $guest, $flows);
             $this->copyTransfers($source, $guest, $holdings);
             $this->copyLoanRecords($source, $guest, $holdings);
 
@@ -322,6 +323,16 @@ class GuestFleet
     {
         foreach ($this->rowsOf('fin_income_shifts', 'user_id', [$source->id]) as $row) {
             $this->insert('fin_income_shifts', [...$row, 'user_id' => $guest->id, 'flow_id' => $flows[$row['flow_id']], 'amount' => $this->money($row['amount']), 'notes' => null]);
+        }
+    }
+
+    /**
+     * @param  array<int, int>  $flows
+     */
+    private function copyIncomeDeferrals(User $source, User $guest, array $flows): void
+    {
+        foreach ($this->rowsOf('fin_income_deferrals', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_income_deferrals', [...$row, 'user_id' => $guest->id, 'flow_id' => $flows[$row['flow_id']], 'notes' => null]);
         }
     }
 

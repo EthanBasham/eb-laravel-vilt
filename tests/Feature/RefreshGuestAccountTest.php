@@ -8,6 +8,7 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\IncomeDeferral;
 use App\Models\Finance\IncomeShift;
 use App\Models\Finance\LoanRecord;
 use App\Models\Finance\MonteCarloRun;
@@ -174,6 +175,7 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
     PaycheckLine::factory()->on($fleet['salary'], 'federal_withholding')->create(['amount' => 200]);
     TaxPayment::factory()->for($owner)->create(['amount' => 1000, 'notes' => 'Confirmation 555']);
     IncomeShift::factory()->of($fleet['salary'])->create(['amount' => 1000, 'notes' => 'Real deferral']);
+    IncomeDeferral::factory()->of($fleet['salary'])->create(['notes' => 'Paid late by agreement']);
 
     $this->artisan('guest:refresh');
 
@@ -189,6 +191,7 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and($flows['housing']->percent_of_id)->toBe($flows['salary']->id)
         ->and($holdings['real_estate']->flotilla_id)->toBe(Flotilla::query()->onlyOwnedBy($guest)->sole()->id)
         ->and(IncomeShift::query()->onlyOwnedBy($guest)->sole())->flow_id->toBe($flows['salary']->id)->amount->toEqual(1500)->notes->toBeNull()
+        ->and(IncomeDeferral::query()->onlyOwnedBy($guest)->sole())->flow_id->toBe($flows['salary']->id)->notes->toBeNull()
         ->and(TaxPayment::query()->onlyOwnedBy($guest)->sole())->amount->toEqual(1500)->notes->toBeNull()
         ->and(PaycheckLine::query()->onlyOwnedBy($guest)->orderBy('id')->get()->map->only(['flow_id', 'account_id', 'name', 'amount'])->all())->toEqual([
             // A percent stays a percent; a sum is scaled, and a name dropped.

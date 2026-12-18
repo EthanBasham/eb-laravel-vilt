@@ -16,6 +16,8 @@ use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
 use App\Http\Controllers\Finance\IncomeBucketController;
+use App\Http\Controllers\Finance\IncomeController;
+use App\Http\Controllers\Finance\IncomeDeferralController;
 use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\LoanRecordController;
 use App\Http\Controllers\Finance\MonteCarloController;
@@ -94,9 +96,14 @@ Route::get('/cashflow/household', [HouseholdController::class, 'index'])->name('
 // Income buckets: one-time incomes under one name.
 Route::get('/cashflow/buckets/{flow}', [IncomeBucketController::class, 'show'])->name('buckets.show');
 Route::post('/cashflow/buckets/{flow}/items', [IncomeBucketController::class, 'gather'])->name('buckets.gather');
+// A recurring income's own page, where its payments can be deferred.
+Route::get('/cashflow/incomes/{flow}', [IncomeController::class, 'show'])->name('incomes.show');
 Route::post('/flows', [FlowController::class, 'store'])->name('flows.store');
 Route::patch('/flows/{flow}', [FlowController::class, 'update'])->name('flows.update');
 Route::delete('/flows/{flow}', [FlowController::class, 'destroy'])->name('flows.destroy');
+Route::post('/income-deferrals', [IncomeDeferralController::class, 'store'])->name('income-deferrals.store');
+Route::patch('/income-deferrals/{deferral}', [IncomeDeferralController::class, 'update'])->name('income-deferrals.update');
+Route::delete('/income-deferrals/{deferral}', [IncomeDeferralController::class, 'destroy'])->name('income-deferrals.destroy');
 
 // A job's paycheck: deductions, taxes withheld, and benefits on top.
 Route::get('/paychecks/{flow}', [PaycheckController::class, 'show'])->name('paychecks.show');

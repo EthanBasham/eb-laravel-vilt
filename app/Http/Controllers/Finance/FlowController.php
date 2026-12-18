@@ -57,7 +57,13 @@ class FlowController extends Controller
         // Its paycheck's lines go the long way, so the accounts they paid
         // into stop counting them.
         $flow->forgetPaycheck();
+        // Its own page goes with it: removed from there, back to the list.
+        $ownPages = [route('finance.incomes.show', $flow), route('finance.buckets.show', $flow)];
         $flow->delete();
+
+        if (in_array(strtok(url()->previous(), '?'), $ownPages, true)) {
+            return to_route('finance.cashflow')->with('success', "{$flow->name} removed.");
+        }
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} removed.");
     }
