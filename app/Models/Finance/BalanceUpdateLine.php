@@ -3,8 +3,8 @@
 namespace App\Models\Finance;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Models\Model;
 
 /**
  * One account's balance in a balance update. Named as it was then, so it
