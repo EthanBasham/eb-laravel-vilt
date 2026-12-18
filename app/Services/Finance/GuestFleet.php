@@ -142,6 +142,10 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'armada_id' => $this->mapped($armadas, $row['armada_id']),
                 'name' => $this->numbered('flotillas', config("finance.flotilla_kinds.{$row['kind']}.label") ?? 'Flotilla', always: true),
+                'purchase_price' => $this->money($row['purchase_price']),
+                'down_payment' => $this->money($row['down_payment']),
+                'closing_costs' => $this->money($row['closing_costs']),
+                'improvements' => $this->money($row['improvements']),
                 'notes' => null,
             ]);
         }

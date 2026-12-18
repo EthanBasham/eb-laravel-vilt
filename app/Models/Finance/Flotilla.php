@@ -29,6 +29,12 @@ use Database\Factories\Finance\FlotillaFactory;
  *
  * Which holding types it takes is its kind's, in config finance.flotilla_kinds.
  *
+ * A real estate flotilla also records how it was bought, for the Real Estate
+ * Projector: the price and date, the cash put in (down payment, closing
+ * costs, improvements before it was rented), the share of the price that was
+ * land, when it was placed in service as a rental, and the share of its rent
+ * expected to be lost to vacancy. All optional.
+ *
  * The figures read its holdings and their flows, so load both before reading
  * them across a list — Fleet::flotillas() does.
  *
@@ -45,9 +51,12 @@ use Database\Factories\Finance\FlotillaFactory;
  * @property-read float $escrow
  * @property-read float $loan_payments
  * @property-read float $cash_flow
+ * @property-read ?float $cash_invested
+ * @property-read ?float $depreciable_basis
+ * @property-read ?Carbon $in_service_on
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'kind', 'name', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'kind', 'name', 'purchase_price', 'purchased_on', 'down_payment', 'closing_costs', 'improvements', 'land_percent', 'placed_in_service_on', 'vacancy_rate', 'notes'])]
 class Flotilla extends OwnedModel
 {
     /** @use HasFactory<FlotillaFactory> */
@@ -61,6 +70,25 @@ class Flotilla extends OwnedModel
     protected $attributes = [
         'kind' => 'real_estate',
     ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'purchase_price' => 'float',
+            'purchased_on' => 'date',
+            'down_payment' => 'float',
+            'closing_costs' => 'float',
+            'improvements' => 'float',
+            'land_percent' => 'float',
+            'placed_in_service_on' => 'date',
+            'vacancy_rate' => 'float',
+        ];
+    }
 
     /**
      * Puts a flotilla to sea: the flotilla, its asset, and the loan against
@@ -231,6 +259,56 @@ class Flotilla extends OwnedModel
     }
 
     /**
+     * The cash put into it: the down payment, closing costs and improvements.
+     * Without a down payment recorded, the price less what its loans first
+     * borrowed, when both are known. Null when there is nothing to go on.
+     */
+    protected function cashInvested(): Attribute
+    {
+        return Attribute::get(function (): ?float {
+            $down = $this->down_payment;
+
+            if ($down === null && $this->purchase_price !== null) {
+                $borrowed = $this->loans->map(fn (Holding $loan): ?float => $loan->loanRecords->first()?->amount);
+
+                $down = $borrowed->isNotEmpty() && $borrowed->every(fn (?float $amount): bool => $amount !== null)
+                    ? max(0.0, $this->purchase_price - (float) $borrowed->sum())
+                    : null;
+            }
+
+            if ($down === null && $this->closing_costs === null && $this->improvements === null) {
+                return null;
+            }
+
+            return (float) $down + (float) $this->closing_costs + (float) $this->improvements;
+        });
+    }
+
+    /**
+     * What a rental is depreciated on: the price, closing costs and
+     * improvements, less the land (config finance.real_estate.land_percent
+     * when none is recorded). Null without a price.
+     */
+    protected function depreciableBasis(): Attribute
+    {
+        return Attribute::get(function (): ?float {
+            if ($this->purchase_price === null) {
+                return null;
+            }
+
+            $land = $this->land_percent ?? (float) config('finance.real_estate.land_percent');
+
+            return ($this->purchase_price + (float) $this->closing_costs + (float) $this->improvements) * (1 - $land / 100);
+        });
+    }
+
+    /** When it began to be rented, and so to be depreciated: as recorded, else when it was bought. */
+    protected function inServiceOn(): Attribute
+    {
+        return Attribute::get(fn (): ?Carbon => ($this->placed_in_service_on ?? $this->purchased_on)?->copy())->withoutObjectCaching();
+    }
+
+    /**
      * Its loans' payments in a month, each as Holding::landingIn() gives it,
      * less those with nothing paid.
      *
@@ -253,6 +331,15 @@ class Flotilla extends OwnedModel
             'kind_label' => $this->kind_label,
             'armada_id' => $this->armada_id,
             'notes' => $this->notes,
+            'purchase_price' => $this->purchase_price,
+            'purchased_on' => $this->purchased_on?->toDateString(),
+            'down_payment' => $this->down_payment,
+            'closing_costs' => $this->closing_costs,
+            'improvements' => $this->improvements,
+            'land_percent' => $this->land_percent,
+            'placed_in_service_on' => $this->placed_in_service_on?->toDateString(),
+            'vacancy_rate' => $this->vacancy_rate,
+            'cash_invested' => $this->cash_invested === null ? null : round($this->cash_invested, 2),
             'asset' => $this->asset?->props,
             'loans' => $this->loans->map->props->values(),
             'value' => round($this->value, 2),

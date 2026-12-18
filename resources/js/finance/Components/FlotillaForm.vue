@@ -7,11 +7,15 @@ import LoanRecordFields from './LoanRecordFields.vue';
 import { moneyExact } from '../lib/format';
 
 /**
- * Launch a flotilla, or edit one's name, armada and notes.
+ * Launch a flotilla, or edit one's name, armada, notes and purchase details.
  *
  * Launching takes its asset — the house, for real estate — and, if there is
  * one, the loan against it, which are made with it under its name. Once it
  * exists, those are edited as holdings from the flotilla's page.
+ *
+ * The purchase details — what it cost, the cash put in, the land, when it
+ * was first rented, vacancy — are optional, and only for real estate: the
+ * Real Estate Projector measures returns and depreciation from them.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -29,11 +33,19 @@ const types = computed(() => lists.value.holding_types);
 const assetType = computed(() => kindConfig.value.asset_types[0]);
 const dialog = ref(null);
 
+const PURCHASE_FIELDS = ['purchase_price', 'purchased_on', 'down_payment', 'closing_costs', 'improvements', 'land_percent', 'placed_in_service_on', 'vacancy_rate'];
+const blankPurchase = () => Object.fromEntries(PURCHASE_FIELDS.map((field) => [field, null]));
+const isRealEstate = computed(() => (props.flotilla?.kind ?? props.kind) === 'real_estate');
+const landPercent = computed(() => lists.value.real_estate?.land_percent);
+// Shown open when anything in it is filled in.
+const showPurchase = ref(false);
+
 const form = useForm(() => ({
     kind: props.kind,
     name: '',
     armada_id: null,
     notes: '',
+    ...blankPurchase(),
     asset: { balance: 0, annual_rate: 0, monthly_contribution: 0 },
     loan: { type: 'mortgage', balance: 0, annual_rate: 0, monthly_contribution: 0, escrow: 0, credit_limit: null, closed_on: null, first_payment_on: null, amount: null, term_months: null },
 }));
@@ -50,6 +62,8 @@ watch(() => props.open, (open) => {
         form.name = props.flotilla.name;
         form.armada_id = props.flotilla.armada_id;
         form.notes = props.flotilla.notes ?? '';
+        PURCHASE_FIELDS.forEach((field) => { form[field] = props.flotilla[field] ?? null; });
+        showPurchase.value = PURCHASE_FIELDS.some((field) => props.flotilla[field] !== null && props.flotilla[field] !== undefined);
 
         return;
     }
@@ -62,6 +76,7 @@ watch(() => props.open, (open) => {
     form.loan.type = kindConfig.value.loan_types[0];
     form.loan.annual_rate = types.value[form.loan.type].rate;
     hasLoan.value = false;
+    showPurchase.value = false;
 }, { immediate: true });
 
 const hasEscrow = computed(() => Boolean(types.value[form.loan.type]?.has_escrow));
@@ -76,7 +91,7 @@ const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
     if (props.flotilla) {
-        form.transform((data) => ({ name: data.name, armada_id: data.armada_id, notes: data.notes }))
+        form.transform((data) => ({ name: data.name, armada_id: data.armada_id, notes: data.notes, ...Object.fromEntries(PURCHASE_FIELDS.map((field) => [field, data[field] === '' ? null : data[field]])) }))
             .patch(`/finance/flotillas/${props.flotilla.id}`, options);
 
         return;
@@ -139,6 +154,49 @@ const save = () => {
                     <LoanRecordFields v-if="types[form.loan.type]?.has_loan_records" :loan="form.loan" :errors="form.errors" prefix="loan." />
                 </template>
             </template>
+
+            <div v-if="isRealEstate" class="rounded-xl border border-fin-grey-200">
+                <button type="button" class="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-fin-charcoal" :aria-expanded="showPurchase" @click="showPurchase = !showPurchase">
+                    <span>
+                        How it was bought
+                        <span class="block text-xs font-normal text-fin-grey-500">Optional. The Real Estate Projector measures returns on the cash put in, and depreciates the building, from these.</span>
+                    </span>
+                    <span aria-hidden="true">{{ showPurchase ? '−' : '+' }}</span>
+                </button>
+
+                <div v-if="showPurchase" class="flex flex-col gap-4 border-t border-fin-grey-200 px-4 py-4">
+                    <div class="grid gap-4 sm:grid-cols-2">
+                        <Field label="Purchase price" prefix="$" :error="form.errors.purchase_price">
+                            <input v-model.number="form.purchase_price" type="number" min="0" step="0.01">
+                        </Field>
+                        <Field label="Bought on" :error="form.errors.purchased_on">
+                            <input v-model="form.purchased_on" type="date">
+                        </Field>
+                    </div>
+                    <div class="grid gap-4 sm:grid-cols-3">
+                        <Field label="Down payment" prefix="$" hint="Blank: the price less what was borrowed." :error="form.errors.down_payment">
+                            <input v-model.number="form.down_payment" type="number" min="0" step="0.01">
+                        </Field>
+                        <Field label="Closing costs" prefix="$" :error="form.errors.closing_costs">
+                            <input v-model.number="form.closing_costs" type="number" min="0" step="0.01">
+                        </Field>
+                        <Field label="Improvements" prefix="$" hint="Made before it was rented." :error="form.errors.improvements">
+                            <input v-model.number="form.improvements" type="number" min="0" step="0.01">
+                        </Field>
+                    </div>
+                    <div class="grid gap-4 sm:grid-cols-3">
+                        <Field label="Land" suffix="% of price" :hint="`Never depreciated. Blank: ${landPercent}%.`" :error="form.errors.land_percent">
+                            <input v-model.number="form.land_percent" type="number" min="0" max="100" step="0.1" :placeholder="String(landPercent)">
+                        </Field>
+                        <Field label="First rented" hint="Depreciation starts. Blank: when bought." :error="form.errors.placed_in_service_on">
+                            <input v-model="form.placed_in_service_on" type="date">
+                        </Field>
+                        <Field label="Vacancy" suffix="% of rent" hint="Rent lost between tenants." :error="form.errors.vacancy_rate">
+                            <input v-model.number="form.vacancy_rate" type="number" min="0" max="100" step="0.1" placeholder="0">
+                        </Field>
+                    </div>
+                </div>
+            </div>
 
             <Field v-if="armadas.length" label="Armada" hint="Everything in it sails here." :error="form.errors.armada_id">
                 <select v-model="form.armada_id">

@@ -139,6 +139,41 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Rental real estate
+    |--------------------------------------------------------------------------
+    |
+    | What the Real Estate Projector assumes about a rental (a real estate
+    | flotilla with income).
+    |
+    | `land_percent` is the share of the price taken to be land, which is
+    | never depreciated, when a flotilla records none. `depreciation_years`
+    | is the recovery period for residential rental property (27.5 years,
+    | straight line, mid-month convention).
+    |
+    | `passive_loss` is the special allowance for actively managed rentals
+    | (IRC §469(i)): up to `allowance` of a rental loss a year comes off other
+    | income, less `phase_out_rate` of modified AGI over `phase_out_from`
+    | (gone by $150,000). A loss not allowed is suspended and carried forward against later
+    | rental income. Not indexed to inflation, by law.
+    |
+    | `maintenance_percent` is what upkeep is offered at, a year, as a share
+    | of the property's value — the usual 1% rule.
+    |
+    */
+
+    'real_estate' => [
+        'land_percent' => 20,
+        'depreciation_years' => 27.5,
+        'passive_loss' => [
+            'allowance' => 25000,
+            'phase_out_from' => 100000,
+            'phase_out_rate' => 50,
+        ],
+        'maintenance_percent' => 1,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Paycheck lines
     |--------------------------------------------------------------------------
     |

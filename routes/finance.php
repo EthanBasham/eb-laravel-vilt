@@ -152,7 +152,7 @@ Route::put('/glance/settings', [GlanceSettingsController::class, 'update'])->nam
 // Which dollars every projector shows: one choice, kept on the profile.
 Route::put('/projectors/dollars', [ProjectorController::class, 'updateDollars'])->name('projectors.dollars');
 Route::get('/projectors/{tool}/export.csv', [ProjectorController::class, 'export'])->whereIn('tool', array_keys(config('finance.account_projectors')))->name('projectors.export');
-Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', 'social-security', ...array_keys(config('finance.account_projectors'))])->name('projectors');
+Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereIn('tool', ['portfolio', 'real-estate', 'social-security', ...array_keys(config('finance.account_projectors'))])->name('projectors');
 // The Social Security projector's saved past earnings, a person's whole
 // record at a time, and its projected benefits sent to the Strategizer.
 Route::put('/projectors/social-security/earnings', [SocialSecurityProjectorController::class, 'updateEarnings'])->name('projectors.social-security.earnings');

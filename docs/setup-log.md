@@ -6266,3 +6266,20 @@ Replaces the storage described in the entry above.
   the projections already did.
 - Data: created the owner's "Preaching" bucket (account and armada of the jobs) and moved the twelve
   one-time "Preaching at …" incomes into it via `Flow::gather()`.
+
+## 2026-12-18 — Real Estate Projector; flotilla purchase details; upkeep as a share of value
+
+- New Projectors tab `real-estate` (shown only with a real estate flotilla): `RealEstateProjectorBoard`
+  gathers the flotilla's value, loans, rents, costs and escrow from the fleet; `RentalProjection` (pure
+  arithmetic, unit-tested with plain arrays) amortizes, appreciates, depreciates (27.5 yrs, mid-month),
+  settles tax per calendar year (depreciation shelter, §469 $25k allowance phased out 100–150k,
+  suspended losses carried forward) and computes Net worth ROI (on equity), Cash flow rate and Total
+  ROI (on cash invested), plus milestones (equity marks, payoff, cash back, depreciation end, and the
+  year return on equity drops under a target — the hook for a future refi/1031 strategizer).
+  Page: `RealEstateProjector.vue` with annual/monthly tables and a new `StackedBarsChart.vue`.
+- Decisions: Static flows rise with inflation inside this tool only; the household marginal rate is
+  measured on every flow except the property's own; buy-and-hold only (no refis/sales) by request.
+- `fin_flotillas` gains purchase details (migration `add_purchase_details_to_fin_flotillas_table`),
+  edited in FlotillaForm's "How it was bought" and shown on the flotilla page with a "Project it" link.
+- `fin_flows.follows_value`: an expense as a yearly % of its asset's value (upkeep at 1%), offered in
+  FlowForm on property/real-estate pages. New `hoa` expense category.

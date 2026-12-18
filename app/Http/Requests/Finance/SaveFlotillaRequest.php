@@ -11,11 +11,21 @@ use App\Models\Finance\Armada;
  *
  * Launching one takes its asset too, and a loan against it if there is one:
  * the three are made together (Flotilla::launch()). An edit is only the
- * flotilla's own name, armada and notes — its holdings are edited as
- * holdings, from its page.
+ * flotilla's own name, armada, notes and purchase details — its holdings
+ * are edited as holdings, from its page.
+ *
+ * The purchase details (price, cash put in, land share, when it was rented,
+ * vacancy) are all optional; the Real Estate Projector reads them.
  */
 class SaveFlotillaRequest extends FinanceRequest
 {
+    /**
+     * How it was bought. Left out, as older callers do, each stays as it was.
+     *
+     * @var list<string>
+     */
+    public const PURCHASE_FIELDS = ['purchase_price', 'purchased_on', 'down_payment', 'closing_costs', 'improvements', 'land_percent', 'placed_in_service_on', 'vacancy_rate'];
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -31,6 +41,15 @@ class SaveFlotillaRequest extends FinanceRequest
             'name' => ['required', 'string', 'max:80'],
             'armada_id' => ['nullable', 'integer', $this->owned(Armada::class)],
             'notes' => ['nullable', 'string', 'max:2000'],
+
+            'purchase_price' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            'purchased_on' => ['nullable', 'date', 'before_or_equal:today'],
+            'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
+            'closing_costs' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'improvements' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
+            'land_percent' => ['nullable', 'numeric', 'between:0,100'],
+            'placed_in_service_on' => ['nullable', 'date', 'after_or_equal:purchased_on'],
+            'vacancy_rate' => ['nullable', 'numeric', 'between:0,100'],
 
             'asset' => [Rule::requiredIf($launching), Rule::prohibitedIf(! $launching), 'array'],
             'asset.type' => ['sometimes', 'string', Rule::in($kind['asset_types'] ?? [])],
@@ -69,6 +88,7 @@ class SaveFlotillaRequest extends FinanceRequest
             'name' => $this->validated('name'),
             'armada_id' => $this->validated('armada_id'),
             'notes' => $this->validated('notes'),
+            ...Arr::only($this->validated(), self::PURCHASE_FIELDS),
         ];
 
         if ($this->route('flotilla') === null) {

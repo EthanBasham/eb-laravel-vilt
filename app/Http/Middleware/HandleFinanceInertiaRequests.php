@@ -54,6 +54,7 @@ class HandleFinanceInertiaRequests extends Middleware
             'lists' => [
                 'holding_types' => config('finance.holding_types'),
                 'flotilla_kinds' => config('finance.flotilla_kinds'),
+                'real_estate' => config('finance.real_estate'),
                 'retirement_plans' => config('finance.retirement_plans'),
                 'retirement_tax_types' => config('finance.retirement_tax_types'),
                 'position_classes' => config('finance.position_classes'),

@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { IconArrowLeft, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconArrowLeft, IconChartLine, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from '../Components/Card.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
@@ -13,7 +13,7 @@ import HoldingForm from '../Components/HoldingForm.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
 import LoanRecordForm from '../Components/LoanRecordForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { money, moneyExact, moneySigned, percent } from '../lib/format';
+import { asDate, money, moneyExact, moneySigned, percent } from '../lib/format';
 
 /**
  * One flotilla: its asset, the loans against it, and what it earns and
@@ -42,6 +42,16 @@ const editFlow = (flow) => { flowForm.value = { open: true, flow, direction: flo
 const income = computed(() => props.flows.filter((flow) => flow.direction === 'income'));
 const expenses = computed(() => props.flows.filter((flow) => flow.direction === 'expense'));
 
+// How it was bought, as far as it is recorded: the Real Estate Projector reads it.
+const isRealEstate = computed(() => props.flotilla.kind === 'real_estate');
+const purchase = computed(() => [
+    { label: 'Bought for', value: props.flotilla.purchase_price === null ? null : money(props.flotilla.purchase_price), hint: props.flotilla.purchased_on ? asDate(props.flotilla.purchased_on) : null },
+    { label: 'Cash put in', value: props.flotilla.cash_invested === null ? null : money(props.flotilla.cash_invested), hint: 'Down payment, closing costs, improvements' },
+    { label: 'Land', value: props.flotilla.land_percent === null ? null : percent(props.flotilla.land_percent, 1), hint: 'of the price, never depreciated' },
+    { label: 'First rented', value: props.flotilla.placed_in_service_on ? asDate(props.flotilla.placed_in_service_on) : null, hint: 'Depreciation starts' },
+    { label: 'Vacancy', value: props.flotilla.vacancy_rate === null ? null : percent(props.flotilla.vacancy_rate, 1), hint: 'of rent' },
+].filter((item) => item.value !== null));
+
 const loanById = (id) => props.flotilla.loans.find((loan) => loan.id === id);
 
 // The loan being refinanced, or the one of its records being edited.
@@ -62,6 +72,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
     <FinShell :title="flotilla.name" :subtitle="[flotilla.kind_label, armadaName].filter(Boolean).join(' · ')">
         <template #actions>
             <Link href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
+            <Link v-if="isRealEstate" :href="`/finance/projectors/real-estate?flotilla=${flotilla.id}`" class="fin-btn fin-btn-quiet"><IconChartLine :size="16" /> Project it</Link>
             <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="removing = true"><IconTrash :size="16" /> Remove</button>
         </template>
@@ -79,6 +90,23 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
             </div>
 
             <p v-if="flotilla.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ flotilla.notes }}</p>
+
+            <Card v-if="isRealEstate" title="How it was bought" subtitle="What its returns are measured against, and what depreciation is figured on." flush>
+                <template #actions>
+                    <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> {{ purchase.length ? 'Edit' : 'Add' }}</button>
+                </template>
+
+                <p v-if="!purchase.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
+                    Not recorded. Add the price and the cash put in, and the Real Estate Projector can show depreciation and the return on your cash.
+                </p>
+                <dl v-else class="grid gap-x-6 gap-y-4 border-t border-fin-grey-200 px-5 py-4 sm:grid-cols-3 xl:grid-cols-5">
+                    <div v-for="item in purchase" :key="item.label">
+                        <dt class="text-xs text-fin-grey-500">{{ item.label }}</dt>
+                        <dd class="mt-0.5 font-medium text-fin-black">{{ item.value }}</dd>
+                        <dd v-if="item.hint" class="text-xs text-fin-grey-500">{{ item.hint }}</dd>
+                    </div>
+                </dl>
+            </Card>
 
             <Card title="What it is" subtitle="The property, a holding of its own in your fleet. What is borrowed against it is below." flush>
                 <template v-if="!flotilla.asset" #actions>
@@ -146,6 +174,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
         <!-- New income and costs hang off the property. -->
         <FlowForm
             :open="flowForm.open" :flow="flowForm.flow" :direction="flowForm.direction" :holding-id="flotilla.asset?.id ?? null"
+            :value-of="flotilla.asset ? { name: flotilla.asset.name, value: flotilla.asset.value, rate: flotilla.asset.expected_rate } : null"
             @close="flowForm.open = false"
         />
 
