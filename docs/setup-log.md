@@ -6286,3 +6286,9 @@ Replaces the storage described in the entry above.
 - Later the same day: depreciation wired into the tax estimates (Taxes page, outlooks, every
   `runRateAmounts`/`yearAmounts` caller) as another rental deduction, floored at the property's rent.
   One formula, `RentalProjection::depreciatedThrough()`, used by `Flotilla::depreciationIn()`.
+- Then: the passive loss allowance in the tax estimates too. `fin_profiles.rental_losses`
+  (active / professional / passive, set in Settings beside the self-employment tax) drives
+  `TaxCalculator::applyRentals()`: per-property deductions, losses netted against other rents, the
+  rest off other income up to the allowance, the remainder carried forward year to year in outlooks.
+  The Taxes page shows the loss taken and what carries into next year; the projector defaults to the
+  profile's treatment.

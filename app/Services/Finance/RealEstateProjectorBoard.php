@@ -59,7 +59,7 @@ class RealEstateProjectorBoard
         $holdings = $this->fleet->holdings($user);
         $flows = $this->fleet->flows($user);
         $flotillas = $this->fleet->flotillas($user, $holdings, $flows)->where('kind', 'real_estate')->filter(fn (Flotilla $flotilla): bool => $flotilla->asset !== null)->values();
-        $options = $this->options($input, $flotillas);
+        $options = $this->options($input, $flotillas, $profile);
 
         $base = [
             'options' => $options,
@@ -177,7 +177,7 @@ class RealEstateProjectorBoard
      * @param  Collection<int, Flotilla>  $flotillas
      * @return array<string, mixed>
      */
-    private function options(array $input, Collection $flotillas): array
+    private function options(array $input, Collection $flotillas, Profile $profile): array
     {
         $flotilla = (int) ($input['flotilla'] ?? 0);
         $blankable = fn (string $key, float $min, float $max): string|float => is_numeric($input[$key] ?? null) ? (float) min($max, max($min, (float) $input[$key])) : '';
@@ -191,7 +191,8 @@ class RealEstateProjectorBoard
             'inflation' => $blankable('inflation', 0, 20),
             'vacancy' => $blankable('vacancy', 0, 100),
             'marginal_rate' => $blankable('marginal_rate', 0, 70),
-            'losses' => in_array($input['losses'] ?? null, ['active', 'professional', 'passive'], true) ? $input['losses'] : 'active',
+            // The profile's treatment, as the Taxes page uses, unless the tool asks another.
+            'losses' => array_key_exists($input['losses'] ?? '', config('finance.real_estate.loss_treatments')) ? $input['losses'] : $profile->rental_losses,
             'roe_target' => $blankable('roe_target', 0, 50),
         ];
     }
@@ -260,13 +261,7 @@ class RealEstateProjectorBoard
      */
     private function allowances(string $losses, array $incomes): array
     {
-        $rule = config('finance.real_estate.passive_loss');
-
-        return array_map(fn (float $income): float => match ($losses) {
-            'professional' => PHP_FLOAT_MAX,
-            'passive' => 0.0,
-            default => max(0.0, $rule['allowance'] - $rule['phase_out_rate'] / 100 * max(0.0, $income - $rule['phase_out_from'])),
-        }, $incomes);
+        return array_map(fn (float $income): float => TaxCalculator::rentalLossAllowance($losses, $income), $incomes);
     }
 
     /**

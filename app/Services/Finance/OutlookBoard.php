@@ -482,6 +482,7 @@ class OutlookBoard
             'retirement_year' => $profile->retirement_year,
             'birth_year' => $profile->birth_year,
             'inflation_rate' => $inflationRate ?? $profile->inflation_rate,
+            'rental_losses' => $profile->rental_losses,
         ];
 
         $leaves = $this->fleet->flowLeaves($flows);
@@ -525,7 +526,7 @@ class OutlookBoard
                     }
                 }
 
-                return [...$rows[$flow->id], 'property_deductions' => $deductions];
+                return [...$rows[$flow->id], 'property_deductions' => $deductions, 'rental_losses' => $plan['rental_losses']];
             }
 
             return $rows[$flow->id];
@@ -866,17 +867,32 @@ class OutlookBoard
             }
         }
 
-        // The rent comes in less its property's expenses and interest; the
-        // part of it that rises with inflation loses its share of that.
-        foreach ($properties as $year => $byProperty) {
-            if (! isset($years[$year])) {
+        // The rent comes in less its property's expenses, interest and
+        // depreciation, and a loss comes off other income as far as the
+        // profile's treatment allows, the rest carried into the next year
+        // (TaxCalculator::applyRentals). The part of a rent that rises with
+        // inflation loses its share of what came off it.
+        $treatment = $rows->firstWhere('is_rental', true)['rental_losses'] ?? 'active';
+        $carried = 0.0;
+        ksort($years);
+
+        foreach (array_keys($years) as $year) {
+            $byProperty = $properties[$year] ?? [];
+
+            if ($byProperty === [] && $carried <= 0) {
                 continue;
             }
 
-            foreach ($byProperty as $property) {
-                foreach (TaxCalculator::rentalDeductions([$property]) as $taxation => $reduction) {
-                    $years[$year]['taxed'][$taxation] = max(0.0, $years[$year]['taxed'][$taxation] - $reduction);
+            $rentals = TaxCalculator::applyRentals($years[$year]['taxed'], $byProperty, $treatment, $carried);
+            $years[$year]['taxed'] = $rentals['amounts'];
+            $years[$year]['rental_loss'] = $rentals['loss'];
+            $years[$year]['suspended_losses'] = $rentals['suspended'];
+            $carried = $rentals['suspended'];
 
+            foreach ($rentals['by_property'] as $key => $reductions) {
+                $property = $byProperty[$key];
+
+                foreach ($reductions as $taxation => $reduction) {
                     if (isset($property['indexed'][$taxation]) && $property['taxed'][$taxation] > 0) {
                         $years[$year]['indexed_taxed'][$taxation] -= $reduction * $property['indexed'][$taxation] / $property['taxed'][$taxation];
                     }

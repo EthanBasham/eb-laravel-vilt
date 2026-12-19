@@ -101,8 +101,17 @@ const status = (row, group) => {
                                 <td class="px-5 py-2.5 text-right text-fin-grey-600">{{ moneySigned(income.shifted) }}</td>
                             </tr>
                             <tr v-if="income.rental_deductions" class="border-t border-fin-grey-100">
-                                <td class="px-5 py-2.5 text-fin-charcoal">Rental expenses <span class="block text-xs text-fin-grey-500">Each property's expenses, mortgage interest and depreciation, out of its rent above already — never more than its rent</span></td>
+                                <td class="px-5 py-2.5 text-fin-charcoal">Rental expenses <span class="block text-xs text-fin-grey-500">Each property's expenses, mortgage interest and depreciation, out of its rent above already, as far as its rent goes</span></td>
                                 <td class="px-5 py-2.5 text-right text-fin-grey-600">{{ money(income.rental_deductions) }}</td>
+                            </tr>
+                            <tr v-if="income.rental_loss || income.suspended_losses" class="border-t border-fin-grey-100">
+                                <td class="px-5 py-2.5 text-fin-charcoal">
+                                    Rental loss off other income
+                                    <span class="block text-xs text-fin-grey-500">
+                                        {{ income.rental_losses }}, as set in Settings<template v-if="income.suspended_losses"> · {{ money(income.suspended_losses) }} more carried into next year</template>
+                                    </span>
+                                </td>
+                                <td class="px-5 py-2.5 text-right text-fin-grey-600">{{ money(income.rental_loss) }}</td>
                             </tr>
                             <tr v-if="income.untaxed > 0" class="border-t border-fin-grey-100">
                                 <td class="px-5 py-2.5 text-fin-charcoal">Not taxed</td>

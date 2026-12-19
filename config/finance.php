@@ -156,6 +156,10 @@ return [
     | (gone by $150,000). A loss not allowed is suspended and carried forward against later
     | rental income. Not indexed to inflation, by law.
     |
+    | `loss_treatments` are the ways a rental loss can be treated, one per
+    | profile (fin_profiles.rental_losses): the special allowance, every
+    | loss for a real estate professional, or none for a passive investor.
+    |
     | `maintenance_percent` is what upkeep is offered at, a year, as a share
     | of the property's value — the usual 1% rule.
     |
@@ -170,6 +174,11 @@ return [
             'phase_out_rate' => 50,
         ],
         'maintenance_percent' => 1,
+        'loss_treatments' => [
+            'active' => ['label' => 'Actively managed', 'hint' => 'Up to $25,000 of a rental loss comes off other income, phased out between $100,000 and $150,000 of income. The rest is carried forward.'],
+            'professional' => ['label' => 'Real estate professional', 'hint' => 'Every rental loss comes off other income.'],
+            'passive' => ['label' => 'Passive investor', 'hint' => 'No rental loss comes off other income: each is carried forward against later rental income.'],
+        ],
     ],
 
     /*

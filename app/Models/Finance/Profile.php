@@ -20,7 +20,7 @@ use App\Models\User;
  * @property-read ?string $state_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'projector_dollars', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate', 'glance_account_ids', 'tax_payment_account_id'])]
+#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'projector_dollars', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'rental_losses', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate', 'glance_account_ids', 'tax_payment_account_id'])]
 class Profile extends OwnedModel
 {
     protected $table = 'fin_profiles';
@@ -40,6 +40,7 @@ class Profile extends OwnedModel
         'state_deduction' => 0,
         'local_deduction' => 0,
         'se_tax_rate' => 15.3,
+        'rental_losses' => 'active',
     ];
 
     /**
@@ -187,6 +188,7 @@ class Profile extends OwnedModel
             'qcd_limit' => $this->qcd_limit,
             'ltcg_brackets' => $this->ltcg_brackets,
             'se_tax_rate' => $this->se_tax_rate,
+            'rental_losses' => $this->rental_losses,
         ]);
     }
 }

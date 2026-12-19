@@ -292,7 +292,7 @@ class TaxCalculator
      */
     public function monthlyRunRateTax(Collection $flows, Profile $profile): float
     {
-        ['amounts' => $amounts, 'kinds' => $kinds] = self::runRateAmounts($flows);
+        ['amounts' => $amounts, 'kinds' => $kinds] = self::runRateAmounts($flows, rentalLosses: $profile->rental_losses);
 
         return $this->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds)['total'] / 12;
     }
@@ -303,8 +303,12 @@ class TaxCalculator
      * its before-tax deductions, and the kinds flowTaxFor() asks after.
      *
      * A rental's rent comes in less its property's expenses, mortgage
-     * interest and depreciation (rentalDeductions()); `rental_deductions`
-     * is how much that took off.
+     * interest and depreciation, and a loss comes off other income as far
+     * as the profile's treatment allows (applyRentals(); `$rentalLosses`
+     * names it, else the owner's profile is read). `rental_deductions` is
+     * how much came off rent, `rental_loss` how much off other income, and
+     * `suspended_losses` what is left to carry forward. A single year has
+     * nothing carried into it.
      *
      * Given a `$year`, the run rate is taken as that year's, and each
      * income's shifts (IncomeShift) move pay into or out of it; `shifted`
@@ -314,11 +318,11 @@ class TaxCalculator
      * actually brings in, one-time amounts included, use yearAmounts().
      *
      * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, rental_loss: float, suspended_losses: float, shifted: float}
      */
-    public static function runRateAmounts(Collection $flows, ?int $year = null): array
+    public static function runRateAmounts(Collection $flows, ?int $year = null, ?string $rentalLosses = null): array
     {
-        return self::amountsOf($flows, fn (Flow $flow): float => $flow->current_monthly_amount * 12, $year ?? now()->year, shiftsFor: $year);
+        return self::amountsOf($flows, fn (Flow $flow): float => $flow->current_monthly_amount * 12, $year ?? now()->year, shiftsFor: $year, rentalLosses: $rentalLosses);
     }
 
     /**
@@ -328,11 +332,24 @@ class TaxCalculator
      * Shifts into and out of the year are applied.
      *
      * @param  Collection<int, Flow>  $flows  Leaves, as Fleet::flowLeaves() gives them.
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, rental_loss: float, suspended_losses: float, shifted: float}
      */
-    public static function yearAmounts(Collection $flows, int $year, ?float $inflationRate = null): array
+    public static function yearAmounts(Collection $flows, int $year, ?float $inflationRate = null, ?string $rentalLosses = null): array
     {
-        return self::amountsOf($flows, fn (Flow $flow): float => $flow->landedInYear($year, $inflationRate), $year, shiftsFor: $year);
+        return self::amountsOf($flows, fn (Flow $flow): float => $flow->landedInYear($year, $inflationRate), $year, shiftsFor: $year, rentalLosses: $rentalLosses);
+    }
+
+    /**
+     * How the owner of these flows treats a rental loss
+     * (fin_profiles.rental_losses), for a caller that did not say.
+     *
+     * @param  Collection<int, Flow>  $flows
+     */
+    public static function rentalLossesOf(Collection $flows): string
+    {
+        $userId = $flows->first()?->user_id;
+
+        return ($userId ? Profile::query()->where('user_id', $userId)->value('rental_losses') : null) ?? 'active';
     }
 
     /**
@@ -341,9 +358,9 @@ class TaxCalculator
      *
      * @param  Collection<int, Flow>  $flows
      * @param  Closure(Flow): float  $gross
-     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, shifted: float}
+     * @return array{amounts: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, rental_deductions: float, rental_loss: float, suspended_losses: float, shifted: float}
      */
-    private static function amountsOf(Collection $flows, Closure $gross, int $year, ?int $shiftsFor): array
+    private static function amountsOf(Collection $flows, Closure $gross, int $year, ?int $shiftsFor, ?string $rentalLosses = null): array
     {
         $taxed = $flows->where('direction', 'income')->whereNotNull('taxation');
         $yearly = fn (Flow $flow): float => $gross($flow) * $flow->taxable_share;
@@ -378,12 +395,6 @@ class TaxCalculator
             }
         }
 
-        $reductions = self::rentalDeductions($properties);
-
-        foreach ($reductions as $taxation => $reduction) {
-            $amounts[$taxation] -= $reduction;
-        }
-
         $shifted = 0.0;
         $kinds = [...self::kindsOf($taxed, $yearly), ...$spouse];
 
@@ -401,7 +412,12 @@ class TaxCalculator
             }
         }
 
-        return ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => array_sum($reductions), 'shifted' => $shifted];
+        // Last, after the shifts: their floor at nothing would otherwise undo
+        // a loss, and the allowance phases out on the year's income as shifted.
+        $rentals = self::applyRentals($amounts, $properties, $properties === [] ? 'active' : ($rentalLosses ?? self::rentalLossesOf($taxed)));
+        $amounts = $rentals['amounts'];
+
+        return ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentals['deducted'], 'rental_loss' => $rentals['loss'], 'suspended_losses' => $rentals['suspended'], 'shifted' => $shifted];
     }
 
     /**
@@ -515,6 +531,104 @@ class TaxCalculator
         }
 
         return $reductions;
+    }
+
+    /**
+     * Sets rental properties against a year's taxed amounts, as a return
+     * treats a rental loss:
+     *
+     * 1. Each property's deductions (expenses, mortgage interest,
+     *    depreciation) come off its own rent, never past nothing
+     *    (rentalDeductions()).
+     * 2. What is left over — the properties' losses, plus `$carried`
+     *    suspended from earlier years — comes off the others' remaining
+     *    rent: passive losses against passive income first.
+     * 3. What is still left comes off other income up to the year's
+     *    allowance (rentalLossAllowance(), on the income left after steps
+     *    1 and 2), taken from income taxed `income_only`, which may go
+     *    below nothing as a loss does on a return.
+     * 4. The rest is suspended, for the next year to carry in.
+     *
+     * `by_property` is what came off each property's rent by treatment, for
+     * a caller that needs its share (OutlookBoard's inflation-indexed part);
+     * `deducted` its total; `loss` what came off other income.
+     *
+     * @param  array<string, float>  $amounts
+     * @param  array<string, array{taxed?: array<string, float>, deductions?: float}>  $properties
+     * @return array{amounts: array<string, float>, by_property: array<string, array<string, float>>, deducted: float, loss: float, suspended: float}
+     */
+    public static function applyRentals(array $amounts, array $properties, string $treatment, float $carried = 0.0): array
+    {
+        $byProperty = [];
+        $pool = $carried;
+        $left = [];
+
+        foreach ($properties as $key => $property) {
+            $rent = array_sum($property['taxed'] ?? []);
+            $reductions = self::rentalDeductions([$property]);
+            $byProperty[$key] = $reductions;
+
+            if ($rent <= 0) {
+                continue;
+            }
+
+            $pool += max(0.0, ($property['deductions'] ?? 0.0) - $rent);
+
+            foreach ($property['taxed'] as $taxation => $amount) {
+                $left[$key][$taxation] = $amount - ($reductions[$taxation] ?? 0.0);
+            }
+        }
+
+        // Losses against the rent the other properties have left.
+        $remaining = array_sum(array_map(array_sum(...), $left));
+        $netted = min($pool, $remaining);
+
+        if ($netted > 0) {
+            foreach ($left as $key => $taxations) {
+                foreach ($taxations as $taxation => $amount) {
+                    $byProperty[$key][$taxation] = ($byProperty[$key][$taxation] ?? 0.0) + $netted * $amount / $remaining;
+                }
+            }
+
+            $pool -= $netted;
+        }
+
+        $deducted = 0.0;
+
+        foreach ($byProperty as $reductions) {
+            foreach ($reductions as $taxation => $reduction) {
+                $amounts[$taxation] = max(0.0, ($amounts[$taxation] ?? 0.0) - $reduction);
+                $deducted += $reduction;
+            }
+        }
+
+        $loss = 0.0;
+
+        if ($pool > 0) {
+            $income = array_sum(array_diff_key($amounts, [self::PAYROLL_ONLY => true]));
+            $loss = min($pool, self::rentalLossAllowance($treatment, $income));
+            $amounts['income_only'] = ($amounts['income_only'] ?? 0.0) - $loss;
+        }
+
+        return ['amounts' => $amounts, 'by_property' => $byProperty, 'deducted' => $deducted, 'loss' => $loss, 'suspended' => $pool - $loss];
+    }
+
+    /**
+     * How much of a rental loss may come off other income in a year, by the
+     * profile's treatment (config finance.real_estate.loss_treatments): all
+     * of it for a real estate professional, none for a passive investor,
+     * and the special allowance for an actively managed rental, phased out
+     * on `$income` (modified AGI, roughly). Not indexed, by law.
+     */
+    public static function rentalLossAllowance(string $treatment, float $income): float
+    {
+        $rule = config('finance.real_estate.passive_loss');
+
+        return match ($treatment) {
+            'professional' => PHP_FLOAT_MAX,
+            'passive' => 0.0,
+            default => max(0.0, $rule['allowance'] - $rule['phase_out_rate'] / 100 * max(0.0, $income - $rule['phase_out_from'])),
+        };
     }
 
     /**

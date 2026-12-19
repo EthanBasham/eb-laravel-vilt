@@ -53,6 +53,9 @@ class SaveProfileRequest extends FinanceRequest
             // built-in one.
             'qcd_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
             'se_tax_rate' => ['sometimes', 'required', 'numeric', 'between:0,50'],
+            // How a rental loss comes off other income. Left out, as older
+            // callers do, it stays as it was.
+            'rental_losses' => ['sometimes', 'required', 'string', Rule::in(array_keys(config('finance.real_estate.loss_treatments')))],
             ...$this->bracketRules('ltcg_brackets'),
             'ltcg_brackets' => ['nullable', 'array', 'min:1', 'max:'.self::MAX_BRACKETS],
         ];

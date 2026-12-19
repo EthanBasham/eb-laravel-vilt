@@ -40,7 +40,11 @@ const form = useForm({
     qcd_limit: props.profile.qcd_limit,
     ltcg_brackets: props.profile.ltcg_brackets?.map((bracket) => ({ ...bracket })) ?? null,
     se_tax_rate: props.profile.se_tax_rate,
+    rental_losses: props.profile.rental_losses,
 });
+
+// How a rental loss comes off other income.
+const lossTreatments = computed(() => usePage().props.lists.real_estate.loss_treatments);
 
 // The server's [rate, ceiling] pairs as the { rate, up_to } rows the editor
 // and the profile use.
@@ -48,7 +52,7 @@ const asRows = (pairs) => pairs.map(([rate, upTo]) => ({ rate, up_to: upTo }));
 
 const TAX_FIELDS = ['state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets'];
 
-const FEDERAL_FIELDS = ['standard_deduction', 'qcd_limit', 'ltcg_brackets', 'se_tax_rate'];
+const FEDERAL_FIELDS = ['standard_deduction', 'qcd_limit', 'ltcg_brackets', 'se_tax_rate', 'rental_losses'];
 
 // The two tax cards on the right read as plain tables until Edit is pressed.
 const editingTax = ref(false);
@@ -316,6 +320,12 @@ const clear = () => {
                             <input v-model.number="form.se_tax_rate" type="number" min="0" max="50" step="0.01" required>
                         </Field>
 
+                        <Field label="Rental losses" :hint="lossTreatments[form.rental_losses]?.hint" :error="form.errors.rental_losses">
+                            <select v-model="form.rental_losses">
+                                <option v-for="(treatment, key) in lossTreatments" :key="key" :value="key">{{ treatment.label }}</option>
+                            </select>
+                        </Field>
+
                         <fieldset>
                             <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Long-term capital gains brackets</legend>
                             <div class="flex flex-col gap-4">
@@ -357,6 +367,13 @@ const clear = () => {
                             <div class="flex items-baseline justify-between gap-4 border-b border-fin-grey-100 px-5 py-2">
                                 <dt class="font-medium text-fin-black">Self-employment tax</dt>
                                 <dd class="text-right text-fin-charcoal">{{ profile.se_tax_rate }}%</dd>
+                            </div>
+                            <div class="flex items-baseline justify-between gap-4 border-b border-fin-grey-100 px-5 py-2">
+                                <dt class="font-medium text-fin-black">Rental losses</dt>
+                                <dd class="max-w-xs text-right text-fin-charcoal">
+                                    {{ lossTreatments[profile.rental_losses]?.label }}
+                                    <span class="block text-xs text-fin-grey-500">{{ lossTreatments[profile.rental_losses]?.hint }}</span>
+                                </dd>
                             </div>
                             <div class="flex items-baseline justify-between gap-4 px-5 py-2">
                                 <dt class="font-medium text-fin-black">FICA on W-2 wages</dt>

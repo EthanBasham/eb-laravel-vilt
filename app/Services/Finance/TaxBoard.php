@@ -48,7 +48,7 @@ class TaxBoard
         $incomes = $flows->where('direction', 'income');
 
         [
-            'amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted,
+            'amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'rental_loss' => $rentalLoss, 'suspended_losses' => $suspendedLosses, 'shifted' => $shifted,
             'estimate' => $estimate, 'estimated' => $estimated, 'withheld' => $withheld, 'payments' => $payments,
         ] = $this->standing($user, $flows, $profile);
 
@@ -90,11 +90,16 @@ class TaxBoard
                     ->map(fn (float $amount, string $taxation): array => ['label' => $taxations[$taxation]['label'] ?? $taxation, 'amount' => round($amount, 2)])
                     ->filter(fn (array $row): bool => $row['amount'] > 0)->values(),
                 // Incomes with no tax treatment, and the untaxed part of the rest.
-                'untaxed' => round($gross - array_sum(collect($amounts)->except(TaxCalculator::PAYROLL_ONLY)->all()) - $beforeTax - $rentalDeductions + $shifted, 2),
+                'untaxed' => round($gross - array_sum(collect($amounts)->except(TaxCalculator::PAYROLL_ONLY)->all()) - $beforeTax - $rentalDeductions - $rentalLoss + $shifted, 2),
                 // Taxed pay moved in from other years, less what moved out.
                 'shifted' => round($shifted, 2),
                 // A rental's expenses and mortgage interest, off its rent.
                 'rental_deductions' => round($rentalDeductions, 2),
+                // A rental loss off other income, as the profile's treatment
+                // allows, and what is left to carry into next year.
+                'rental_loss' => round($rentalLoss, 2),
+                'suspended_losses' => round($suspendedLosses, 2),
+                'rental_losses' => config("finance.real_estate.loss_treatments.{$profile->rental_losses}.label"),
                 'before_tax_deductions' => round($beforeTax, 2),
                 // Half the self-employment tax, off income before the deduction.
                 'se_deduction' => round($estimate['se_deduction'], 2),
@@ -168,20 +173,22 @@ class TaxBoard
      * paychecks withhold, and the payments recorded this year and last.
      *
      * @param  Collection<int, Flow>  $flows
-     * @return array{amounts: array<string, float>, kinds: array<string, mixed>, rental_deductions: float, shifted: float, estimate: array<string, float>, estimated: array{federal: float, payroll: float, state_local: float}, withheld: array{federal: float, payroll: float, state_local: float}, payments: Collection<int, TaxPayment>}
+     * @return array{amounts: array<string, float>, kinds: array<string, mixed>, rental_deductions: float, rental_loss: float, suspended_losses: float, shifted: float, estimate: array<string, float>, estimated: array{federal: float, payroll: float, state_local: float}, withheld: array{federal: float, payroll: float, state_local: float}, payments: Collection<int, TaxPayment>}
      */
     private function standing(User $user, Collection $flows, Profile $profile): array
     {
         $incomes = $flows->where('direction', 'income');
         $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
 
-        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'shifted' => $shifted] = TaxCalculator::yearAmounts($this->fleet->flowLeaves($flows), now()->year, $profile->inflation_rate);
+        ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'rental_loss' => $rentalLoss, 'suspended_losses' => $suspendedLosses, 'shifted' => $shifted] = TaxCalculator::yearAmounts($this->fleet->flowLeaves($flows), now()->year, $profile->inflation_rate, $profile->rental_losses);
         $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
 
         return [
             'amounts' => $amounts,
             'kinds' => $kinds,
             'rental_deductions' => $rentalDeductions,
+            'rental_loss' => $rentalLoss,
+            'suspended_losses' => $suspendedLosses,
             'shifted' => $shifted,
             'estimate' => $estimate,
             'estimated' => [
