@@ -89,87 +89,18 @@ class RentalProjection
      */
     private function months(array $plan): array
     {
-        $value = $plan['value'];
-        $monthlyGrowth = (1 + $plan['appreciation'] / 100) ** (1 / 12);
-        $loans = $plan['loans'];
-        $rows = [];
+        $unit = new RentalUnit(
+            value: $plan['value'],
+            appreciation: $plan['appreciation'],
+            loans: $plan['loans'],
+            rent: $plan['rent'],
+            vacancy: $plan['vacancy'],
+            costs: $plan['costs'],
+            valuePercents: $plan['value_percents'] ?? [],
+            depreciation: $plan['depreciation'] ?? null,
+        );
 
-        for ($index = 0; $index < $plan['months']; $index++) {
-            $month = $plan['start']->addMonths($index);
-            $openingValue = $value;
-            $openingDebt = (float) array_sum(array_column($loans, 'balance'));
-            $value *= $monthlyGrowth;
-
-            $payment = $interest = $deductibleInterest = 0.0;
-
-            foreach ($loans as $key => $loan) {
-                if ($loan['balance'] <= 0) {
-                    continue;
-                }
-
-                $charged = $loan['balance'] * $loan['rate'] / 100 / 12;
-                $paid = min($loan['payment'], $loan['balance'] + $charged);
-                $loans[$key]['balance'] = max(0.0, $loan['balance'] + $charged - $paid);
-                $payment += $paid;
-                $interest += $charged;
-                $deductibleInterest += $charged * ($loan['rental_share'] ?? 1.0);
-            }
-
-            $debt = (float) array_sum(array_column($loans, 'balance'));
-            $rentGross = $plan['rent'][$index] ?? 0.0;
-            $vacancy = $rentGross * $plan['vacancy'] / 100;
-            $costs = [];
-
-            foreach (['taxes_insurance', 'hoa', 'management', 'maintenance', 'other_costs'] as $kind) {
-                $costs[$kind] = ($plan['costs'][$kind][$index] ?? 0.0) + $openingValue * ($plan['value_percents'][$kind] ?? 0.0) / 100 / 12;
-            }
-
-            $operating = array_sum($costs);
-            $rent = $rentGross - $vacancy;
-            $depreciation = $this->depreciationIn($month, $plan['depreciation'] ?? null);
-
-            $rows[] = [
-                'year' => $month->year,
-                'month' => $month->format('Y-m'),
-                'rent_gross' => $rentGross,
-                'vacancy' => $vacancy,
-                'rent' => $rent,
-                ...$costs,
-                'operating' => $operating,
-                'noi' => $rent - $operating,
-                'payment' => $payment,
-                'interest' => $interest,
-                'deductible_interest' => $deductibleInterest,
-                'principal' => $openingDebt - $debt,
-                'cash_flow' => $rent - $operating - $payment,
-                'appreciation' => $value - $openingValue,
-                'equity_gain' => $openingDebt - $debt + $value - $openingValue,
-                'depreciation' => $depreciation,
-                'value' => $value,
-                'balance' => $debt,
-                'equity' => $value - $debt,
-                'opening_equity' => $openingValue - $openingDebt,
-            ];
-        }
-
-        return $rows;
-    }
-
-    /**
-     * Straight line over the recovery period from the month it was placed in
-     * service, half a month in that first month (the mid-month convention),
-     * and never more than the basis in all.
-     *
-     * @param  array{basis: float, from: CarbonImmutable, years: float}|null  $schedule
-     */
-    private function depreciationIn(CarbonImmutable $month, ?array $schedule): float
-    {
-        if ($schedule === null) {
-            return 0.0;
-        }
-
-        return self::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month)
-            - self::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month->subMonth());
+        return array_map(fn (int $index): array => $unit->step($plan['start']->addMonths($index), $index), range(0, $plan['months'] - 1));
     }
 
     /**
@@ -185,7 +116,8 @@ class RentalProjection
             return 0.0;
         }
 
-        $elapsed = (int) $from->copy()->startOfMonth()->diffInMonths($month->copy()->startOfMonth(), false);
+        // Whole months between the two, by the calendar: cheap, since it is asked for every rental every month.
+        $elapsed = ($month->year * 12 + $month->month) - ($from->year * 12 + $from->month);
 
         if ($elapsed < 0) {
             return 0.0;
@@ -195,15 +127,8 @@ class RentalProjection
     }
 
     /**
-     * Works out each year's tax and shares it over the year's months.
-     *
-     * Depreciation first shelters what the rent would be taxed on. A loss —
-     * from depreciation beyond that, or from costs beyond the rent — comes
-     * off other income up to the year's allowance, this year's first, and
-     * what is left is suspended, to be used against later rental income or
-     * a later year's allowance. The savings are split by what made them:
-     * depreciation that sheltered rent or was deducted this year, and the
-     * rest of the losses used.
+     * Works out each year's tax (taxYear) and shares it over the year's
+     * months, carrying suspended losses from year to year.
      *
      * @param  list<array<string, mixed>>  $rows
      * @param  array<string, mixed>  $plan
@@ -215,36 +140,14 @@ class RentalProjection
         $lastAllowance = end($plan['allowances']) ?: 0.0;
 
         foreach (collect($rows)->groupBy('year') as $year => $months) {
-            $rate = ($plan['marginal_rates'][$year] ?? $lastRate) / 100;
-            $allowance = $plan['allowances'][$year] ?? $lastAllowance;
-            $beforeDepreciation = (float) $months->sum('noi') - (float) $months->sum('deductible_interest');
-            $depreciation = (float) $months->sum('depreciation');
-            $net = $beforeDepreciation - $depreciation;
-            $sheltered = min($depreciation, max(0.0, $beforeDepreciation));
-            $depreciationShare = 0.0;
-
-            if ($net >= 0) {
-                $used = min($suspended, $net);
-                $suspended -= $used;
-                $lossesUsed = $used;
-            } else {
-                $loss = -$net;
-                $deducted = min($loss + $suspended, $allowance);
-                $ofThisYear = min($loss, $deducted);
-                // The part of this year's loss that is depreciation beyond the rent.
-                $depreciationShare = $ofThisYear * ($depreciation - $sheltered) / $loss;
-                $suspended = $loss + $suspended - $deducted;
-                $lossesUsed = $deducted - $depreciationShare;
-            }
-
-            $taxes = [
-                'depreciation_savings' => $rate * ($sheltered + $depreciationShare),
-                'loss_savings' => $rate * $lossesUsed,
-                'rental_tax' => $rate * max(0.0, $beforeDepreciation),
-                'marginal_rate' => $rate * 100,
-                'suspended_losses' => $suspended,
-            ];
-            $taxes['tax_effect'] = $taxes['depreciation_savings'] + $taxes['loss_savings'] - $taxes['rental_tax'];
+            $taxes = self::taxYear(
+                beforeDepreciation: (float) $months->sum('noi') - (float) $months->sum('deductible_interest'),
+                depreciation: (float) $months->sum('depreciation'),
+                suspended: $suspended,
+                rate: $plan['marginal_rates'][$year] ?? $lastRate,
+                allowance: $plan['allowances'][$year] ?? $lastAllowance,
+            );
+            $suspended = $taxes['suspended_losses'];
             $count = $months->count();
 
             foreach ($rows as $index => $row) {
@@ -262,6 +165,54 @@ class RentalProjection
                 $rows[$index]['net_worth_gain'] = $row['equity_gain'] + $rows[$index]['after_tax_cash_flow'];
             }
         }
+    }
+
+    /**
+     * One tax year of rentals, however many: what the year's net rental
+     * income (rent less costs and deductible interest, `$beforeDepreciation`)
+     * and its depreciation come to in tax at `$rate` (a percentage), with
+     * `$suspended` losses carried in and `$allowance` of a loss allowed off
+     * other income. Returns the savings split by what made them, the tax on
+     * the rent, their net (`tax_effect`, positive = saved) and the losses
+     * suspended after it.
+     *
+     * Depreciation first shelters what the rent would be taxed on. A loss
+     * comes off other income up to the allowance, carried-in losses after
+     * this year's; what is left stays suspended. Net income uses up
+     * suspended losses first.
+     *
+     * @return array{depreciation_savings: float, loss_savings: float, rental_tax: float, tax_effect: float, marginal_rate: float, suspended_losses: float}
+     */
+    public static function taxYear(float $beforeDepreciation, float $depreciation, float $suspended, float $rate, float $allowance): array
+    {
+        $rate /= 100;
+        $net = $beforeDepreciation - $depreciation;
+        $sheltered = min($depreciation, max(0.0, $beforeDepreciation));
+        $depreciationShare = 0.0;
+
+        if ($net >= 0) {
+            $used = min($suspended, $net);
+            $suspended -= $used;
+            $lossesUsed = $used;
+        } else {
+            $loss = -$net;
+            $deducted = min($loss + $suspended, $allowance);
+            $ofThisYear = min($loss, $deducted);
+            // The part of this year's loss that is depreciation beyond the rent.
+            $depreciationShare = $ofThisYear * ($depreciation - $sheltered) / $loss;
+            $suspended = $loss + $suspended - $deducted;
+            $lossesUsed = $deducted - $depreciationShare;
+        }
+
+        $taxes = [
+            'depreciation_savings' => $rate * ($sheltered + $depreciationShare),
+            'loss_savings' => $rate * $lossesUsed,
+            'rental_tax' => $rate * max(0.0, $beforeDepreciation),
+            'marginal_rate' => $rate * 100,
+            'suspended_losses' => $suspended,
+        ];
+
+        return [...$taxes, 'tax_effect' => $taxes['depreciation_savings'] + $taxes['loss_savings'] - $taxes['rental_tax']];
     }
 
     /**

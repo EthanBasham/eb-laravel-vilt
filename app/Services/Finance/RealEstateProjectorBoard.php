@@ -19,12 +19,7 @@ use Carbon\CarbonImmutable;
  * details (Flotilla). The tool's own inputs change only how those are
  * carried forward; blank, each follows the fleet.
  *
- * Amounts are carried forward as entered where an amount has a yearly change
- * of its own (Fixed, or following inflation); a Static one — the default for
- * a new flow — is taken to rise with inflation here, since thirty years of
- * flat property tax would flatter any rental. Escrow rises with inflation as
- * everywhere. Upkeep entered as a share of the property's value follows the
- * projected value.
+ * How the fleet's rent and costs are carried forward is RentalInputs'.
  *
  * The marginal rate a rental's deductions save at is the household's, worked
  * out each year from the income projection (no outlook) as the tax on one
@@ -38,8 +33,7 @@ class RealEstateProjectorBoard
 
     public function __construct(
         private Fleet $fleet,
-        private OutlookBoard $outlooks,
-        private TaxCalculator $tax,
+        private RentalInputs $inputs,
         private RentalProjection $projection,
     ) {}
 
@@ -73,7 +67,7 @@ class RealEstateProjectorBoard
         }
 
         $asset = $flotilla->asset;
-        $isRental = $flotilla->flows->contains(fn (Flow $flow): bool => $flow->is_income);
+        $isRental = $this->inputs->isRental($flotilla);
         $start = CarbonImmutable::now()->startOfMonth()->addMonth();
         $months = (int) $options['years'] * 12;
         $inflation = $this->number($options['inflation']) ?? $profile->inflation_rate;
@@ -88,31 +82,19 @@ class RealEstateProjectorBoard
         $lastYear = $start->addMonths($months - 1)->year;
         // The rest of the household: what the property's deductions come off.
         $others = $flows->reject(fn (Flow $flow): bool => $flow->property_key === "flotilla-{$flotilla->id}");
-        ['marginal_rates' => $marginalRates, 'incomes' => $incomes] = $this->household($others, $profile, $start->year, $lastYear, $this->number($options['marginal_rate']));
-        $rent = $this->rentSeries($flotilla, $start, $months, $inflation, $assumptions['rent_growth']);
+        ['marginal_rates' => $marginalRates, 'incomes' => $incomes] = $this->inputs->household($others, $profile, $start->year, $lastYear, $this->number($options['marginal_rate']));
         $basis = $isRental ? $flotilla->depreciable_basis : null;
         $inService = $flotilla->in_service_on;
 
         $result = $this->projection->run([
             'start' => $start,
             'months' => $months,
-            'value' => $asset->value,
+            ...$this->inputs->forFlotilla($flotilla, $start, $months, $inflation, $assumptions['rent_growth'], $assumptions['vacancy']),
             'appreciation' => $assumptions['appreciation'],
-            'loans' => $flotilla->loans->filter(fn (Holding $loan): bool => $loan->value > 0)->map(fn (Holding $loan): array => [
-                'balance' => $loan->value,
-                'rate' => $loan->annual_rate,
-                'payment' => $loan->principal_and_interest,
-                'rental_share' => collect($loan->rentalShares())->last() ?? 1.0,
-            ])->values()->all(),
-            'rent' => $rent['total'],
             'vacancy' => $assumptions['vacancy'],
-            ...$this->costs($flotilla, $start, $months, $inflation, $rent['by_flow'], $assumptions['vacancy']),
-            'depreciation' => $basis !== null && $inService !== null
-                ? ['basis' => $basis, 'from' => CarbonImmutable::instance($inService), 'years' => (float) config('finance.real_estate.depreciation_years')]
-                : null,
             'cash_invested' => $flotilla->cash_invested,
             'marginal_rates' => $marginalRates,
-            'allowances' => $this->allowances($options['losses'], $incomes),
+            'allowances' => $this->inputs->allowances($options['losses'], $incomes),
             'deflators' => ($input['dollars'] ?? null) === 'today'
                 ? array_map(fn (int $index): float => (1 + $inflation / 100) ** (($index + 1) / 12), range(0, $months - 1))
                 : null,
@@ -200,148 +182,6 @@ class RealEstateProjectorBoard
     private function number(mixed $value): ?float
     {
         return is_numeric($value) ? (float) $value : null;
-    }
-
-    /**
-     * The household's marginal rate each year (a percentage), and its
-     * income, which the passive loss allowance phases out on (modified AGI,
-     * roughly), from every flow but the property's own. A rate given is
-     * used every year.
-     *
-     * @param  Collection<int, Flow>  $flows
-     * @return array{marginal_rates: array<int, float>, incomes: array<int, float>}
-     */
-    private function household(Collection $flows, Profile $profile, int $firstYear, int $lastYear, ?float $givenRate): array
-    {
-        $years = $this->outlooks->yearly($this->outlooks->rows($flows, collect(), $profile));
-        $taxOn = $this->tax->flowTaxFor($profile);
-        $inflation = 1 + $profile->inflation_rate / 100;
-        $rates = [];
-        $incomes = [];
-        $last = null;
-
-        for ($year = $firstYear; $year <= $lastYear; $year++) {
-            $plan = $years[$year] ?? $last;
-            $last = $plan;
-
-            if ($plan === null) {
-                $rates[$year] = $givenRate ?? 0.0;
-                $incomes[$year] = 0.0;
-
-                continue;
-            }
-
-            $taxed = $plan['taxed'];
-            $incomes[$year] = (float) array_sum(array_diff_key($taxed, [TaxCalculator::PAYROLL_ONLY => true]));
-
-            if ($givenRate !== null) {
-                $rates[$year] = $givenRate;
-
-                continue;
-            }
-
-            $index = $inflation ** ($year - now()->year);
-            $age = $plan['age'] + ($year - $plan['year']);
-            $before = $taxOn($taxed, $index, $age, $plan['kinds'])['total'];
-            $after = $taxOn([...$taxed, 'income_only' => ($taxed['income_only'] ?? 0.0) + 1000], $index, $age, $plan['kinds'])['total'];
-            $rates[$year] = round(($after - $before) / 10, 2);
-        }
-
-        return ['marginal_rates' => $rates, 'incomes' => $incomes];
-    }
-
-    /**
-     * How much of a rental loss can come off other income each year: all of
-     * it for a real estate professional, none for a passive investor (it is
-     * carried forward), and the special allowance phased out by income for
-     * one who actively manages it.
-     *
-     * @param  array<int, float>  $incomes
-     * @return array<int, float>
-     */
-    private function allowances(string $losses, array $incomes): array
-    {
-        return array_map(fn (float $income): float => TaxCalculator::rentalLossAllowance($losses, $income), $incomes);
-    }
-
-    /**
-     * Each month's rent, in all and by income.
-     *
-     * @return array{total: list<float>, by_flow: array<int, list<float>>}
-     */
-    private function rentSeries(Flotilla $flotilla, CarbonImmutable $start, int $months, float $inflation, ?float $growth): array
-    {
-        $byFlow = [];
-
-        foreach ($flotilla->flows->where('direction', 'income') as $flow) {
-            $byFlow[$flow->id] = array_map(fn (int $index): float => $this->monthly($flow, $start->addMonths($index), $inflation, $growth), range(0, $months - 1));
-        }
-
-        return [
-            'total' => array_map(fn (int $index): float => (float) array_sum(array_column($byFlow, $index)), range(0, $months - 1)),
-            'by_flow' => $byFlow,
-        ];
-    }
-
-    /**
-     * Each month's costs by kind, and the shares of the property's value
-     * that are upkeep (or anything else) a year.
-     *
-     * A cost that is a percentage of one of its rents follows that rent as
-     * projected, less vacancy: a manager is paid on rent collected.
-     *
-     * @param  array<int, list<float>>  $rentByFlow
-     * @return array{costs: array<string, list<float>>, value_percents: array<string, float>}
-     */
-    private function costs(Flotilla $flotilla, CarbonImmutable $start, int $months, float $inflation, array $rentByFlow, float $vacancy): array
-    {
-        $kinds = ['taxes' => 'taxes_insurance', 'insurance' => 'taxes_insurance', 'hoa' => 'hoa', 'management' => 'management', 'maintenance' => 'maintenance'];
-        $costs = array_fill_keys(['taxes_insurance', 'hoa', 'management', 'maintenance', 'other_costs'], array_fill(0, $months, 0.0));
-        $valuePercents = [];
-
-        foreach ($flotilla->flows->where('direction', 'expense') as $flow) {
-            $kind = $kinds[$flow->category] ?? 'other_costs';
-
-            if ($flow->is_value_share) {
-                $valuePercents[$kind] = ($valuePercents[$kind] ?? 0.0) + $flow->percent;
-
-                continue;
-            }
-
-            for ($index = 0; $index < $months; $index++) {
-                $costs[$kind][$index] += $flow->is_share && isset($rentByFlow[$flow->percent_of_id])
-                    ? $rentByFlow[$flow->percent_of_id][$index] * $flow->percent / 100 * (1 - $vacancy / 100)
-                    : $this->monthly($flow, $start->addMonths($index), $inflation, null);
-            }
-        }
-
-        // Escrow is property tax and insurance, paid with the loan.
-        foreach ($flotilla->loans as $loan) {
-            for ($index = 0; $index < $months; $index++) {
-                $costs['taxes_insurance'][$index] += $loan->escrowIn($start->addMonths($index), $inflation);
-            }
-        }
-
-        return ['costs' => $costs, 'value_percents' => $valuePercents];
-    }
-
-    /**
-     * What a flow comes to in a month. One with a yearly change of its own
-     * (Fixed) keeps it, unless `$growth` is given; anything Static, or
-     * following inflation, rises with `$inflation`. One-time, compound and
-     * share flows are as planned.
-     */
-    private function monthly(Flow $flow, CarbonImmutable $month, float $inflation, ?float $growth): float
-    {
-        $planned = $flow->plannedFor($month, $inflation);
-
-        if ($flow->frequency === 'once' || $flow->is_compound || $flow->is_share || $planned == 0) {
-            return $planned;
-        }
-
-        $rate = $growth ?? ($flow->growth_mode === 'fixed' ? $flow->annual_growth_rate : $inflation);
-
-        return $flow->monthly_amount * (1 + $rate / 100) ** max(0, $month->year - now()->year);
     }
 
     /**
