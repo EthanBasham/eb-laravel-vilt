@@ -77,3 +77,6 @@ Since 2026-12-18 fin_flows.follows_value makes an expense hung off an asset (hol
 
 ## Real estate flotillas record how they were bought
 fin_flotillas.purchase_price, purchased_on, down_payment, closing_costs, improvements, land_percent, placed_in_service_on, vacancy_rate (all nullable; SaveFlotillaRequest keeps any left out). Flotilla::cash_invested falls back to price − the loans' first LoanRecord amounts; depreciable_basis uses config finance.real_estate.land_percent when land_percent is null. GuestFleet scales the four money columns.
+
+## Real estate plan and strategies
+fin_real_estate_plans is one row per user (RealEstatePlan::for/saveFor; for() never writes): flotilla_ids null = every rental flotilla, [] = none; account_ids are top-level checking/cash/savings/brokerage holdings outside a flotilla (RealEstateStrategizerBoard::ACCOUNT_TYPES). Stale ids are tolerated on read (whereIn) and dropped by GuestFleet. fin_real_estate_strategies carry only decisions (financing, down_percent — null on cash, forced by SaveRealEstateStrategyRequest — and max_properties), held to config finance.real_estate_strategizer.max_strategies. A new money column on either must be scaled in GuestFleet::copyRealEstatePlan, and SampleFleet::clear must delete both.

@@ -1,10 +1,6 @@
 <?php
 
-use App\Models\Finance\Flow;
-use App\Models\Finance\Holding;
-use App\Models\User;
 use App\Services\Finance\Calculators;
-use App\Services\Finance\RealEstateAnalyzer;
 use App\Services\Finance\ToolInput;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
@@ -20,83 +16,6 @@ it('clamps a tool input into its range and defaults what it cannot read', functi
     ]);
 
     expect($numbers)->toBe(['high' => 100.0, 'low' => 0.0, 'text' => 10.0, 'missing' => 10.0]);
-});
-
-// Real estate
-
-/**
- * Bought outright, so every return measure is the same number and can be
- * read straight off the rent: $24,000 less $3,600 of costs on $200,000.
- */
-function cashPurchase(array $overrides = []): array
-{
-    return app(RealEstateAnalyzer::class)->analyze([
-        'name' => 'Test house', 'price' => 200000, 'down_pct' => 100, 'closing_pct' => 0,
-        'rent' => 2000, 'vacancy_pct' => 0, 'tax_annual' => 2400, 'insurance_annual' => 1200,
-        'maintenance_pct' => 0, 'management_pct' => 0, 'hoa_monthly' => 0,
-        'appreciation_pct' => 0, 'rent_growth_pct' => 0,
-        ...$overrides,
-    ], ['hold_years' => 1.0, 'selling_pct' => 0.0]);
-}
-
-it('screens a property bought for cash', function () {
-    $analysis = cashPurchase();
-
-    expect($analysis['noi'])->toEqual(20400)
-        ->and($analysis['cap_rate'])->toBe(10.2)
-        ->and($analysis['cash_on_cash'])->toBe(10.2)
-        ->and($analysis['irr'])->toBe(10.2)
-        ->and($analysis['monthly_cashflow'])->toEqual(1700)
-        ->and($analysis['dscr'])->toBeNull();
-});
-
-it('takes vacancy and management out of the rent collected', function () {
-    // 10% vacant leaves $21,600; 10% of that to the manager leaves $19,440.
-    expect(cashPurchase(['vacancy_pct' => 10, 'management_pct' => 10])['noi'])->toEqual(19440 - 3600);
-});
-
-it('services the debt out of operating income on a financed purchase', function () {
-    $analysis = cashPurchase(['down_pct' => 25, 'rate' => 6, 'term_years' => 30]);
-
-    // $150,000 at 6% over 30 years is $899.33 a month.
-    expect($analysis['payment'])->toBe(899.33)
-        ->and($analysis['cash_in'])->toEqual(50000)
-        ->and($analysis['dscr'])->toBe(1.89)
-        ->and($analysis['cap_rate'])->toBe(10.2);
-});
-
-it('solves an internal rate of return', function () {
-    $analyzer = app(RealEstateAnalyzer::class);
-
-    expect($analyzer->irr([-100.0, 110.0]))->toBe(10.0)
-        ->and($analyzer->irr([-100.0, -5.0]))->toBeNull();
-});
-
-it('opens the comparator on the rented-out real estate already in the fleet', function () {
-    $user = User::factory()->create();
-    $duplex = Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'name' => 'Maple St duplex', 'balance' => 400000]);
-    Holding::factory()->liability('mortgage')->create(['user_id' => $user->id, 'balance' => 300000, 'annual_rate' => 6.1, 'secured_by_id' => $duplex->id]);
-    Flow::factory()->income('rental')->create(['user_id' => $user->id, 'holding_id' => $duplex->id, 'amount' => 3000, 'frequency' => 'monthly']);
-
-    // Their own home: no rent, so nothing to screen.
-    Holding::factory()->ofType('real_estate')->create(['user_id' => $user->id, 'name' => 'Family home', 'balance' => 900000]);
-
-    $properties = app(RealEstateAnalyzer::class)->for($user, [])['properties'];
-    $first = $properties[0];
-
-    expect(collect($properties)->pluck('name'))->not->toContain('Family home');
-
-    expect($first['name'])->toBe('Maple St duplex')
-        ->and($first['inputs']['price'])->toBe(400000.0)
-        ->and($first['inputs']['down_pct'])->toBe(25.0)
-        ->and($first['inputs']['rate'])->toBe(6.1)
-        ->and($first['inputs']['rent'])->toBe(3000.0);
-});
-
-it('compares at most three properties', function () {
-    $properties = array_fill(0, 5, ['price' => 100000]);
-
-    expect(app(RealEstateAnalyzer::class)->for(User::factory()->create(), ['properties' => $properties])['properties'])->toHaveCount(3);
 });
 
 // Calculators

@@ -183,6 +183,63 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Real Estate Strategizer
+    |--------------------------------------------------------------------------
+    |
+    | `plan` is what a user's shared plan (fin_real_estate_plans) starts as:
+    | the property every strategy buys more of, the market, the loans on
+    | offer, and the cash put towards it. Every strategy is run on the same
+    | plan, so a comparison is of what each decides.
+    |
+    | `metrics` are what the strategies can be judged on, one at a time:
+    | net worth held, net worth if everything were sold at the end (after
+    | selling costs and the tax on the sale), and the yearly cash flow after
+    | tax by the end.
+    |
+    | `financing` is how a strategy pays for what it buys. `starters` are
+    | the strategies offered before any are built.
+    |
+    */
+
+    'real_estate_strategizer' => [
+        'plan' => [
+            'years' => 30,
+            'starting_cash' => 0,
+            'monthly_contribution' => 0,
+            'cash_yield' => 4,
+            'reserve_months' => 6,
+            'price' => 300000,
+            'monthly_rent' => 2400,
+            'property_tax' => 3600,
+            'insurance' => 1800,
+            'monthly_hoa' => 0,
+            'maintenance_percent' => 1,
+            'management_percent' => 8,
+            'vacancy_rate' => 5,
+            'closing_percent' => 3,
+            'mortgage_rate' => 7,
+            'term_years' => 30,
+            'selling_percent' => 6,
+            'metric' => 'net_worth',
+        ],
+        'metrics' => [
+            'net_worth' => ['label' => 'Net worth held', 'hint' => 'Equity in every property plus the cash set aside, kept.'],
+            'net_worth_sold' => ['label' => 'Net worth if sold', 'hint' => 'What would be left if everything were sold at the end: less selling costs and the tax on the sale.'],
+            'after_tax_cash_flow' => ['label' => 'Cash flow', 'hint' => 'What the properties bring in a year after every cost, loan payment and tax effect.'],
+        ],
+        'financing' => [
+            'cash' => ['label' => 'Cash', 'description' => 'Save until the whole price, the closing costs and the reserve are in hand.'],
+            'mortgage' => ['label' => 'Mortgage', 'description' => 'Buy as soon as the down payment, the closing costs and the reserve are in hand.'],
+        ],
+        'starters' => [
+            ['name' => 'Cash only', 'financing' => 'cash', 'down_percent' => null],
+            ['name' => '25% down', 'financing' => 'mortgage', 'down_percent' => 25],
+        ],
+        'max_strategies' => 6,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Paycheck lines
     |--------------------------------------------------------------------------
     |

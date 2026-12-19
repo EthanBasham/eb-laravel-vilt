@@ -68,6 +68,8 @@ class GuestFleet
             $this->copySocialSecurityStrategies($source, $guest);
             $this->copySocialSecurityEarnings($source, $guest);
             $this->copyWithdrawalStrategies($source, $guest, $outlooks);
+            $this->copyRealEstatePlan($source, $guest, $flotillas, $holdings);
+            $this->copyRealEstateStrategies($source, $guest);
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
             $this->copyMonteCarloRun($source, $guest);
@@ -485,6 +487,39 @@ class GuestFleet
                 'name' => $this->numbered('withdrawals', config("finance.withdrawal_strategies.{$row['kind']}.label") ?? 'Strategy'),
                 'spending_amount' => $this->money($row['spending_amount']),
             ]);
+        }
+    }
+
+    /**
+     * The Real Estate Strategizer's plan: its amounts scaled, its rentals and
+     * accounts pointed at the guest's copies. After the holdings and flotillas.
+     *
+     * @param  array<int, int>  $flotillas
+     * @param  array<int, int>  $holdings
+     */
+    private function copyRealEstatePlan(User $source, User $guest, array $flotillas, array $holdings): void
+    {
+        // A rental or account removed since the plan was saved is left out.
+        $ids = fn (?string $json, array $map): ?string => $json === null
+            ? null
+            : json_encode(array_values(array_filter(array_map(fn (mixed $id): ?int => $map[(int) $id] ?? null, (array) json_decode($json, true)))));
+
+        foreach ($this->rowsOf('fin_real_estate_plans', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_real_estate_plans', [
+                ...$row,
+                'user_id' => $guest->id,
+                'flotilla_ids' => $ids($row['flotilla_ids'], $flotillas),
+                'account_ids' => $ids($row['account_ids'], $holdings),
+                ...collect(['starting_cash', 'monthly_contribution', 'price', 'monthly_rent', 'property_tax', 'insurance', 'monthly_hoa'])
+                    ->mapWithKeys(fn (string $column): array => [$column => $this->money($row[$column])])->all(),
+            ]);
+        }
+    }
+
+    private function copyRealEstateStrategies(User $source, User $guest): void
+    {
+        foreach ($this->rowsOf('fin_real_estate_strategies', 'user_id', [$source->id]) as $row) {
+            $this->insert('fin_real_estate_strategies', [...$row, 'user_id' => $guest->id, 'name' => $this->numbered('real_estate', 'Strategy', always: true)]);
         }
     }
 

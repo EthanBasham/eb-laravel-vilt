@@ -40,7 +40,7 @@ const groups = [
     ],
     [
         { href: '/finance/projectors', label: 'Projectors', icon: IconTrendingUp },
-        { href: '/finance/real-estate', label: 'Real estate comparator', icon: IconBuildingEstate },
+        { href: '/finance/real-estate', label: 'Real estate strategizer', icon: IconBuildingEstate },
         { href: '/finance/retirement', label: 'Retirement strategizer', icon: IconBeach },
         { href: '/finance/taxes', label: 'Taxes', icon: IconReceiptTax },
         { href: '/finance/calculators', label: 'Calculators', icon: IconCalculator },

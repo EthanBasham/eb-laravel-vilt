@@ -6292,3 +6292,30 @@ Replaces the storage described in the entry above.
   rest off other income up to the allowance, the remainder carried forward year to year in outlooks.
   The Taxes page shows the loss taken and what carries into next year; the projector defaults to the
   profile's treatment.
+
+## 2026-12-18 — Real Estate Strategizer (phase 1 of 4), replacing the Real Estate Comparator
+
+- Planned as four phases: (1) engine, buying, comparison page; (2) cash-out refinances (recover the
+  investment / pull a down payment for another); (3) 1031 exchanges with the sale-tax machinery; (4)
+  stress runs (appreciation down, rates up). This entry is phase 1.
+- User's decisions: start from the fleet's rentals and chosen accounts, or a blank slate (both); one
+  shared "target property" for every strategy for now; judge strategies on a chosen measure — net
+  worth held, net worth if sold, or cash flow; the strategizer replaces the comparator at
+  `/finance/real-estate` (RealEstateAnalyzer, RealEstate.vue and their ToolMathTest cases removed).
+- Refactor first, guarded by RealEstateProjectorTest: `RentalUnit` is a rental's month (was
+  `RentalProjection::months()`), `RentalProjection::taxYear()` a tax year of rentals (was inline in
+  `settleTax()`), and `RentalInputs` reads the fleet for both tools (rent/cost series, loans,
+  depreciation, household marginal rate and MAGI — moved out of `RealEstateProjectorBoard` — plus a
+  new `sale_tax` closure: recapture as ordinary income capped at 25% federally, the rest as capital
+  gain, freed suspended losses off ordinary income).
+- `RealEstatePortfolio` (pure arithmetic, tested with plain arrays): a cash pot plus any number of
+  `RentalUnit`s, month by month; buys when the pot covers price/down + closing + a reserve of N months
+  of every rental's costs and payments (one purchase a month, earning from the next); rental tax
+  settled each December across the portfolio and paid from/into the pot, pot interest taxed; each
+  year's after-sale net worth.
+- Tables `fin_real_estate_plans` (one per user; `flotilla_ids` null = every rental) and
+  `fin_real_estate_strategies` (financing cash|mortgage, down %, max properties). Both copied by
+  GuestFleet (plan amounts scaled, ids remapped, stale ids dropped) and cleared by `SampleFleet::clear`.
+- `RentalProjection::depreciatedThrough()` now counts months as year×12+month rather than Carbon
+  `diffInMonths` — same result, and it took the page from 1.8s to 0.4s on the sample fleet.
+- No visual check in a browser: the cached headless Chromium needs `libnspr4`, which isn't installed.

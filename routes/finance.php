@@ -30,6 +30,7 @@ use App\Http\Controllers\Finance\PaycheckController;
 use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
+use App\Http\Controllers\Finance\RealEstateStrategyController;
 use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
@@ -158,7 +159,16 @@ Route::get('/projectors/{tool?}', [ProjectorController::class, 'index'])->whereI
 Route::put('/projectors/social-security/earnings', [SocialSecurityProjectorController::class, 'updateEarnings'])->name('projectors.social-security.earnings');
 Route::put('/projectors/social-security/benefits', [SocialSecurityProjectorController::class, 'applyBenefits'])->name('projectors.social-security.benefits');
 Route::redirect('/projector', '/finance/projectors');
+// The Real Estate Strategizer: ways of building a rental portfolio, run on
+// one shared plan and set side by side.
 Route::get('/real-estate', [RealEstateController::class, 'index'])->name('real-estate');
+Route::put('/real-estate/plan', [RealEstateController::class, 'updatePlan'])->name('real-estate.plan');
+Route::put('/real-estate/metric', [RealEstateController::class, 'updateMetric'])->name('real-estate.metric');
+Route::post('/real-estate/strategies', [RealEstateStrategyController::class, 'store'])->name('real-estate.strategies.store');
+Route::post('/real-estate/strategies/starters', [RealEstateStrategyController::class, 'storeStarters'])->name('real-estate.strategies.starters');
+Route::patch('/real-estate/strategies/{strategy}', [RealEstateStrategyController::class, 'update'])->name('real-estate.strategies.update');
+Route::post('/real-estate/strategies/{strategy}/duplicate', [RealEstateStrategyController::class, 'duplicate'])->name('real-estate.strategies.duplicate');
+Route::delete('/real-estate/strategies/{strategy}', [RealEstateStrategyController::class, 'destroy'])->name('real-estate.strategies.destroy');
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies
 // are saved rows.
 Route::get('/retirement/{tab?}', [RetirementController::class, 'index'])->whereIn('tab', ['conversions', 'social-security', 'withdrawals'])->name('retirement');

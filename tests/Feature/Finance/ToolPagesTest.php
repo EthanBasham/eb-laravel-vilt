@@ -21,7 +21,7 @@ dataset('pages', [
     'at a glance' => ['finance.glance.month', 'Glance', ['year' => 2026, 'month' => 10]],
     'household expenses' => ['finance.household', 'Household'],
     'projector' => ['finance.projectors', 'PortfolioProjector'],
-    'real estate' => ['finance.real-estate', 'RealEstate'],
+    'real estate' => ['finance.real-estate', 'RealEstateStrategizer'],
     'retirement' => ['finance.retirement', 'Retirement'],
     'calculators' => ['finance.calculators', 'Calculators'],
     'settings' => ['finance.settings', 'Settings'],
