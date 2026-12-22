@@ -6396,3 +6396,30 @@ Replaces the storage described in the entry above.
 - Not built yet: splitting a charge, cash entries, recording deposits to incomes, real transfer
   tracking. A Plaid account the bank stops listing is deleted with its transactions; approved
   ones keep their figure in fin_actuals.
+
+## 2026-12-21 — Local finance data is now production's
+
+At the owner's request, local became the truth for his finances. Production's user 1 was replaced
+with local user 1's `fin_*` rows.
+
+- **Deployed first.** `main` was 9 commits ahead of `origin/main`, with 5 migrations production
+  didn't have, so it was pushed and deployed before the copy. `feature/plaid` was not pushed,
+  and the Plaid tables were not copied.
+- **Script:** `~/backups/eb-laravel-vilt/copy-owner-finance-to-prod.sh`. It:
+  - checks that both schemas have the same `fin_*` tables and columns;
+  - backs up every production `fin_*` table, for all users, to `prod-fin-<stamp>/`;
+  - refuses if any of the owner's local ids belong to another user on production;
+  - in one transaction, deletes the owner's rows (children first), loads the local ones with
+    their ids, and moves each sequence past its max;
+  - then runs `guest:refresh` on the server.
+
+  It works out the table order and the owner filter from the foreign keys, so new tables are
+  picked up. `--dry-run` stops before writing.
+- **Overwritten:** production's 11 Roth conversion strategies, with their report entries, and
+  its 5 outlooks; local had none and 1. They're in `prod-fin-20261221-235639/`.
+- **The guest still copies user 1 on production, on the owner's decision.** That means the public
+  guest login shows his real finances, scaled ×1.5 with names replaced. Locally the guest copies
+  Sara (user 7). On production Sara is user 3; setting `GUEST_SOURCE_USER_ID=3` in production's
+  `.env` would switch it, at the cost of an empty WoT garage for the guest.
+- Verified: row counts for user 1 match local in all 28 tables; user 3 is untouched; the guest is
+  a copy of user 1; `/login` returns 200 with no errors logged.
