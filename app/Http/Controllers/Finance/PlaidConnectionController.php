@@ -35,6 +35,7 @@ class PlaidConnectionController extends Controller
     public function linkToken(Request $request, PlaidConnections $connections, ?PlaidItem $item = null): JsonResponse
     {
         abort_if($item !== null && ! $item->isOwnedBy($request->user()), 404);
+        abort_unless($connections->managesItems(), 403, 'Banks are connected on the main site, not here.');
 
         try {
             return response()->json(['link_token' => $connections->linkToken($request->user(), $item)]);
@@ -47,6 +48,8 @@ class PlaidConnectionController extends Controller
 
     public function store(ConnectBankRequest $request, PlaidConnections $connections): RedirectResponse
     {
+        abort_unless($connections->managesItems(), 403, 'Banks are connected on the main site, not here.');
+
         try {
             $item = $connections->connect($request->user(), $request->validated('public_token'));
         } catch (PlaidException $e) {
@@ -63,8 +66,10 @@ class PlaidConnectionController extends Controller
         abort_unless($item->isOwnedBy($request->user()), 404);
 
         if (! $connections->refresh($item)) {
+            $remedy = $connections->managesItems() ? 'press Reconnect' : 'reconnect it on the main site, then refresh here';
+
             return back(fallback: route('finance.connections'))->with('error', $item->needs_login
-                ? "{$item->institution_name} wants you to sign in again: press Reconnect."
+                ? "{$item->institution_name} wants you to sign in again: {$remedy}."
                 : "{$item->institution_name} could not be refreshed ({$item->error_code}). Try again later.");
         }
 

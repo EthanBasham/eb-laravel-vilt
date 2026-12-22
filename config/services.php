@@ -37,6 +37,14 @@ return [
         'env' => env('PLAID_ENV', 'sandbox'),
         'client_id' => env('PLAID_CLIENT_ID'),
         'secret' => env('PLAID_SECRET'),
+        /*
+         * Whether this install connects banks and ends connections at Plaid.
+         * One that doesn't shares another's (finance:plaid-import): it only
+         * reads them, and disconnecting a bank just forgets it here. Unset,
+         * only production manages real banks, since each one connected uses up
+         * an Item for good; any install manages the sandbox's test ones.
+         */
+        'manages_connections' => (bool) (env('PLAID_MANAGES_CONNECTIONS') ?? (env('PLAID_ENV', 'sandbox') === 'sandbox' || env('APP_ENV', 'production') === 'production')),
         'hosts' => [
             'sandbox' => 'https://sandbox.plaid.com',
             'production' => 'https://production.plaid.com',

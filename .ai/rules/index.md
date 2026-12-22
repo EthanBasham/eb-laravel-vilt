@@ -16,5 +16,6 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/Http/Controllers/Wot/GrindController.php, app/Services/Wargaming/FreeXpBoard.php, app/Models/WotTank*.php, resources/js/wot/Components/Module*.vue | .ai/rules/grinding.md |
 | resources/js/wot/** | .ai/rules/js-wot.md |
 | app/Models/Finance/*.php, app/Models/Finance/Conversion*.php, app/Models/Finance/Flow.php, app/Models/Finance/Holding.php, app/Models/Finance/Flotilla.php, app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php, app/Models/Finance/Profile.php, app/Models/Finance/{Flow,IncomeAdjustment}.php | .ai/rules/models-finance.md |
+| app/{Services/Finance/PlaidItemTransfer,Services/Finance/PlaidConnections,Http/Controllers/Finance/PlaidConnectionController,Console/Commands/Finance/{ExportPlaidItems,ImportPlaidItems}}.php | .ai/rules/plaid-connection-controller-console-commands-finance.md |
 | app/Http/Requests/Finance/** | .ai/rules/requests-finance.md |
 | tests/Feature/Wot/** | .ai/rules/wot.md |

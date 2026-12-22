@@ -34,6 +34,7 @@ class PlaidConnectionsBoard
         return [
             'is_configured' => filled(config('services.plaid.client_id')) && filled(config('services.plaid.secret')),
             'environment' => config('services.plaid.env'),
+            'manages_connections' => (bool) config('services.plaid.manages_connections'),
             'items' => $items->map(fn (PlaidItem $item): array => [
                 ...$item->props,
                 'accounts' => $item->accounts->map(fn (PlaidAccount $account): array => [

@@ -41,5 +41,7 @@
         -->
         <env name="WARGAMING_APPLICATION_ID" value="testing-application-id" force="true"/>
         <env name="WARGAMING_REALM" value="na" force="true"/>
+        <env name="PLAID_ENV" value="sandbox" force="true"/>
+        <env name="PLAID_MANAGES_CONNECTIONS" value="true" force="true"/>
     </php>
 </phpunit>

@@ -24,6 +24,15 @@ class PlaidConnections
     public function __construct(private PlaidClient $client, private TransactionSync $transactions) {}
 
     /**
+     * Whether this install connects banks and ends connections at Plaid,
+     * rather than sharing another's (PlaidItemTransfer).
+     */
+    public function managesItems(): bool
+    {
+        return (bool) config('services.plaid.manages_connections');
+    }
+
+    /**
      * A token opening Link: to connect a bank, or for an item, to sign in to
      * it again.
      */
@@ -119,15 +128,18 @@ class PlaidConnections
 
     /**
      * Ends the item at Plaid, then forgets it and its accounts. One Plaid no
-     * longer knows is forgotten all the same.
+     * longer knows is forgotten all the same. One shared from another install
+     * is only forgotten: ending it at Plaid would end it there too.
      */
     public function remove(PlaidItem $item): void
     {
-        try {
-            $this->client->removeItem($item->access_token);
-        } catch (PlaidException $e) {
-            if (! in_array($e->errorCode, ['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN'], true)) {
-                throw $e;
+        if ($this->managesItems()) {
+            try {
+                $this->client->removeItem($item->access_token);
+            } catch (PlaidException $e) {
+                if (! in_array($e->errorCode, ['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN'], true)) {
+                    throw $e;
+                }
             }
         }
 

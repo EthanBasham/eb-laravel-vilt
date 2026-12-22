@@ -21,6 +21,9 @@ const props = defineProps({
     is_configured: Boolean,
     // sandbox or production.
     environment: String,
+    // False where the banks are shared from the main site: they can be read
+    // and forgotten here, not connected or signed in to.
+    manages_connections: Boolean,
     // Each bank, with its accounts and the holding each is matched to.
     items: Array,
     // The holdings an account can stand for.
@@ -79,7 +82,11 @@ const openLink = async (item = null) => {
 const refresh = (item) => router.post(`/finance/connections/${item.id}/refresh`, {}, { preserveScroll: true });
 
 const disconnect = (item) => {
-    if (window.confirm(`Disconnect ${item.institution_name}? Its accounts stop filling in your balances. Your own accounts and their history stay.`)) {
+    const question = props.manages_connections
+        ? `Disconnect ${item.institution_name}? Its accounts stop filling in your balances. Your own accounts and their history stay.`
+        : `Forget ${item.institution_name} here? It stays connected on the main site. Its matches and transactions here go.`;
+
+    if (window.confirm(question)) {
         router.delete(`/finance/connections/${item.id}`, { preserveScroll: true });
     }
 };
@@ -126,7 +133,7 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
 <template>
     <FinShell title="Bank connections" subtitle="Banks connected through Plaid fill in your quick balance update">
         <template #actions>
-            <button type="button" class="fin-btn fin-btn-primary" :disabled="!is_configured || opening" @click="openLink()"><IconPlugConnected :size="16" /> Connect a bank</button>
+            <button v-if="manages_connections" type="button" class="fin-btn fin-btn-primary" :disabled="!is_configured || opening" @click="openLink()"><IconPlugConnected :size="16" /> Connect a bank</button>
         </template>
 
         <div class="flex flex-col gap-5">
@@ -136,11 +143,15 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
             <p v-else-if="environment === 'sandbox'" class="rounded-2xl border border-fin-grey-200 bg-fin-cream-50 px-5 py-3 text-sm text-fin-grey-600">
                 Sandbox: banks are Plaid's test ones. Sign in with <span class="font-mono">user_good</span> and <span class="font-mono">pass_good</span>.
             </p>
+            <p v-if="is_configured && !manages_connections" class="rounded-2xl border border-fin-grey-200 bg-fin-cream-50 px-5 py-3 text-sm text-fin-grey-600">
+                Banks here are shared from the main site. Connect and reconnect them there, then bring them over with <span class="font-mono">finance:plaid-import</span>.
+            </p>
             <p v-if="linkError" class="rounded-2xl bg-fin-red-100 px-5 py-3 text-sm text-fin-red-600">{{ linkError }}</p>
 
             <div v-if="!items.length" class="rounded-2xl border border-fin-grey-200 bg-fin-white px-5 py-8 text-center text-sm text-fin-grey-500">
                 <IconBuildingBank :size="28" class="mx-auto mb-2 text-fin-grey-400" />
-                No banks connected yet. Connect one, then match its accounts to yours; their balances will be ready to check in each quick balance update.
+                <template v-if="manages_connections">No banks connected yet. Connect one, then match its accounts to yours; their balances will be ready to check in each quick balance update.</template>
+                <template v-else>No banks imported yet.</template>
             </div>
 
             <form v-else class="flex flex-col gap-5" @submit.prevent="saveMatches">
@@ -151,9 +162,9 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
                 <Card v-for="item in items" :key="item.id" :title="item.institution_name" :subtitle="`Refreshed ${timeOf(item.refreshed_at)}`" flush>
                     <template #actions>
                         <span class="rounded-full px-2.5 py-0.5 text-xs font-medium" :class="statusOf(item).class" :title="item.error_code ?? ''">{{ statusOf(item).label }}</span>
-                        <button v-if="item.needs_login" type="button" class="fin-btn fin-btn-primary" :disabled="opening" @click="openLink(item)"><IconLink :size="16" /> Reconnect</button>
+                        <button v-if="item.needs_login && manages_connections" type="button" class="fin-btn fin-btn-primary" :disabled="opening" @click="openLink(item)"><IconLink :size="16" /> Reconnect</button>
                         <button v-else type="button" class="fin-icon-btn" :aria-label="`Refresh ${item.institution_name}`" title="Refresh" @click="refresh(item)"><IconRefresh :size="16" /></button>
-                        <button type="button" class="fin-icon-btn" :aria-label="`Disconnect ${item.institution_name}`" title="Disconnect" @click="disconnect(item)"><IconTrash :size="16" /></button>
+                        <button type="button" class="fin-icon-btn" :aria-label="`${manages_connections ? 'Disconnect' : 'Forget'} ${item.institution_name}`" :title="manages_connections ? 'Disconnect' : 'Forget here'" @click="disconnect(item)"><IconTrash :size="16" /></button>
                     </template>
 
                     <div class="overflow-x-auto">

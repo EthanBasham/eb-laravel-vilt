@@ -6423,3 +6423,30 @@ with local user 1's `fin_*` rows.
   `.env` would switch it, at the cost of an empty WoT garage for the guest.
 - Verified: row counts for user 1 match local in all 28 tables; user 3 is untouched; the guest is
   a copy of user 1; `/login` returns 200 with no errors logged.
+
+## 2026-12-22 — Real banks on local too, sharing production's Plaid connections
+
+- **Why:** the Trial plan's 10 Items count bank logins, not installs. An access token works from
+  any install with the same client id and production secret, so a bank is linked once, on
+  production, and local shares its token instead of using a second Item.
+- `finance:plaid-export` writes the connected banks with their tokens decrypted (each install
+  encrypts with its own `APP_KEY`). It refuses to print to a terminal. `finance:plaid-import`
+  reads that from stdin, re-encrypts, and refreshes each bank. Run on local:
+
+  ```
+  ssh -i ~/secrets/eb-ssh-2026 <host> 'cd /projects/laravel-vilt/current && sudo -u nginx php artisan finance:plaid-export' | php artisan finance:plaid-import
+  ```
+
+  The pipe keeps tokens out of files and off the screen. Users are matched by email, or by
+  `--user=<id>`. Run it again after connecting another bank.
+- **`PLAID_MANAGES_CONNECTIONS`** (`services.plaid.manages_connections`): when false, connecting and
+  reconnecting are refused, and Disconnect only forgets the bank here, without `/item/remove`,
+  which would end it on production too and never give the slot back. Unset, it is true for the
+  sandbox or for `APP_ENV=production`, so a local install with real credentials is safe by default.
+  The import refuses to run where it is true. `phpunit.xml` pins it and `PLAID_ENV`.
+- Not shared: matches, transaction reviews and the sync cursor. Local fetches from the start with
+  its own cursor. Plaid's docs don't say outright that two cursors on one Item are independent, so
+  check with the first bank that both installs get every transaction.
+- **Before using it:** deploy `feature/plaid` and link the banks on production, then set local's
+  `PLAID_ENV=production` and its secret.
+- Tested with Plaid faked; not yet run against production.
