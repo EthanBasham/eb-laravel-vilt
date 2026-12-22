@@ -35,6 +35,7 @@ class MatchPlaidAccountsRequest extends FinanceRequest
     {
         return [
             'accounts.*.holding_id.distinct' => 'An account in the fleet can stand for one bank account only.',
+            'accounts.*.id.exists' => 'A bank account on this page is no longer connected. Reload the page and match again.',
         ];
     }
 

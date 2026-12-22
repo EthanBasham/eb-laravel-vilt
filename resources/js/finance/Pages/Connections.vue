@@ -1,7 +1,7 @@
 <script setup>
 import { router, useForm, useHttp } from '@inertiajs/vue3';
 import { IconBuildingBank, IconLink, IconPlugConnected, IconRefresh, IconTrash } from '@tabler/icons-vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
 import { asDate, moneyExact } from '../lib/format';
@@ -84,11 +84,28 @@ const disconnect = (item) => {
     }
 };
 
-// Every account's match in one form, starting from the suggestion where there is none.
-const matches = useForm({
-    accounts: props.items.flatMap((item) => item.accounts.map((account) => ({ id: account.id, holding_id: account.holding_id ?? account.suggested_holding_id }))),
+/*
+ * Every account's match in one form, starting from the suggestion where there
+ * is none. Rebuilt whenever the banks change — one connected, refreshed or
+ * disconnected comes back as the same page with new props, and the form
+ * would otherwise go on sending accounts that are gone — keeping what was
+ * picked for any account still there.
+ */
+const rowsFor = (items, picked = {}) => items.flatMap((item) => item.accounts.map((account) => ({
+    id: account.id,
+    holding_id: account.id in picked ? picked[account.id] : (account.holding_id ?? account.suggested_holding_id),
+})));
+const matches = useForm({ accounts: rowsFor(props.items) });
+
+watch(() => props.items, (items) => {
+    const picked = matches.isDirty ? Object.fromEntries(matches.accounts.map((row) => [row.id, row.holding_id])) : {};
+
+    matches.defaults({ accounts: rowsFor(items) });
+    matches.accounts = rowsFor(items, picked);
+    matches.clearErrors();
 });
-const matchOf = (account) => matches.accounts.find((row) => row.id === account.id);
+
+const matchOf = (account) => matches.accounts.find((row) => row.id === account.id) ?? { holding_id: null };
 const unsavedSuggestions = computed(() => props.items.flatMap((item) => item.accounts).filter((account) => account.holding_id === null && account.suggested_holding_id !== null && matchOf(account)?.holding_id === account.suggested_holding_id).length);
 const saveMatches = () => matches.put('/finance/connections/matches', { preserveScroll: true });
 const matchErrors = computed(() => [...new Set(Object.values(matches.errors))]);

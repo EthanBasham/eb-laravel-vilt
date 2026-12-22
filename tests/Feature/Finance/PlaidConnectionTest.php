@@ -149,7 +149,7 @@ it('refuses to match another user\'s account or holding', function () {
     $theirHolding = Holding::factory()->ofType('checking')->create();
 
     $this->actingAs($user)->put(route('finance.connections.match'), ['accounts' => [['id' => $theirs->id, 'holding_id' => null], ['id' => $mine->id, 'holding_id' => $theirHolding->id]]])
-        ->assertSessionHasErrors(['accounts.0.id', 'accounts.1.holding_id']);
+        ->assertSessionHasErrors(['accounts.0.id' => 'A bank account on this page is no longer connected. Reload the page and match again.', 'accounts.1.holding_id']);
 
     expect($mine->fresh()->holding_id)->toBeNull();
 });
