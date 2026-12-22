@@ -409,13 +409,43 @@ it('puts each amount on its day in the calendar and spreads the rest', function 
         ->and($page['income'][0]['landings'])->toHaveCount(2);
 });
 
-it('lists a flotilla\'s loan payments with the month\'s expenses, with nothing to record against them', function () {
+it('lists a flotilla\'s loan payments with the month\'s expenses, paid on the loans rather than recorded', function () {
     $user = User::factory()->create();
     $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => 'Duplex']);
     Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'balance' => 100000, 'monthly_contribution' => 900]);
 
     expect(collect(monthPage($user)['expenses'])->firstWhere('id', "loans-{$flotilla->id}"))
         ->toMatchArray(['name' => 'Duplex loan payments', 'planned' => 900.0, 'is_loan' => true, 'flow' => null]);
+});
+
+it('counts a month\'s loan payments as paid once its expenses are being recorded', function () {
+    $user = User::factory()->create();
+    $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => 'Duplex']);
+    Holding::factory()->liability()->create(['user_id' => $user->id, 'flotilla_id' => $flotilla->id, 'balance' => 100000, 'monthly_contribution' => 900]);
+    $groceries = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Groceries', 'amount' => 500, 'frequency' => 'monthly']);
+
+    expect(monthPage($user)['totals']['actual_expenses'])->toBeNull()
+        ->and(collect(monthPage($user)['expenses'])->firstWhere('id', "loans-{$flotilla->id}"))->toMatchArray(['actual' => null, 'variance' => null]);
+
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $groceries->id, 'month' => '2026-10-01', 'amount' => 450]);
+    $page = monthPage($user);
+
+    expect($page['totals']['actual_expenses'])->toEqual(1350)
+        ->and(collect($page['expenses'])->firstWhere('id', "loans-{$flotilla->id}"))->toMatchArray(['actual' => 900.0, 'variance' => 0.0])
+        ->and($page['totals']['tracked'])->toBe(1);
+});
+
+it('adds a month\'s loan payments to the year\'s actual expenses only in months with expenses recorded', function () {
+    $user = User::factory()->create();
+    Holding::factory()->liability()->create(['user_id' => $user->id, 'balance' => 100000, 'monthly_contribution' => 900]);
+    $groceries = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Groceries', 'amount' => 500, 'frequency' => 'monthly']);
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $groceries->id, 'month' => '2026-09-01', 'amount' => 450]);
+
+    $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
+        ->assertInertia(fn ($page) => $page
+            ->where('year_glance.months.8.actual_expenses', 1350)
+            ->where('year_glance.months.7.actual_expenses', null)
+            ->where('year_glance.summary.actual_expenses', 1350));
 });
 
 it('puts each loan\'s payment on its payment day, the month\'s last for a day past it, and spreads one with none', function () {

@@ -264,7 +264,8 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                     <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
                                     <td class="px-3 py-2.5">
                                         <ActualInput v-if="!row.is_loan" :row="row" :month="month" />
-                                        <span v-else class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
+                                        <span v-else-if="row.actual === null" class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
+                                        <span v-else class="block text-right text-fin-charcoal" title="Paid on the loans, as planned">{{ moneyExact(row.actual) }}</span>
                                     </td>
                                     <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
                                     <td class="whitespace-nowrap px-3 py-2.5 text-right">

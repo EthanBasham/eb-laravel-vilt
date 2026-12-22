@@ -113,7 +113,10 @@ class MonthGlanceBoard
         })->filter(fn (array $row): bool => $row['landed'] != 0.0 || $row['actual'] !== null)->values();
 
         // A flotilla's loans are one row, and every other loan one of its own.
+        // Paid on the loans, so nothing is recorded against them: once the
+        // month's spending is being recorded they count as paid as planned.
         $loans = $holdings->where('side', 'liability');
+        $isRecordingExpenses = $rows->where('direction', 'expense')->whereNotNull('actual')->isNotEmpty();
         $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['id' => "loans-{$flotilla->id}", 'name' => "{$flotilla->name} loan payments", 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
             ->concat($loans->whereNull('flotilla_id')->map(fn (Holding $loan): array => ['id' => "loan-{$loan->id}", 'name' => "{$loan->name} payment", 'landings' => collect([$loan->landingIn($month, $inflationRate)])->where('amount', '>', 0)]))
             ->filter(fn (array $row): bool => $row['landings']->isNotEmpty())
@@ -126,8 +129,8 @@ class MonthGlanceBoard
                 'is_essential' => true,
                 'planned' => round((float) $loans['landings']->sum('amount'), 2),
                 'escrow' => round((float) $loans['landings']->sum('escrow'), 2),
-                'actual' => null,
-                'variance' => null,
+                'actual' => $isRecordingExpenses ? round((float) $loans['landings']->sum('amount'), 2) : null,
+                'variance' => $isRecordingExpenses ? 0.0 : null,
                 'landings' => $loans['landings']->whereNotNull('on')->values()->all(),
                 // A loan with no payment day is spread over the month.
                 'spread' => round((float) $loans['landings']->whereNull('on')->sum('amount'), 2),

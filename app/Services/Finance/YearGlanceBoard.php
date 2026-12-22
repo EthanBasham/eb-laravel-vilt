@@ -23,6 +23,8 @@ use App\Models\User;
  *   loan paid that month (a refinance changes it from its first payment).
  *   Cash taken out of a refinance is borrowed, not income, so it is left out.
  * - Actual income and expenses are the figures recorded per flow per month.
+ *   Loan payments are paid on the loans, not recorded, so a month with
+ *   expenses recorded counts its loan payments as paid as planned.
  * - Actual net worth is the latest balance update in each month. The
  *   projection is FleetLedger's from today on; the "planned" line is the
  *   projection kept with the last balance update before the year began (or
@@ -64,13 +66,14 @@ class YearGlanceBoard
             return [$month->format('Y-m') => [
                 'income' => $sum('income'),
                 'expenses' => $sum('expense') + $loanPayments,
+                'loan_payments' => $loanPayments,
                 // Matches Month at a Glance's rows: a line with something planned to land.
                 'landed_ids' => $landed->filter(fn (float $amount): bool => round($amount, 2) != 0.0)->keys(),
             ]];
         });
 
         $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
-        $actuals = $this->actuals($leaves, $recorded);
+        $actuals = $this->actuals($leaves, $recorded, $planned);
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
         // The outlooks cover this year on: its totals and each month's net
         // worth, as entered and, if asked, under an outlook to compare.
@@ -160,25 +163,32 @@ class YearGlanceBoard
     /**
      * What was recorded in each month of the year, by direction, for the
      * months with anything recorded; null for a direction with nothing.
+     * Recorded expenses take the month's loan payments with them.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Collection<int, Actual>  $recorded
+     * @param  Collection<string, array{loan_payments: float}>  $planned
      * @return Collection<string, array{income: float|null, expenses: float|null}>
      */
-    private function actuals(Collection $leaves, Collection $recorded): Collection
+    private function actuals(Collection $leaves, Collection $recorded, Collection $planned): Collection
     {
         $directions = $leaves->pluck('direction', 'id');
 
         return $recorded
             ->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))
-            ->map(function (Collection $inMonth) use ($directions): array {
+            ->map(function (Collection $inMonth, string $month) use ($directions, $planned): array {
                 $sum = function (string $direction) use ($inMonth, $directions): ?float {
                     $recorded = $inMonth->filter(fn (Actual $actual): bool => $directions[$actual->flow_id] === $direction);
 
                     return $recorded->isEmpty() ? null : round((float) $recorded->sum('amount'), 2);
                 };
 
-                return ['income' => $sum('income'), 'expenses' => $sum('expense')];
+                $expenses = $sum('expense');
+
+                return [
+                    'income' => $sum('income'),
+                    'expenses' => $expenses === null ? null : round($expenses + $planned[$month]['loan_payments'], 2),
+                ];
             });
     }
 
