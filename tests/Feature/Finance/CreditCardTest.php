@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Carbon;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -233,17 +234,31 @@ it('suggests the card and category that would earn an expense more, and nothing 
 
 // Statements
 
-it('closes statements on the card\'s day and dues them on the next payment day, the next from today\'s balance', function () {
+it('closes statements on the card\'s day and dues them on the next payment day, autopay paying the one in today\'s balance on its own due date', function () {
     ['user' => $user, 'card' => $card] = rewardsCard();
     chargeTo($card);
 
-    $statements = app(CardStatements::class)->upcoming($card, app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), Profile::for($user), 2);
+    $statements = app(CardStatements::class)->between($card, app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), Profile::for($user), Carbon::parse('2026-09-01'), Carbon::parse('2026-11-30'));
 
-    // Today's $1,000, and the $300 landing on the 20th less its 2% back.
-    expect($statements[0])
+    // Today's $1,000 is the statement that closed Sep 24, due Oct 19; the
+    // next is the $300 landing on the 20th less its 2% back.
+    expect($statements[0])->closes_on->toBe('2026-09-24')->due_on->toBe('2026-10-19')->balance->toBe(1000.0)->payment->toBe(1000.0)
+        ->and($statements[1])
         ->closes_on->toBe('2026-10-24')->due_on->toBe('2026-11-19')->grace_days->toBe(26)
-        ->balance->toBe(1294.0)->payment->toBe(1294.0)->carried->toBe(0.0)->utilization->toBe(12.9)->utilization_grade->toBe('good')
-        ->and($statements[1])->closes_on->toBe('2026-11-24')->balance->toBe(294.0)->interest->toBe(0.0);
+        ->balance->toBe(294.0)->payment->toBe(294.0)->carried->toBe(0.0)
+        ->and($statements[2])->closes_on->toBe('2026-11-24')->balance->toBe(294.0)->interest->toBe(0.0);
+});
+
+it('works an autopaid card\'s statements out from the day its balance was known', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard(['balance_on' => '2026-09-30']);
+    chargeTo($card, ['schedule' => ['day' => 27]]);
+
+    $statements = app(CardStatements::class)->between($card, app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), Profile::for($user), Carbon::parse('2026-09-01'), Carbon::parse('2026-10-31'));
+
+    // The $1,000 known on Sep 30 holds the Sep 24 statement and the $294 net
+    // charged on the 27th, which the Oct 24 statement then starts from.
+    expect($statements[0])->closes_on->toBe('2026-09-24')->balance->toBe(706.0)->payment->toBe(706.0)
+        ->and($statements[1])->closes_on->toBe('2026-10-24')->balance->toBe(294.0)->payment->toBe(294.0);
 });
 
 it('carries what a card off autopay leaves unpaid, with interest, and pays rewards into an account instead of the statement', function () {
@@ -300,7 +315,8 @@ it('takes each autopaid statement out of checking on its due date in Month at a 
     $cash = $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 11]))->assertOk()->inertiaProps()['month_glance']['cash']['accounts'][0];
     $balances = collect($cash['series'])->pluck('balance', 'date');
 
-    expect($balances['2026-11-18'])->toEqual(10000)
+    // Today's $1,000 was paid Oct 19; the Oct 24 statement is due Nov 19.
+    expect($balances['2026-11-18'])->toEqual(9000)
         ->and($balances['2026-11-19'])->toEqual(8706);
 });
 

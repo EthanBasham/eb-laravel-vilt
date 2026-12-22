@@ -18,16 +18,18 @@ use App\Models\Finance\Profile;
  * after it closes, or `card_default_grace_days` later when the card has no
  * payment day.
  *
- * What a statement comes to:
+ * What a statement comes to is worked out from the card's known balance:
+ * its balance at the end of `balance_on`, or today's when it has no date.
  *
- *  - The next one to close starts from today's balance: everything owed now
- *    is taken as due on it. Charges still to land before it closes are
- *    added.
+ *  - One closed by then is its charges alone, as planned; what was really
+ *    owed then is not known.
+ *  - One closed by then but not yet due is in the known balance. On autopay
+ *    it is paid on its due date: the known balance less what was charged
+ *    since it closed. Otherwise it is left to the next, which pays it.
+ *  - The next to close starts from what of the known balance that leaves,
+ *    and adds the charges landing after the known balance's day.
  *  - A later one is what the one before left unpaid, with a month's
  *    interest on it, plus its own charges.
- *  - One already closed is its charges alone, as planned; what was really
- *    owed then is not known. One closed but not yet due is paid with the
- *    next, being in today's balance.
  *
  * Its cashback comes off it as a statement credit, unless the card pays its
  * rewards into an account (`rewards_account_id`). Charges are the expenses
@@ -57,29 +59,39 @@ class CardStatements
         $charges = $this->rewards->chargesOn($card, $leaves);
         $shares ??= $this->rewards->shares($charges, collect([$card->loadMissing('cardRewards')]));
         $today = today();
+        // The card's balance is known as at the end of this day.
+        $knownOn = ($card->balance_on ?? $today)->copy()->startOfDay();
+        $known = $card->value;
         $statements = [];
         $carried = null;
+        // What autopay pays out of the known balance on a statement closed but not yet due.
+        $paidFromKnown = 0.0;
 
-        // Walk from the earlier of the range and today, so a later
-        // statement knows what the next one to close left unpaid.
-        $close = $this->closeOnOrAfter($card, $from->copy()->min($today));
+        // Walk from the last statement to close by the known balance, or the
+        // range when it starts earlier, so the next knows what it was left.
+        $close = $this->closeOnOrAfter($card, $from->copy()->min($knownOn));
+
+        if ($close->gt($knownOn)) {
+            $close = $this->closeBefore($card, $close);
+        }
+
         $previous = $this->closeBefore($card, $close);
 
         while ($close->lte($to)) {
-            $isPast = $close->lt($today);
-            $isNext = ! $isPast && $carried === null;
-            // The next statement starts from today's balance, which already
-            // has whatever was charged up to today in it.
-            $chargesFrom = $isNext ? $today->copy()->addDay() : $previous->copy()->addDay();
+            $isClosed = $close->lte($knownOn);
+            $isNext = ! $isClosed && $carried === null;
+            // The next statement starts from the known balance, which already
+            // has whatever was charged up to its day in it.
+            $chargesFrom = $isNext ? $knownOn->copy()->addDay() : $previous->copy()->addDay();
             [$charged, $cashback] = $this->chargedBetween($charges, $shares, $chargesFrom, $close, $profile);
             $credit = $card->rewards_account_id === null ? $cashback : 0.0;
 
             $interest = 0.0;
 
-            if ($isPast) {
+            if ($isClosed) {
                 $opening = 0.0;
             } elseif ($isNext) {
-                $opening = $card->value;
+                $opening = max(0.0, $known - $paidFromKnown);
             } else {
                 $opening = $carried;
                 $interest = $card->is_autopaid ? 0.0 : $carried * $card->annual_rate / 100 / 12;
@@ -87,15 +99,22 @@ class CardStatements
 
             $balance = max(0.0, $opening + $interest + $charged - $credit);
             $due = $this->dueFor($card, $close);
+            $isOwedInKnown = $isClosed && $due->gt($knownOn);
+
+            if ($isOwedInKnown && $card->is_autopaid) {
+                [$chargedSince, $cashbackSince] = $this->chargedBetween($charges, $shares, $close->copy()->addDay(), $knownOn, $profile);
+                $balance = max(0.0, $known - ($chargedSince - ($card->rewards_account_id === null ? $cashbackSince : 0.0)));
+                $paidFromKnown = $balance;
+            }
+
             $payment = match (true) {
-                // Closed but still to be paid: it is in today's balance, so
-                // the next statement pays it.
-                $isPast && $due->gte($today) => 0.0,
+                // In the known balance, and the next statement pays it.
+                $isOwedInKnown && ! $card->is_autopaid => 0.0,
                 $card->is_autopaid => $balance,
                 default => min($card->contribution, $balance),
             };
 
-            if (! $isPast) {
+            if (! $isClosed) {
                 $carried = $balance - $payment;
             }
 
@@ -105,7 +124,7 @@ class CardStatements
                     'closes_on' => $close->toDateString(),
                     'due_on' => $due->toDateString(),
                     'grace_days' => (int) $close->diffInDays($due),
-                    'is_past' => $isPast,
+                    'is_past' => $close->lt($today),
                     'opening' => round($opening, 2),
                     'charges' => round($charged, 2),
                     'cashback' => round($cashback, 2),

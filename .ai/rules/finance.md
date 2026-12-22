@@ -108,3 +108,6 @@ Since 2026-12-21 a kept update can be corrected (PUT finance.balance-updates.upd
 
 ## A balance update is the balance at the end of its day
 Since 2026-12-21 MonthGlanceBoard::anchor() starts a past month's cash-on-hand walk from the day after a balance update's taken_at, whatever its time (backfilled month updates are stamped 23:59:59, live ones now()). That day's landings and a month-end update's transfers are already in it. Starting the walk on the update's own day counts them twice (a month-end update closed the month a paycheck too high).
+
+## Card statements work from the card's dated balance; autopay pays a closed statement on its own due date
+Since 2026-12-21 CardStatements::between() works from the card's known balance: Holding::value at the end of balance_on, or today when undated. On autopay, a statement closed by that day but due after it is paid on its due date. Its amount is the known balance less the net charges between its close and that day, and the next statement opens from what's left, with charges counted from the day after. Off autopay, that statement still pays 0 and the next opens from the whole known balance, as before. is_past still means closed before today, for display. A $0 card balance means nothing is owed, so the closed statement pays $0. Keep card balances real.
