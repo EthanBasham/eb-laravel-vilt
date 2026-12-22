@@ -44,7 +44,8 @@ class HandleFinanceInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $user ? ['name' => $user->name, 'email' => $user->email] : null,
+                // The guest sign-in is shared, so what reaches outside the app (Plaid) is hidden from it.
+                'user' => $user ? ['name' => $user->name, 'email' => $user->email, 'is_guest' => $user->email === config('guest.username')] : null,
             ],
             /*
              * The fixed lists every form on the site picks from, straight out

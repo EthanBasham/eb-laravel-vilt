@@ -2,7 +2,7 @@
 import { useForm } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Card from './Card.vue';
-import { money } from '../lib/format';
+import { asDate, money } from '../lib/format';
 
 /**
  * The quick balance update: every asset and liability in one form, each with
@@ -18,6 +18,10 @@ import { money } from '../lib/format';
  *
  * Given a month gone by, it records how things stood at that month's end:
  * it starts from the balances recorded by then and leaves today's alone.
+ *
+ * For now, an account matched to a bank connected through Plaid starts from
+ * Plaid's balance when that is later news (`fills`), marked with where it
+ * came from; nothing is kept until the form is saved.
  */
 const props = defineProps({
     // The page's sides, as [{ key, title, groups: { group: [holding] } }].
@@ -28,11 +32,19 @@ const props = defineProps({
     month: { type: String, default: null },
     // The month's name, for the heading.
     label: { type: String, default: '' },
+    // Plaid's balances by holding id: { balance, on, source }.
+    fills: { type: [Object, Array], default: () => ({}) },
 });
 
-const subtitle = computed(() => (props.month
-    ? `Type in each figure as it stood at the end of ${props.label}. Today's balances stay as they are.`
-    : "Type in each figure from this month's statements, then save them all at once."));
+const subtitle = computed(() => {
+    if (props.month) {
+        return `Type in each figure as it stood at the end of ${props.label}. Today's balances stay as they are.`;
+    }
+
+    return Object.keys(props.fills).length
+        ? 'Figures marked Plaid come from your connected banks. Check them, type in the rest, then save them all at once.'
+        : "Type in each figure from this month's statements, then save them all at once.";
+});
 
 const emit = defineEmits(['close']);
 
@@ -51,7 +63,7 @@ const pairsOf = (holdings) => holdings.flatMap((holding) => (holding.children_co
 const editable = computed(() => props.sides.flatMap((side) => Object.values(side.groups).flatMap(pairsOf)).filter(isEditable));
 
 const form = useForm({
-    balances: Object.fromEntries(editable.value.map((holding) => [holding.id, holding.balance])),
+    balances: Object.fromEntries(editable.value.map((holding) => [holding.id, props.fills[holding.id]?.balance ?? holding.balance])),
 });
 
 // What a row is worth as the form stands: its new balance if it takes one.
@@ -72,6 +84,13 @@ const selectAll = (event) => {
     const input = event.target;
 
     setTimeout(() => input.select());
+};
+
+// Plaid's figure is still in the input, so its note still holds.
+const fillOf = (holding) => {
+    const fill = props.fills[holding.id];
+
+    return fill && form.balances[holding.id] === fill.balance ? fill : null;
 };
 
 const totalOf = (side) => Object.values(side.groups).flat().reduce((sum, holding) => sum + current(holding), 0);
@@ -126,6 +145,10 @@ const errorMessages = computed(() => [...new Set(Object.values(form.errors))]);
                                 >
                             </span>
                             <span v-else class="pr-1.5 text-sm tabular-nums text-fin-grey-500" title="Set by its positions">{{ money(holding.value) }}</span>
+                            <span
+                                v-if="fillOf(holding)" class="rounded-full bg-fin-green-50 px-2 py-0.5 text-[11px] text-fin-green-600"
+                                :title="`From ${fillOf(holding).source}. Was ${money(holding.balance)}.`"
+                            >Plaid · {{ asDate(fillOf(holding).on, { month: 'short', day: 'numeric' }) }}</span>
                         </label>
                     </div>
                 </div>

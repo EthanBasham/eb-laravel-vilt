@@ -1,0 +1,187 @@
+<script setup>
+import { router, useForm, useHttp } from '@inertiajs/vue3';
+import { IconBuildingBank, IconLink, IconPlugConnected, IconRefresh, IconTrash } from '@tabler/icons-vue';
+import { computed, ref } from 'vue';
+import Card from '../Components/Card.vue';
+import FinShell from '../Components/FinShell.vue';
+import { asDate, moneyExact } from '../lib/format';
+
+/**
+ * Banks connected through Plaid, and which of the fleet's accounts each of
+ * their accounts stands for. Their balances fill in the quick balance update
+ * on Month at a Glance, where they are saved like any other; nothing here
+ * changes a balance.
+ *
+ * Plaid's Link — its own window, where the user signs in to the bank — is a
+ * script of Plaid's, loaded only when it is first opened. It needs a link
+ * token, fetched then too. Link hands back a public token, which the server
+ * trades for the bank's lasting access token; that never comes to the page.
+ */
+const props = defineProps({
+    is_configured: Boolean,
+    // sandbox or production.
+    environment: String,
+    // Each bank, with its accounts and the holding each is matched to.
+    items: Array,
+    // The holdings an account can stand for.
+    holdings: Array,
+});
+
+const PLAID_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+
+const tokens = useHttp({});
+const linkError = ref(null);
+const opening = ref(false);
+
+const loadPlaid = () => (window.Plaid ? Promise.resolve(window.Plaid) : new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+
+    script.src = PLAID_SCRIPT;
+    script.onload = () => resolve(window.Plaid);
+    script.onerror = () => reject(new Error('Plaid could not be loaded.'));
+    document.head.appendChild(script);
+}));
+
+/**
+ * Opens Link: to connect a new bank, or given one already connected, to sign
+ * in to it again (after which it is refreshed).
+ */
+const openLink = async (item = null) => {
+    linkError.value = null;
+    opening.value = true;
+
+    try {
+        const [Plaid, response] = await Promise.all([
+            loadPlaid(),
+            tokens.post(item ? `/finance/connections/${item.id}/link-token` : '/finance/connections/link-token'),
+        ]);
+
+        Plaid.create({
+            token: response.link_token,
+            onSuccess: (publicToken) => {
+                if (item) {
+                    router.post(`/finance/connections/${item.id}/refresh`, {}, { preserveScroll: true });
+                } else {
+                    router.post('/finance/connections', { public_token: publicToken });
+                }
+            },
+            onExit: (error) => {
+                if (error) linkError.value = error.display_message || error.error_message || 'The bank was not connected.';
+            },
+        }).open();
+    } catch (error) {
+        linkError.value = error?.response?.data?.message ?? error?.message ?? 'Plaid could not be opened.';
+    } finally {
+        opening.value = false;
+    }
+};
+
+const refresh = (item) => router.post(`/finance/connections/${item.id}/refresh`, {}, { preserveScroll: true });
+
+const disconnect = (item) => {
+    if (window.confirm(`Disconnect ${item.institution_name}? Its accounts stop filling in your balances. Your own accounts and their history stay.`)) {
+        router.delete(`/finance/connections/${item.id}`, { preserveScroll: true });
+    }
+};
+
+// Every account's match in one form, starting from the suggestion where there is none.
+const matches = useForm({
+    accounts: props.items.flatMap((item) => item.accounts.map((account) => ({ id: account.id, holding_id: account.holding_id ?? account.suggested_holding_id }))),
+});
+const matchOf = (account) => matches.accounts.find((row) => row.id === account.id);
+const unsavedSuggestions = computed(() => props.items.flatMap((item) => item.accounts).filter((account) => account.holding_id === null && account.suggested_holding_id !== null && matchOf(account)?.holding_id === account.suggested_holding_id).length);
+const saveMatches = () => matches.put('/finance/connections/matches', { preserveScroll: true });
+const matchErrors = computed(() => [...new Set(Object.values(matches.errors))]);
+
+const assets = computed(() => props.holdings.filter((holding) => holding.side === 'asset'));
+const liabilities = computed(() => props.holdings.filter((holding) => holding.side === 'liability'));
+
+const statusOf = (item) => ({
+    ok: { label: 'Connected', class: 'bg-fin-green-50 text-fin-green-600' },
+    login_required: { label: 'Sign in again', class: 'bg-fin-gold-100 text-fin-gold-600' },
+    error: { label: 'Error', class: 'bg-fin-red-100 text-fin-red-600' },
+}[item.status]);
+
+const kindOf = (account) => [account.subtype ?? account.type].filter(Boolean).join(' ').replace(/^\w/, (letter) => letter.toUpperCase());
+const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day: 'numeric' })}, ${new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : '—');
+</script>
+
+<template>
+    <FinShell title="Bank connections" subtitle="Banks connected through Plaid fill in your quick balance update">
+        <template #actions>
+            <button type="button" class="fin-btn fin-btn-primary" :disabled="!is_configured || opening" @click="openLink()"><IconPlugConnected :size="16" /> Connect a bank</button>
+        </template>
+
+        <div class="flex flex-col gap-5">
+            <p v-if="!is_configured" class="rounded-2xl border border-fin-gold-300 bg-fin-gold-100 px-5 py-4 text-sm text-fin-charcoal">
+                Plaid isn't set up here: set PLAID_CLIENT_ID and PLAID_SECRET in .env.
+            </p>
+            <p v-else-if="environment === 'sandbox'" class="rounded-2xl border border-fin-grey-200 bg-fin-cream-50 px-5 py-3 text-sm text-fin-grey-600">
+                Sandbox: banks are Plaid's test ones. Sign in with <span class="font-mono">user_good</span> and <span class="font-mono">pass_good</span>.
+            </p>
+            <p v-if="linkError" class="rounded-2xl bg-fin-red-100 px-5 py-3 text-sm text-fin-red-600">{{ linkError }}</p>
+
+            <div v-if="!items.length" class="rounded-2xl border border-fin-grey-200 bg-fin-white px-5 py-8 text-center text-sm text-fin-grey-500">
+                <IconBuildingBank :size="28" class="mx-auto mb-2 text-fin-grey-400" />
+                No banks connected yet. Connect one, then match its accounts to yours; their balances will be ready to check in each quick balance update.
+            </div>
+
+            <form v-else class="flex flex-col gap-5" @submit.prevent="saveMatches">
+                <ul v-if="matchErrors.length" class="rounded-xl bg-fin-red-100 px-4 py-3 text-sm text-fin-red-600">
+                    <li v-for="message in matchErrors" :key="message">{{ message }}</li>
+                </ul>
+
+                <Card v-for="item in items" :key="item.id" :title="item.institution_name" :subtitle="`Refreshed ${timeOf(item.refreshed_at)}`" flush>
+                    <template #actions>
+                        <span class="rounded-full px-2.5 py-0.5 text-xs font-medium" :class="statusOf(item).class" :title="item.error_code ?? ''">{{ statusOf(item).label }}</span>
+                        <button v-if="item.needs_login" type="button" class="fin-btn fin-btn-primary" :disabled="opening" @click="openLink(item)"><IconLink :size="16" /> Reconnect</button>
+                        <button v-else type="button" class="fin-icon-btn" :aria-label="`Refresh ${item.institution_name}`" title="Refresh" @click="refresh(item)"><IconRefresh :size="16" /></button>
+                        <button type="button" class="fin-icon-btn" :aria-label="`Disconnect ${item.institution_name}`" title="Disconnect" @click="disconnect(item)"><IconTrash :size="16" /></button>
+                    </template>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead>
+                                <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
+                                    <th class="px-5 py-2 font-medium">Account</th>
+                                    <th class="px-3 py-2 text-right font-medium">Balance</th>
+                                    <th class="px-3 py-2 font-medium">As of</th>
+                                    <th class="px-5 py-2 font-medium">Stands for</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="account in item.accounts" :key="account.id" class="border-b border-fin-grey-100 last:border-0">
+                                    <td class="px-5 py-2.5">
+                                        <span class="font-medium text-fin-black">{{ account.label }}</span>
+                                        <span class="block text-xs text-fin-grey-500">{{ kindOf(account) }}<template v-if="account.official_name"> · {{ account.official_name }}</template></span>
+                                    </td>
+                                    <td class="px-3 py-2.5 text-right tabular-nums text-fin-charcoal">{{ account.current_balance === null ? '—' : moneyExact(account.current_balance) }}</td>
+                                    <td class="whitespace-nowrap px-3 py-2.5 text-xs text-fin-grey-500">{{ timeOf(account.balance_at) }}</td>
+                                    <td class="px-5 py-2.5">
+                                        <div class="fin-field">
+                                            <select v-model="matchOf(account).holding_id" :aria-label="`What ${account.label} stands for`">
+                                                <option :value="null">Not tracked</option>
+                                                <optgroup label="Assets">
+                                                    <option v-for="holding in assets" :key="holding.id" :value="holding.id">{{ holding.name }} · {{ holding.type_label }}</option>
+                                                </optgroup>
+                                                <optgroup label="Liabilities">
+                                                    <option v-for="holding in liabilities" :key="holding.id" :value="holding.id">{{ holding.name }} · {{ holding.type_label }}</option>
+                                                </optgroup>
+                                            </select>
+                                        </div>
+                                        <span v-if="account.holding_id === null && account.suggested_holding_id !== null && matchOf(account).holding_id === account.suggested_holding_id" class="mt-1 block text-xs text-fin-gold-600">Suggested: not saved yet</span>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
+
+                <div class="flex items-center justify-end gap-3">
+                    <span v-if="unsavedSuggestions" class="text-sm text-fin-grey-600">{{ unsavedSuggestions }} suggested {{ unsavedSuggestions === 1 ? 'match' : 'matches' }} to check</span>
+                    <button type="submit" class="fin-btn fin-btn-primary" :disabled="matches.processing">Save matches</button>
+                </div>
+            </form>
+        </div>
+    </FinShell>
+</template>

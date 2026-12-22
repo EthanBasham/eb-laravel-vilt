@@ -49,3 +49,11 @@ Schedule::command('guest:refresh')
     ->dailyAt('03:15')
     ->timezone('America/Chicago')
     ->withoutOverlapping();
+
+// The day's balances from every bank connected through Plaid, ready to fill
+// in the quick balance update. Cached balances, so it costs nothing per call.
+// Early, so they are there by breakfast; pinned to Chicago and clear of 02:00.
+Schedule::command('finance:plaid-refresh')
+    ->dailyAt('06:30')
+    ->timezone('America/Chicago')
+    ->withoutOverlapping();

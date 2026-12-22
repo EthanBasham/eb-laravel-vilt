@@ -29,6 +29,7 @@ use App\Http\Controllers\Finance\OutlookFlowController;
 use App\Http\Controllers\Finance\OutlookHoldingController;
 use App\Http\Controllers\Finance\OverviewController;
 use App\Http\Controllers\Finance\PaycheckController;
+use App\Http\Controllers\Finance\PlaidConnectionController;
 use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
@@ -42,6 +43,7 @@ use App\Http\Controllers\Finance\TaxController;
 use App\Http\Controllers\Finance\TaxPaymentController;
 use App\Http\Controllers\Finance\TransferController;
 use App\Http\Controllers\Finance\WithdrawalStrategyController;
+use App\Http\Middleware\RefuseGuest;
 
 /*
  * The Financial Fleet sub-project. Mounted at /finance by routes/web.php,
@@ -220,6 +222,18 @@ Route::post('/tax-payments', [TaxPaymentController::class, 'store'])->name('tax-
 Route::patch('/tax-payments/{payment}', [TaxPaymentController::class, 'update'])->name('tax-payments.update');
 Route::delete('/tax-payments/{payment}', [TaxPaymentController::class, 'destroy'])->name('tax-payments.destroy');
 Route::get('/calculators/{tool?}', [CalculatorController::class, 'index'])->name('calculators');
+
+// Banks connected through Plaid. They reach outside the app on the user's
+// behalf, so never for the shared guest sign-in.
+Route::middleware(RefuseGuest::class)->group(function (): void {
+    Route::get('/connections', [PlaidConnectionController::class, 'index'])->name('connections');
+    Route::post('/connections', [PlaidConnectionController::class, 'store'])->name('connections.store');
+    Route::post('/connections/link-token', [PlaidConnectionController::class, 'linkToken'])->name('connections.link-token');
+    Route::put('/connections/matches', [PlaidConnectionController::class, 'match'])->name('connections.match');
+    Route::post('/connections/{item}/link-token', [PlaidConnectionController::class, 'linkToken'])->name('connections.relink-token');
+    Route::post('/connections/{item}/refresh', [PlaidConnectionController::class, 'refresh'])->name('connections.refresh');
+    Route::delete('/connections/{item}', [PlaidConnectionController::class, 'destroy'])->name('connections.destroy');
+});
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');
 Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');

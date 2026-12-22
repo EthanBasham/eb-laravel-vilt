@@ -35,6 +35,8 @@ const props = defineProps({
     balance_updates: Array,
     balance_sides: Array,
     accounts_inside: [Object, Array],
+    // Balances from banks connected through Plaid, for this month's form.
+    plaid_fills: { type: [Object, Array], default: () => ({}) },
     holdings: Array,
 });
 
@@ -163,7 +165,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
         <div class="flex flex-col gap-5">
             <BalanceUpdateForm
                 v-if="updating && canUpdateBalances" :key="month"
-                :sides="balance_sides" :accounts-inside="accounts_inside" :month="isPast ? month : null" :label="label"
+                :sides="balance_sides" :accounts-inside="accounts_inside" :month="isPast ? month : null" :label="label" :fills="isPast ? {} : plaid_fills"
                 @close="updating = false"
             />
 

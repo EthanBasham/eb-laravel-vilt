@@ -28,6 +28,33 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    /*
+     * Plaid, for the finance sub-project's bank balances and transactions.
+     * The secret belongs to the environment: a sandbox secret fails in
+     * production and the other way round.
+     */
+    'plaid' => [
+        'env' => env('PLAID_ENV', 'sandbox'),
+        'client_id' => env('PLAID_CLIENT_ID'),
+        'secret' => env('PLAID_SECRET'),
+        'hosts' => [
+            'sandbox' => 'https://sandbox.plaid.com',
+            'production' => 'https://production.plaid.com',
+        ],
+        // The name Plaid's Link shows the user; at most 30 characters.
+        'client_name' => 'Financial Fleet',
+        /*
+         * Transactions, asked for at connection so they can be read later
+         * without connecting again. Only banks that offer it can be chosen,
+         * but every account there comes back, a 401(k) or a mortgage
+         * included, each with its balance. Balance needs no asking.
+         */
+        'products' => ['transactions'],
+        'country_codes' => ['US'],
+        'timeout' => env('PLAID_TIMEOUT', 20),
+        'retries' => env('PLAID_RETRIES', 1),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

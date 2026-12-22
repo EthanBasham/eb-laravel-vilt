@@ -1,6 +1,6 @@
 <script setup>
-import { router, useForm, usePage } from '@inertiajs/vue3';
-import { IconPencil, IconRefresh, IconSparkles, IconTrash } from '@tabler/icons-vue';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { IconPencil, IconPlugConnected, IconRefresh, IconSparkles, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import BracketEditor from '../Components/BracketEditor.vue';
 import Card from '../Components/Card.vue';
@@ -494,6 +494,10 @@ const clear = () => {
                     </template>
                 </Card>
             </div>
+
+            <Card v-if="!usePage().props.auth.user?.is_guest" class="xl:col-span-3" title="Bank connections" subtitle="Banks connected through Plaid fill in your quick balance update with their latest balances.">
+                <Link href="/finance/connections" class="fin-btn fin-btn-quiet"><IconPlugConnected :size="16" /> Manage bank connections</Link>
+            </Card>
 
             <Card class="xl:col-span-3" title="Your data" subtitle="Two blunt instruments.">
                 <div class="flex flex-wrap items-center gap-3">

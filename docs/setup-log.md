@@ -6319,3 +6319,53 @@ Replaces the storage described in the entry above.
 - `RentalProjection::depreciatedThrough()` now counts months as year×12+month rather than Carbon
   `diffInMonths` — same result, and it took the page from 1.8s to 0.4s on the sample fleet.
 - No visual check in a browser: the cached headless Chromium needs `libnspr4`, which isn't installed.
+
+## 2026-12-21 — Plaid integration: branch and credentials
+
+- Work happens on `feature/plaid`. Plan: start on Plaid's free Trial plan, which allows 10
+  Production Items, and an Item is one bank login. Deleting an Item does not give its slot back, so
+  all development and testing runs in Sandbox, which is always free.
+- Credentials: `config/services.php` → `plaid.env|client_id|secret`, read from `PLAID_ENV`,
+  `PLAID_CLIENT_ID` and `PLAID_SECRET`. Values live in `~/secrets/eb-laravel-vilt-plaid-*`, never
+  in a tracked file. `.env.example` carries empty placeholders.
+- Each secret belongs to one environment: a sandbox secret fails against production, and the other
+  way round, with `INVALID_API_KEYS`. The first secret saved turned out to be the production one.
+  It passed a read-only `/institutions/get` against production.plaid.com, so it is filed as
+  `eb-laravel-vilt-plaid-production-secret` and kept out of `.env` until going live. Local `.env`
+  runs `PLAID_ENV=sandbox`.
+- Sandbox secret saved as `~/secrets/eb-laravel-vilt-plaid-sandbox-secret` and set in `.env`.
+  It passed a read-only `/institutions/get` against sandbox.plaid.com.
+
+### Phase 1: connecting banks and their balances
+
+- The user decided three things:
+  - Plaid balances **fill in the quick balance update for review**. They are never recorded
+    automatically.
+  - The user **matches each Plaid account to a holding**, with suggestions.
+  - Balances are fetched **daily (06:30 Chicago) plus a Refresh button**.
+- Tables `fin_plaid_items` (one row per bank login; the access token uses the `encrypted` cast,
+  as `WotAccount` does) and `fin_plaid_accounts` (last balance and `holding_id`, unique).
+  `GuestFleet` copies neither.
+- Code:
+  - `PlaidClient` is a thin HTTP wrapper modelled on `WargamingClient`.
+  - `PlaidConnections` handles connect, refresh, remove and match.
+  - `PlaidConnectionsBoard` builds the `/finance/connections` page.
+  - `finance:plaid-refresh` is scheduled daily.
+- Link asks for `products: ['transactions']`, so phase 2 can read transactions without a
+  reconnect. Checked against the sandbox: that setting still returns every account at the bank,
+  401(k), IRA, mortgage and student loan included, each with a balance. `balance` is not a valid
+  product: it comes with any of them.
+- Balances come from `/accounts/get`, which is cached and costs nothing per call. The real-time
+  `/accounts/balance/get` is billed per call on paid plans, and a daily figure is enough here.
+- The Link script loads from Plaid's CDN only when it is opened. Its link token comes from a JSON
+  endpoint through Inertia v3's `useHttp`.
+- The guest sign-in is public, so the `RefuseGuest` middleware (matched on
+  `config('guest.username')`) keeps every Plaid route from it, and its links are hidden through
+  `auth.user.is_guest`.
+- **Before going live:** HTTPS, and the site's URL registered as an allowed redirect URI in the
+  Plaid Dashboard for banks that sign in on their own site (Chase). Swap `PLAID_ENV`/`PLAID_SECRET`
+  for production (`~/secrets/eb-laravel-vilt-plaid-production-secret`). Every Item linked there
+  counts against the Trial's 10, and removing one does not give its slot back.
+- Verified with a scripted sandbox run (`/sandbox/public_token/create` → connect → refresh →
+  remove, database writes rolled back), and with 14 feature tests that fake Plaid with
+  `Http::preventStrayRequests()`.

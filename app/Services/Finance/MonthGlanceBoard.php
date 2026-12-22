@@ -12,6 +12,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\LoanRecord;
 use App\Models\Finance\PaycheckLine;
+use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
@@ -221,11 +222,38 @@ class MonthGlanceBoard
                 'lines' => $update->lines->map(fn (BalanceUpdateLine $line): array => $line->only(['id', 'name', 'side', 'balance', 'is_changed']))->values()->all(),
             ])->reverse()->values()->all(),
             'balance_sides' => $this->balanceSides($holdings, $asItStood),
+            // What Plaid has for this month's form, by holding id.
+            'plaid_fills' => $month->isSameMonth(now()) ? $this->plaidFills($user, $holdings) : [],
             'accounts_inside' => $holdings->filter->is_compound
                 ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map($asItStood)->values()]),
             // What the flow form offers as "belongs to".
             'holdings' => $this->fleet->flowOwners($user),
         ];
+    }
+
+    /**
+     * The balances a connected bank has that are later news than a matched
+     * holding's own and differ from it, to fill in the quick balance update
+     * (which the user still saves): by holding id, the balance, the day
+     * Plaid had it and where from.
+     *
+     * @param  Collection<int, Holding>  $holdings
+     * @return array<int, array{balance: float, on: string, source: string}>
+     */
+    private function plaidFills(User $user, Collection $holdings): array
+    {
+        $leaves = $this->fleet->leaves($holdings)->keyBy('id');
+
+        return PlaidAccount::query()->onlyOwnedBy($user)->whereNotNull('holding_id')->whereNotNull('current_balance')->with('item')->get()
+            ->filter(fn (PlaidAccount $account): bool => $leaves->has($account->holding_id)
+                && $account->isNewerThan($leaves[$account->holding_id])
+                && abs($account->fill_balance - $leaves[$account->holding_id]->balance) >= 0.005)
+            ->mapWithKeys(fn (PlaidAccount $account): array => [$account->holding_id => [
+                'balance' => $account->fill_balance,
+                'on' => $account->balance_at->toDateString(),
+                'source' => trim(($account->item->institution_name ?? '').' '.$account->label),
+            ]])
+            ->all();
     }
 
     /**
