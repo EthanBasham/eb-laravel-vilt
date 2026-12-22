@@ -62,11 +62,14 @@ class BankTransaction extends OwnedModel
     /**
      * The merchant as matched on: Plaid's merchant name where it has one,
      * else the description with numbers, punctuation and card noise taken
-     * out, so "Uber 063015 SF**POOL**" and "Uber 072515 SF**POOL**" agree.
+     * out, so "Uber 063015 SF**POOL**" and "Uber 072515 SF**POOL**" agree. A
+     * transfer's reference goes whole ("Ref: AB31PPNXC", "REF # 24893826"):
+     * its letters would make every payment a new merchant.
      */
     public static function keyFor(?string $merchantName, string $name): string
     {
         $text = strtolower($merchantName ?: $name);
+        $text = preg_replace('/\bref(erence)?\s*[:#]\s*\S+/', ' ', $text);
         $text = preg_replace('/[^a-z& ]+/', ' ', $text);
 
         return trim(preg_replace('/\s+/', ' ', $text)) ?: strtolower(trim($name));
