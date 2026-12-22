@@ -64,6 +64,21 @@ it('opens Link to connect a bank asking for transactions, and to sign in again t
     Http::assertSent(fn (Request $request): bool => ($request['access_token'] ?? null) === 'access-sandbox-1' && ! isset($request['products']));
 });
 
+it('names the connections page for banks to come back to, only over HTTPS', function (string $appUrl, ?string $redirectUri) {
+    config(['app.url' => $appUrl]);
+    $user = User::factory()->create();
+    $item = PlaidItem::factory()->create(['user_id' => $user->id]);
+    Http::fake(['sandbox.plaid.com/link/token/create' => Http::response(['link_token' => 'link-sandbox-1'])]);
+
+    $this->actingAs($user)->postJson(route('finance.connections.link-token'))->assertOk();
+    $this->actingAs($user)->postJson(route('finance.connections.relink-token', $item))->assertOk();
+
+    expect(Http::recorded()->map(fn (array $pair): ?string => $pair[0]['redirect_uri'] ?? null)->all())->toBe([$redirectUri, $redirectUri]);
+})->with([
+    'over HTTPS' => ['https://fleet.example.com', 'https://fleet.example.com/finance/connections'],
+    'on a local install' => ['http://localhost:8000', null],
+]);
+
 it('connects a bank, keeping its access token encrypted and off the page', function () {
     $user = User::factory()->create();
     Http::fake([

@@ -6450,3 +6450,13 @@ with local user 1's `fin_*` rows.
 - **Before using it:** deploy `feature/plaid` and link the banks on production, then set local's
   `PLAID_ENV=production` and its secret.
 - Tested with Plaid faked; not yet run against production.
+
+### Coming back from a bank's own site
+
+- Link tokens now carry `redirect_uri`, the connections page at `APP_URL`, for connecting and for
+  reconnecting. It is left out when `APP_URL` isn't HTTPS. On return (`?oauth_state_id=`) the page
+  reopens Link with the token it started with, kept in localStorage while Link is open.
+- **Before deploying:** add `https://laravel-vilt.ethanbasham.xyz/finance/connections` to the Plaid
+  Dashboard's Allowed redirect URIs. Without it Plaid refuses every link token from production.
+- Plaid's OAuth guide says the Trial plan needs no registration for banks that sign in this way
+  until upgrading to a paid plan.

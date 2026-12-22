@@ -21,15 +21,19 @@ class PlaidClient
     /**
      * A token that opens Plaid's Link for this user: to connect a new bank,
      * or given an access token, to sign in again to one already connected
-     * (update mode, which asks for no products).
+     * (update mode, which asks for no products). Names the page a bank that
+     * signs in on its own site sends the user back to, where there is one.
      */
     public function linkToken(User $user, ?string $accessToken = null): string
     {
+        $redirectUri = $this->redirectUri();
+
         return $this->post('/link/token/create', [
             'client_name' => config('services.plaid.client_name'),
             'language' => 'en',
             'country_codes' => config('services.plaid.country_codes'),
             'user' => ['client_user_id' => (string) $user->id],
+            ...($redirectUri === null ? [] : ['redirect_uri' => $redirectUri]),
             ...($accessToken === null ? ['products' => config('services.plaid.products')] : ['access_token' => $accessToken]),
         ])['link_token'];
     }
@@ -92,6 +96,18 @@ class PlaidClient
     public function removeItem(string $accessToken): void
     {
         $this->post('/item/remove', ['access_token' => $accessToken]);
+    }
+
+    /**
+     * The connections page, by the app's own URL so it is always exactly the
+     * address allowed in Plaid's Dashboard. None without HTTPS, which Plaid
+     * insists on: Link then relies on the bank opening in its own window.
+     */
+    private function redirectUri(): ?string
+    {
+        $appUrl = rtrim((string) config('app.url'), '/');
+
+        return str_starts_with($appUrl, 'https://') ? $appUrl.route('finance.connections', absolute: false) : null;
     }
 
     /**

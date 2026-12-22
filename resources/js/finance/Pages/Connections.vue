@@ -1,7 +1,7 @@
 <script setup>
 import { router, useForm, useHttp } from '@inertiajs/vue3';
 import { IconBuildingBank, IconLink, IconPlugConnected, IconRefresh, IconTrash } from '@tabler/icons-vue';
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
 import { asDate, moneyExact } from '../lib/format';
@@ -16,6 +16,11 @@ import { asDate, moneyExact } from '../lib/format';
  * script of Plaid's, loaded only when it is first opened. It needs a link
  * token, fetched then too. Link hands back a public token, which the server
  * trades for the bank's lasting access token; that never comes to the page.
+ *
+ * A bank that signs in on its own site may send the browser back here, with
+ * an oauth_state_id in the address, rather than to the window Link opened.
+ * Link then has to be opened again with the token it started with, so that
+ * is kept in this browser while Link is open.
  */
 const props = defineProps({
     is_configured: Boolean,
@@ -31,6 +36,7 @@ const props = defineProps({
 });
 
 const PLAID_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+const LINK_KEY = 'finance.plaid-link';
 
 const tokens = useHttp({});
 const linkError = ref(null);
@@ -44,6 +50,50 @@ const loadPlaid = () => (window.Plaid ? Promise.resolve(window.Plaid) : new Prom
     script.onerror = () => reject(new Error('Plaid could not be loaded.'));
     document.head.appendChild(script);
 }));
+
+// What Link was opened with. Storage can be off; only coming back from a bank's own site needs it.
+const rememberLink = (link) => {
+    try {
+        window.localStorage.setItem(LINK_KEY, JSON.stringify(link));
+    } catch { /* As above. */ }
+};
+const forgetLink = () => {
+    try {
+        window.localStorage.removeItem(LINK_KEY);
+    } catch { /* As above. */ }
+};
+const rememberedLink = () => {
+    try {
+        return JSON.parse(window.localStorage.getItem(LINK_KEY));
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * Shows Link for a token, and on the way back from a bank's own site, with
+ * the address it came back to.
+ */
+const showLink = (Plaid, { token, item_id }, receivedRedirectUri = null) => {
+    Plaid.create({
+        token,
+        ...(receivedRedirectUri ? { receivedRedirectUri } : {}),
+        onSuccess: (publicToken) => {
+            forgetLink();
+
+            if (item_id) {
+                router.post(`/finance/connections/${item_id}/refresh`, {}, { preserveScroll: true });
+            } else {
+                router.post('/finance/connections', { public_token: publicToken });
+            }
+        },
+        onExit: (error) => {
+            forgetLink();
+
+            if (error) linkError.value = error.display_message || error.error_message || 'The bank was not connected.';
+        },
+    }).open();
+};
 
 /**
  * Opens Link: to connect a new bank, or given one already connected, to sign
@@ -59,25 +109,46 @@ const openLink = async (item = null) => {
             tokens.post(item ? `/finance/connections/${item.id}/link-token` : '/finance/connections/link-token'),
         ]);
 
-        Plaid.create({
-            token: response.link_token,
-            onSuccess: (publicToken) => {
-                if (item) {
-                    router.post(`/finance/connections/${item.id}/refresh`, {}, { preserveScroll: true });
-                } else {
-                    router.post('/finance/connections', { public_token: publicToken });
-                }
-            },
-            onExit: (error) => {
-                if (error) linkError.value = error.display_message || error.error_message || 'The bank was not connected.';
-            },
-        }).open();
+        const link = { token: response.link_token, item_id: item?.id ?? null };
+
+        rememberLink(link);
+        showLink(Plaid, link);
     } catch (error) {
         linkError.value = error?.response?.data?.message ?? error?.message ?? 'Plaid could not be opened.';
     } finally {
         opening.value = false;
     }
 };
+
+/**
+ * Carries on where Link left off when a bank's own site sent the user back.
+ * The address is cleaned first, so a reload doesn't try it a second time.
+ */
+onMounted(async () => {
+    const returnedTo = window.location.href;
+
+    if (!props.manages_connections || !new URL(returnedTo).searchParams.has('oauth_state_id')) return;
+
+    const link = rememberedLink();
+
+    router.replace({ url: '/finance/connections', preserveState: true, preserveScroll: true });
+
+    if (!link?.token) {
+        linkError.value = 'The bank sent you back, but the sign-in was started in another browser or has ended. Try again.';
+
+        return;
+    }
+
+    opening.value = true;
+
+    try {
+        showLink(await loadPlaid(), link, returnedTo);
+    } catch (error) {
+        linkError.value = error?.message ?? 'Plaid could not be opened.';
+    } finally {
+        opening.value = false;
+    }
+});
 
 const refresh = (item) => router.post(`/finance/connections/${item.id}/refresh`, {}, { preserveScroll: true });
 
