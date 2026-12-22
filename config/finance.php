@@ -1194,6 +1194,8 @@ return [
         'transfers' => ['TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS', 'LOAN_DISBURSEMENTS', 'BANK_FEES_OVERDRAFT_FEES'],
         // Transfers in that can be pay: checked against the incomes first.
         'possible_income' => ['TRANSFER_IN_DEPOSIT', 'TRANSFER_IN_TRANSFER_IN_FROM_APPS', 'TRANSFER_IN_OTHER_TRANSFER_IN'],
+        // From or to anyone, so what one was says nothing about the next.
+        'anonymous' => ['TRANSFER_IN_DEPOSIT', 'TRANSFER_OUT_WITHDRAWAL'],
         'map' => [
             'FOOD_AND_DRINK_GROCERIES' => ['categories' => ['food', 'household'], 'words' => ['grocer', 'food']],
             'FOOD_AND_DRINK' => ['categories' => ['dining', 'food'], 'words' => ['eat', 'dining', 'restaurant', 'take', 'coffee']],
@@ -1208,6 +1210,10 @@ return [
             'TRAVEL' => ['categories' => ['travel']],
             'MEDICAL' => ['categories' => ['healthcare']],
             'ENTERTAINMENT_TV_AND_MOVIES' => ['categories' => ['subscriptions', 'entertainment']],
+            'ENTERTAINMENT_MUSIC_AND_AUDIO' => ['categories' => ['subscriptions', 'entertainment']],
+            // Anything from a game to an app store: never guessed by category.
+            'ENTERTAINMENT_VIDEO_GAMES' => ['categories' => []],
+            'ENTERTAINMENT_OTHER_ENTERTAINMENT' => ['categories' => []],
             'ENTERTAINMENT' => ['categories' => ['entertainment']],
             'PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS' => ['categories' => ['other_expense', 'entertainment'], 'words' => ['climb', 'gym', 'fitness']],
             'GENERAL_SERVICES_INSURANCE' => ['categories' => ['insurance']],

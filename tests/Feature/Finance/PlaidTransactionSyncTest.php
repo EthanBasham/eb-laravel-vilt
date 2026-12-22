@@ -88,7 +88,7 @@ it('stores the transactions from the month the first bank was connected, guessin
     $guesses = BankTransaction::query()->where('status', 'unreviewed')->get()->keyBy('transaction_id');
 
     expect($guesses)->not->toHaveKey('t-old')
-        ->and($guesses['t-netflix'])->flow_id->toBe($netflix->id)->guessed_as->toBe('expense')->guess_reason->toBe('Matches Netflix, $15.49 on the 12th')
+        ->and($guesses['t-netflix'])->flow_id->toBe($netflix->id)->guessed_as->toBe('expense')->guess_reason->toBe('Named like Netflix')
         ->and($guesses['t-tj'])->flow_id->toBe($groceries->id)->guess_reason->toBe('Plaid: Food and drink groceries')
         ->and($guesses['t-coffee'])->flow_id->toBe($dining->id)->guess_reason->toBe('You approved Starbucks as Coffee before')
         ->and($guesses['t-card'])->guessed_as->toBe('transfer')->flow_id->toBeNull()

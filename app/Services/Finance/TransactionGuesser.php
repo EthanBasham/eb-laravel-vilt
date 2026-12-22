@@ -16,18 +16,23 @@ use App\Models\User;
  *  1. What the user decided for the same merchant before: the expense or
  *     income it was approved against (followed to the term of its history
  *     running that day, so a price change is kept up with), or a transfer.
- *     A one-time income is no precedent: it won't be paid again.
+ *     A one-time flow is no precedent: it won't come again. Nor is a bill
+ *     for a charge nothing like it in amount, nor anything for a check or
+ *     cash, which come from anyone.
  *  2. A deposit Plaid only supposes is a transfer (a check, a payment app)
- *     that matches an income as in 4: that income.
- *  3. Plaid's category, when it is one that moves money between accounts
+ *     that matches an income as in 5: that income.
+ *  3. The expense its merchant is named like ("Belden Reserve").
+ *  4. Plaid's category, when it is one that moves money between accounts
  *     (a card or loan payment): a transfer.
- *  4. Its amount and day: a charge within 2% (at least $1) of what an
+ *  5. Its amount and day: a charge within 2% (at least $1) of what an
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
  *     puts in the bank — its take-home, for a paycheck. A one-time income
- *     can take two weeks to be deposited.
- *  5. Plaid's category (config finance.plaid_categories): an expense when
- *     exactly one running expense fits it; a deposit Plaid
+ *     can take two weeks to be deposited. When Plaid's category is not one
+ *     the expense's fits, only to the cent: a $20.49 grocery run is not the
+ *     $20.79 Spotify.
+ *  6. Plaid's category (config finance.plaid_categories): an expense when
+ *     exactly one landing that month fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
  * Anything else is left unassigned. A transaction the user has placed
@@ -94,12 +99,15 @@ class TransactionGuesser
 
     /**
      * @param  Collection<int, Flow>  $leaves
-     * @param  Collection<string, BankTransaction>  $decisions
+     * @param  Collection<string, Collection<int, BankTransaction>>  $decisions
      * @return array{0: string|null, 1: int|null, 2: string|null}
      */
     private function guessOne(BankTransaction $transaction, Collection $leaves, Collection $decisions, ?float $inflationRate): array
     {
-        $before = $decisions->get($transaction->merchant_key);
+        $config = config('finance.plaid_categories');
+        $isAnonymous = $transaction->merchant_name === null && in_array($transaction->category_detailed, $config['anonymous'], true);
+        $before = $isAnonymous ? null : $decisions->get($transaction->merchant_key, collect())
+            ->first(fn (BankTransaction $decision): bool => $this->isPrecedent($decision, $transaction, $leaves, $inflationRate));
 
         if ($before !== null && $before->status === 'transfer') {
             return ['transfer', null, "You marked {$before->merchant} as a transfer before"];
@@ -111,13 +119,11 @@ class TransactionGuesser
 
         $previous = $before === null ? null : $leaves->firstWhere('id', $before->flow_id);
 
-        if ($previous !== null && ! ($previous->is_income && $previous->frequency === 'once')) {
+        if ($previous !== null) {
             $term = $this->termOn($previous, $transaction->on, $leaves);
 
             return [$term->direction, $term->id, "You approved {$before->merchant} as {$term->name} before"];
         }
-
-        $config = config('finance.plaid_categories');
 
         // Plaid files any check or app payment as a transfer in, pay included.
         if (! $transaction->is_spending && in_array($transaction->category_detailed, $config['possible_income'], true)) {
@@ -126,6 +132,12 @@ class TransactionGuesser
             if ($income !== null) {
                 return ['income', $income[0]->id, $income[1]];
             }
+        }
+
+        $namesake = $transaction->is_spending && $transaction->category !== 'LOAN_PAYMENTS' ? $this->byName($transaction, $leaves, $config['map']) : null;
+
+        if ($namesake !== null) {
+            return ['expense', $namesake->id, "Named like {$namesake->name}"];
         }
 
         // Before amounts: a $25 card payment is not the $25 phone bill due that week.
@@ -139,7 +151,7 @@ class TransactionGuesser
             return [$byAmount[0]->direction, $byAmount[0]->id, $byAmount[1]];
         }
 
-        $fit = $transaction->is_spending ? $this->byCategory($transaction, $leaves, $config['map']) : $this->incomeByCategory($transaction, $leaves);
+        $fit = $transaction->is_spending ? $this->byCategory($transaction, $leaves, $config['map'], $inflationRate) : $this->incomeByCategory($transaction, $leaves);
 
         if ($fit !== null) {
             return [$fit->direction, $fit->id, 'Plaid: '.$this->categoryLabel($transaction->category_detailed ?? $transaction->category)];
@@ -158,11 +170,16 @@ class TransactionGuesser
     private function byAmount(BankTransaction $transaction, Collection $leaves, ?float $inflationRate): ?array
     {
         $amount = abs($transaction->amount);
+        $isExact = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) < 0.005;
         $isClose = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) <= max(1.0, $expected * 0.02);
+        $map = config('finance.plaid_categories.map');
+        // A bill's last payment can post days after the bill ended.
+        $lately = $transaction->on->copy()->subDays(3);
 
         $matches = $leaves
-            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && $this->runsOn($flow, $transaction->on))
-            ->map(function (Flow $flow) use ($transaction, $inflationRate, $isClose): ?array {
+            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && ($this->runsOn($flow, $transaction->on) || $this->runsOn($flow, $lately)))
+            ->map(function (Flow $flow) use ($transaction, $inflationRate, $isExact, $isClose, $map): ?array {
+                $fits = ! $flow->is_income && $this->contradicts($flow, $transaction, $map) ? $isExact : $isClose;
                 $share = $flow->is_income ? $flow->take_home_share : 1.0;
 
                 $daysLate = $flow->is_income && $flow->frequency === 'once' ? DepositMatcher::DAYS_LATE : 3;
@@ -172,7 +189,7 @@ class TransactionGuesser
                     $daysAfter = $landing['on'] === null ? 0 : (int) Carbon::parse($landing['on'])->diffInDays($transaction->on, false);
                     $isNear = $daysAfter >= -3 && $daysAfter <= $daysLate;
 
-                    if ($isNear && $isClose($expected)) {
+                    if ($isNear && $fits($expected)) {
                         $when = $landing['on'] === null ? 'this month' : 'on '.(Carbon::parse($landing['on'])->isSameMonth($transaction->on) ? 'the '.Carbon::parse($landing['on'])->format('jS') : Carbon::parse($landing['on'])->format('M j'));
 
                         return [$flow, "Matches {$flow->name}, \$".number_format($expected, 2)." {$when}"];
@@ -208,14 +225,82 @@ class TransactionGuesser
     }
 
     /**
-     * The one running expense Plaid's category fits, and whose name holds
-     * one of its words when it has any: a ride share is not the Gas budget
-     * just because Gas is the only travel expense.
+     * The running expense the merchant is named like: one's name is within
+     * the other's, as whole words. A name of one word found in a longer
+     * merchant's ("Electric") must fit Plaid's category too, and a merchant
+     * of one word must be the expense's whole name. The longest name wins.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  array<string, array{categories: list<string>, words?: list<string>}>  $map
      */
-    private function byCategory(BankTransaction $transaction, Collection $leaves, array $map): ?Flow
+    private function byName(BankTransaction $transaction, Collection $leaves, array $map): ?Flow
+    {
+        $merchant = $transaction->merchant_key;
+
+        $fits = $leaves
+            ->filter(fn (Flow $flow): bool => ! $flow->is_income && $flow->frequency !== 'once' && $this->runsOn($flow, $transaction->on))
+            ->map(fn (Flow $flow): array => ['flow' => $flow, 'name' => BankTransaction::keyFor(null, $flow->name)])
+            ->filter(fn (array $fit): bool => strlen($fit['name']) >= 3 && match (true) {
+                $fit['name'] === $merchant => true,
+                str_contains(" {$merchant} ", " {$fit['name']} ") => str_contains($fit['name'], ' ') || ! $this->contradicts($fit['flow'], $transaction, $map),
+                default => str_contains($merchant, ' ') && str_contains(" {$fit['name']} ", " {$merchant} "),
+            });
+
+        $longest = $fits->groupBy(fn (array $fit): int => strlen($fit['name']))->sortKeysDesc()->first();
+
+        return $longest?->count() === 1 ? $longest->first()['flow'] : null;
+    }
+
+    /**
+     * Whether Plaid's category says a charge is not this expense: it is one
+     * the map knows, and the expense's own category is not among its.
+     *
+     * @param  array<string, array{categories: list<string>, words?: list<string>}>  $map
+     */
+    private function contradicts(Flow $flow, BankTransaction $transaction, array $map): bool
+    {
+        $rule = $map[$transaction->category_detailed] ?? $map[$transaction->category] ?? null;
+
+        return $rule !== null && ! in_array($flow->category, $rule['categories'], true);
+    }
+
+    /**
+     * Whether a past decision about a merchant says what this transaction is.
+     * One about a one-time flow, or a charge split between several, does not.
+     * Nor does one about a bill with a day of its own, when this charge is
+     * nothing like what the bill, or the charge decided about, came to: $107
+     * at the same shop is not the $9 subscription.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     */
+    private function isPrecedent(BankTransaction $decision, BankTransaction $transaction, Collection $leaves, ?float $inflationRate): bool
+    {
+        if ($decision->status !== 'approved') {
+            return true;
+        }
+
+        $flow = $leaves->firstWhere('id', $decision->flow_id);
+
+        if ($flow === null || $flow->frequency === 'once') {
+            return false;
+        }
+
+        $landings = $flow->is_income ? [] : array_filter($this->termOn($flow, $transaction->on, $leaves)->occurrencesIn($transaction->month, $inflationRate), fn (array $landing): bool => $landing['on'] !== null);
+        $isLike = fn (float $amount): bool => abs($transaction->amount - $amount) <= max(1.0, abs($amount) * 0.25);
+
+        return $landings === [] || $isLike($decision->amount) || collect($landings)->contains(fn (array $landing): bool => $isLike($landing['amount']));
+    }
+
+    /**
+     * The one running expense Plaid's category fits, and whose name holds
+     * one of its words when it has any: a ride share is not the Gas budget
+     * just because Gas is the only travel expense. It has to land something
+     * that month: a gym's December day pass is not the membership due in May.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @param  array<string, array{categories: list<string>, words?: list<string>}>  $map
+     */
+    private function byCategory(BankTransaction $transaction, Collection $leaves, array $map, ?float $inflationRate): ?Flow
     {
         $rule = $map[$transaction->category_detailed] ?? $map[$transaction->category] ?? null;
 
@@ -228,6 +313,8 @@ class TransactionGuesser
         if (! empty($rule['words'])) {
             $fits = $fits->filter(fn (Flow $flow): bool => str($flow->name)->lower()->contains($rule['words']))->values();
         }
+
+        $fits = $fits->filter(fn (Flow $flow): bool => $flow->landedIn($transaction->month, $inflationRate) > 0)->values();
 
         return $fits->count() === 1 ? $fits->first() : null;
     }
@@ -269,18 +356,19 @@ class TransactionGuesser
     }
 
     /**
-     * The latest decision the user made about each merchant, by merchant key.
+     * What the user decided about each merchant, by merchant key, the latest
+     * first and each outcome once.
      *
-     * @return Collection<string, BankTransaction>
+     * @return Collection<string, Collection<int, BankTransaction>>
      */
     private function decisions(User $user): Collection
     {
         return BankTransaction::query()->onlyOwnedBy($user)
             ->whereIn('status', ['approved', 'transfer', 'ignored'])
             ->orderByDesc('reviewed_at')->orderByDesc('id')
-            ->get(['id', 'merchant_key', 'name', 'merchant_name', 'status', 'flow_id'])
-            ->unique('merchant_key')
-            ->keyBy('merchant_key');
+            ->get(['id', 'merchant_key', 'name', 'merchant_name', 'status', 'flow_id', 'amount'])
+            ->groupBy('merchant_key')
+            ->map(fn (Collection $decisions): Collection => $decisions->unique(fn (BankTransaction $decision): string => "{$decision->status}@{$decision->flow_id}")->values());
     }
 
     private function runsOn(Flow $flow, Carbon $on): bool
