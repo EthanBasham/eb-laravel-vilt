@@ -247,7 +247,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         <Link v-if="row.direction === 'expense' && row.flow && !row.flow.is_itemized" :href="`/finance/cashflow/expenses/${row.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
                                         <span v-else class="font-medium text-fin-black">{{ row.name }}</span>
                                         <span class="block text-xs text-fin-grey-500">
-                                            {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.flow?.frequency === 'once'"> · one-off</template>
+                                            {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.is_unplanned"> · unplanned</template><template v-else-if="row.flow?.frequency === 'once'"> · one-off</template>
                                         </span>
                                     </td>
                                     <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>

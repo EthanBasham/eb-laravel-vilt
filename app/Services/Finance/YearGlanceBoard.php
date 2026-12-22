@@ -57,7 +57,8 @@ class YearGlanceBoard
 
         $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loans): array {
             $landed = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount'))]);
-            $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)->sum(fn (Flow $flow): float => $landed[$flow->id]);
+            // An unplanned income lands, but was never planned.
+            $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)->reject->is_unplanned->sum(fn (Flow $flow): float => $landed[$flow->id]);
             $loanPayments = (float) $loans->sum(fn (Holding $loan): float => $loan->landingIn($month, $inflationRate)['amount']);
 
             return [$month->format('Y-m') => [

@@ -505,7 +505,7 @@ return [
     */
 
     'frequencies' => [
-        'once' => ['label' => 'One time / per project', 'per_year' => 0],
+        'once' => ['label' => 'One-Time', 'per_year' => 0],
         'hourly' => ['label' => 'Hourly', 'per_year' => 52],
         'weekly' => ['label' => 'Weekly', 'per_year' => 52],
         'biweekly' => ['label' => 'Biweekly', 'per_year' => 26],

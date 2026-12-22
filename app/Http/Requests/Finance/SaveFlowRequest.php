@@ -90,6 +90,9 @@ class SaveFlowRequest extends FinanceRequest
             // An expense that costs exactly what it is planned at, so the
             // budget records it each month. Left out, it stays as it was.
             'is_exact' => ['sometimes', 'boolean'],
+            // A one-time income that came in without being counted on, left
+            // out of what the glance pages plan. Left out, it stays as it was.
+            'is_unplanned' => ['sometimes', 'boolean'],
             'starts_on' => ['nullable', 'date'],
             // A one-time amount added on Month at a Glance is recorded as
             // what its month actually came to. Not a column.
@@ -244,6 +247,8 @@ class SaveFlowRequest extends FinanceRequest
      * first marked exact: an edit that keeps it exact keeps that month, and
      * marking it again starts afresh from this one.
      *
+     * Only a one-time income can be unplanned; a bucket never is.
+     *
      * @return array<string, mixed>
      */
     public function flowAttributes(): array
@@ -285,6 +290,7 @@ class SaveFlowRequest extends FinanceRequest
                 'ends_on' => null,
                 'is_exact' => false,
                 'exact_from' => null,
+                'is_unplanned' => false,
             ];
         }
 
@@ -320,6 +326,8 @@ class SaveFlowRequest extends FinanceRequest
             'earner' => $this->earner($validated),
             'is_exact' => $isExact,
             'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
+            'is_unplanned' => $validated['direction'] === 'income' && $validated['frequency'] === 'once'
+                && ($validated['is_unplanned'] ?? $editing?->is_unplanned ?? false),
         ];
     }
 

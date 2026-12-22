@@ -25,7 +25,8 @@ use App\Models\User;
  * Planned is what lands in the month (Flow::occurrencesIn), as on Year at a
  * Glance — an annual bill in its month, not a twelfth of it every month. A
  * flotilla's loan payments are expenses here too, as on Income & expenses,
- * but nothing can be recorded against them.
+ * but nothing can be recorded against them. An unplanned one-time income is
+ * listed when it lands but plans nothing: it counts only as what came in.
  *
  * A loan's payment is the one it had that month (Holding::paymentIn()), so a
  * refinance changes it from the new loan's first payment, and a loan
@@ -84,7 +85,9 @@ class MonthGlanceBoard
 
         // An escrow is in its loan's row.
         $rows = $leaves->reject->is_escrow->map(function (Flow $flow) use ($landings, $actuals): array {
-            $planned = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
+            $landed = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
+            // An unplanned income was never counted on: it is only what came in.
+            $planned = $flow->is_unplanned ? 0.0 : $landed;
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
 
             return [
@@ -95,6 +98,8 @@ class MonthGlanceBoard
                 'holding_name' => $flow->holding?->name,
                 'is_essential' => $flow->is_essential,
                 'planned' => $planned,
+                'landed' => $landed,
+                'is_unplanned' => $flow->is_unplanned,
                 'actual' => $actual,
                 // Positive is good news either way: more in, or less out.
                 'variance' => $actual === null ? null : round($flow->is_income ? $actual - $planned : $planned - $actual, 2),
@@ -103,7 +108,7 @@ class MonthGlanceBoard
                 'spread' => round(array_sum(array_column(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] === null), 'amount')), 2),
                 'flow' => $flow->props,
             ];
-        })->filter(fn (array $row): bool => $row['planned'] != 0.0 || $row['actual'] !== null)->values();
+        })->filter(fn (array $row): bool => $row['landed'] != 0.0 || $row['actual'] !== null)->values();
 
         // A flotilla's loans are one row, and every other loan one of its own.
         $loans = $holdings->where('side', 'liability');

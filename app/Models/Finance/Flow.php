@@ -101,7 +101,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'item_category', 'item_taxation', 'item_taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'item_category', 'item_taxation', 'item_taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_unplanned', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -161,6 +161,7 @@ class Flow extends OwnedModel
             'item_taxed_portion' => 'float',
             'is_essential' => 'boolean',
             'is_exact' => 'boolean',
+            'is_unplanned' => 'boolean',
             'exact_from' => 'date',
             'is_escrow' => 'boolean',
             'cashback_rate' => 'float',
@@ -756,6 +757,20 @@ class Flow extends OwnedModel
         if ($landed != 0.0) {
             Actual::record($this, $month, $landed);
         }
+    }
+
+    /**
+     * Records what an unplanned income came to in its month, unless that
+     * month has a figure already: it is left out of what was planned, so
+     * what came in is the only place it counts.
+     */
+    public function recordUnplannedActual(?float $inflationRate): void
+    {
+        if (! $this->is_unplanned || $this->starts_on === null || $this->actuals()->whereDate('month', $this->starts_on->copy()->startOfMonth())->exists()) {
+            return;
+        }
+
+        $this->recordOneOffActual($inflationRate);
     }
 
     /**
@@ -1522,6 +1537,8 @@ class Flow extends OwnedModel
             'earner' => $this->earner,
             'is_essential' => $this->is_essential,
             'is_exact' => $this->is_exact,
+            // A one-time income that came in without being counted on.
+            'is_unplanned' => $this->is_unplanned,
             'is_escrow' => (bool) $this->is_escrow,
             'starts_on' => $this->starts_on?->toDateString(),
             'ends_on' => $this->ends_on?->toDateString(),

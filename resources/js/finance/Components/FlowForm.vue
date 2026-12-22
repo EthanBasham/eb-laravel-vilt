@@ -110,6 +110,8 @@ const form = useForm(() => ({
     is_essential: false,
     // Costs exactly the amount, so each month's actual is recorded for it.
     is_exact: false,
+    // A one-time income that came in without being counted on.
+    is_unplanned: false,
     starts_on: null,
     ends_on: null,
     holding_id: null,
@@ -531,6 +533,13 @@ const save = () => {
                     <Field v-if="form.frequency !== 'once'" label="Ends" hint="Blank means open-ended." :error="form.errors.ends_on">
                         <input v-model="form.ends_on" type="date">
                     </Field>
+                    <div v-else-if="isIncome" class="flex flex-col justify-center gap-1">
+                        <label class="flex items-center gap-2 text-sm font-medium text-fin-charcoal">
+                            <input v-model="form.is_unplanned" type="checkbox">
+                            Unplanned
+                        </label>
+                        <p class="text-xs text-fin-grey-600">Came in without being counted on: at a glance shows it as received, not planned.</p>
+                    </div>
                 </div>
 
                 <div v-if="isContinuing && !restarts" class="grid gap-4 sm:grid-cols-2">

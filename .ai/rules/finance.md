@@ -12,6 +12,9 @@ paths:
   - 'app/Services/Finance/SocialSecurity*.php'
   - 'app/Services/Finance/{FleetLedger,OutlookBoard,YearGlanceBoard}.php'
   - app/Services/Finance/ContributionLimits.php
+  - 'app/Services/Finance/{MonthGlanceBoard,YearGlanceBoard}.php'
+  - 'app/Services/Finance/{BalanceRecorder,MonthGlanceBoard}.php'
+  - app/Services/Finance/CardStatements.php
 ---
 
 # Finance
@@ -93,3 +96,6 @@ Since 2026-12-18 the Projectors' Real Estate tab (RealEstateProjectorBoard → R
 
 ## Real Estate Strategizer: RealEstatePortfolio runs RentalUnits; both real estate tools read the fleet through RentalInputs
 Since 2026-12-18 /finance/real-estate is the strategizer (the comparator is gone). A rental's month is RentalUnit::step() and a tax year of rentals RentalProjection::taxYear() — the projector and RealEstatePortfolio both use them, so change the arithmetic there, never in a copy. RentalInputs is the one reader of the fleet for rentals (series, loans, depreciation, household marginal rate/MAGI, sale_tax); the household is every flow except the included rentals'. RentalUnit is mutable: build fresh units for each strategy run (RealEstateStrategizerBoard::ownedUnit). Every strategy runs on the user's one RealEstatePlan (shared assumptions, like the retirement tabs' rates) — don't put market or property assumptions on a strategy. Portfolio tax is settled each December for all rentals together (the §469 allowance is household-wide) and paid from the cash pot. Planned next: cash-out refis, then 1031s (add rules to RealEstatePortfolio::run in the order exchange → refi → buy), then stress runs.
+
+## Unplanned one-time incomes land but plan nothing on the glance pages
+Since 2026-12-21 fin_flows.is_unplanned (only a one-time, non-bucket income; SaveFlowRequest forces false otherwise) keeps an income out of Month/Year at a Glance's planned totals. MonthGlanceBoard rows carry planned 0, `landed` (what it came to) and is_unplanned, and are kept by landed, not planned. YearGlanceBoard's planned income rejects it but landed_ids still counts it as unrecorded. FlowController records its month's actual on store/update (Flow::recordUnplannedActual) unless one exists. Projections, taxes and cash on hand still count it like any income.

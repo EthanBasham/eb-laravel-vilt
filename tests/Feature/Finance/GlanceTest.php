@@ -303,6 +303,45 @@ it('leaves a one-off unrecorded when it is still to come or added from elsewhere
     'not one-time' => [['frequency' => 'monthly']],
 ]);
 
+it('leaves an unplanned income out of what was planned and counts it as what came in', function () {
+    $user = User::factory()->create();
+    Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Salary', 'amount' => 3000, 'frequency' => 'monthly', 'taxation' => null]);
+    Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Windfall', 'amount' => 800, 'frequency' => 'once', 'starts_on' => '2026-10-04', 'taxation' => null, 'is_unplanned' => true]);
+
+    $month = monthPage($user);
+    $windfall = collect($month['income'])->firstWhere('name', 'Windfall');
+    $year = collect(test()->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))->inertiaProps()['year_glance']['months'])->firstWhere('month', '2026-10');
+
+    expect($windfall)->toMatchArray(['planned' => 0.0, 'landed' => 800.0, 'is_unplanned' => true])
+        ->and($month['totals']['planned_income'])->toEqual(3000)
+        ->and($year['income'])->toEqual(3000);
+});
+
+it('records an unplanned income as what its month came to, keeping a figure already there', function () {
+    $user = User::factory()->create();
+    $payload = oneOffPayload(['direction' => 'income', 'category' => 'contract', 'name' => 'Windfall', 'record_actual' => false, 'is_unplanned' => true]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), $payload)->assertSessionHasNoErrors();
+    $windfall = Flow::query()->sole();
+    Actual::record($windfall, Carbon::parse('2026-10-01'), 600);
+
+    $this->actingAs($user)->put(route('finance.flows.update', $windfall), $payload)->assertSessionHasNoErrors();
+
+    expect($windfall->fresh()->is_unplanned)->toBeTrue()
+        ->and(Actual::query()->sole()->amount)->toEqual(600);
+});
+
+it('keeps unplanned only on a one-time income', function (array $overrides) {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->post(route('finance.flows.store'), oneOffPayload(['is_unplanned' => true, 'record_actual' => false, ...$overrides]))->assertSessionHasNoErrors();
+
+    expect(Flow::query()->sole()->is_unplanned)->toBeFalse();
+})->with([
+    'an expense' => [[]],
+    'a monthly income' => [['direction' => 'income', 'category' => 'contract', 'frequency' => 'monthly']],
+]);
+
 it('puts each amount on its day in the calendar and spreads the rest', function () {
     $user = User::factory()->create();
     Flow::factory()->income()->create(['user_id' => $user->id, 'name' => 'Pay', 'amount' => 2000, 'frequency' => 'semimonthly', 'schedule' => ['days' => [1, 15]], 'taxation' => null]);

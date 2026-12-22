@@ -1,10 +1,11 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
 import { IconArrowNarrowRight } from '@tabler/icons-vue';
+import { computed } from 'vue';
 
 /**
  * A month's line's actual figure, with a button that fills it in with what
- * was planned.
+ * was planned — or, for an unplanned income, what it came to.
  *
  * Recording is one small PUT, sent when the field is left (the `change`
  * event), not on every keystroke. An emptied field sends null, which the
@@ -12,10 +13,12 @@ import { IconArrowNarrowRight } from '@tabler/icons-vue';
  * month where the bill really was nothing.
  */
 const props = defineProps({
-    // A month's row: { id, name, planned, actual }.
+    // A month's row: { id, name, planned, landed, is_unplanned, actual }.
     row: { type: Object, required: true },
     month: { type: String, required: true },
 });
+
+const expected = computed(() => (props.row.is_unplanned ? props.row.landed : props.row.planned));
 
 const record = (amount) => {
     router.put(`/finance/glance/actuals/${props.row.id}`, { month: props.month, amount }, {
@@ -35,9 +38,10 @@ const onChange = (event) => {
     <div class="flex items-center gap-1">
         <button
             type="button" class="fin-icon-btn shrink-0 disabled:invisible"
-            :disabled="row.actual === row.planned"
-            :aria-label="`Fill the actual for ${row.name} with what was planned`" title="Same as planned"
-            @click="record(row.planned)"
+            :disabled="row.actual === expected"
+            :aria-label="row.is_unplanned ? `Fill the actual for ${row.name} with what it came to` : `Fill the actual for ${row.name} with what was planned`"
+            :title="row.is_unplanned ? 'Same as entered' : 'Same as planned'"
+            @click="record(expected)"
         >
             <IconArrowNarrowRight :size="16" />
         </button>
