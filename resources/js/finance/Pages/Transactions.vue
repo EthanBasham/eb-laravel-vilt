@@ -1,8 +1,10 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconArrowBackUp, IconArrowsExchange, IconCheck, IconEyeOff, IconReceipt } from '@tabler/icons-vue';
+import { IconArrowBackUp, IconArrowsExchange, IconCheck, IconEyeOff, IconLink, IconReceipt } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import FinShell from '../Components/FinShell.vue';
+import FlowPicker from '../Components/FlowPicker.vue';
+import MatchDepositsDialog from '../Components/MatchDepositsDialog.vue';
 import { asDate, moneyExact } from '../lib/format';
 
 /**
@@ -16,7 +18,9 @@ import { asDate, moneyExact } from '../lib/format';
  *
  * Deposits are only checked: each set against an income shows whether it
  * brought in what the income was expected to put in the bank (its
- * take-home, for a paycheck). Confirming one records nothing.
+ * take-home, for a paycheck). Confirming one records nothing. Deposits that
+ * only add up together are matched to several incomes at once, then listed as
+ * one; the page suggests a match when the totals agree to the cent.
  *
  * Amounts are Plaid's way round: positive is money out. They are shown the
  * other way, money in with a plus.
@@ -37,6 +41,10 @@ const props = defineProps({
     // What a transaction can be put against: { id, name, category_label }.
     expenses: Array,
     incomes: Array,
+    // By day, what each income was due around then: { id, amount, payday? }, largest first.
+    dues: Object,
+    // Deposits that add up to several incomes: { ids, flow_ids, total }.
+    suggestions: Array,
 });
 
 const tabs = [
@@ -55,16 +63,24 @@ const selected = ref([]);
 
 watch(() => props.transactions, (transactions) => {
     picks.value = Object.fromEntries(transactions.map((transaction) => [transaction.id, transaction.flow_id]));
-    selected.value = selected.value.filter((id) => transactions.some((transaction) => transaction.id === id));
+    selected.value = selected.value.filter((id) => transactions.some((transaction) => transaction.id === id && transaction.status === 'unreviewed'));
 }, { immediate: true });
 
 const isReviewing = computed(() => ['review', 'deposits'].includes(props.tab));
 // Still to decide about; a confirmed deposit can only be undone.
 const isOpen = (transaction) => isReviewing.value && transaction.status === 'unreviewed';
 const choicesFor = (transaction) => (transaction.amount < 0 && transaction.guessed_as !== 'expense' ? [...props.incomes, ...props.expenses] : props.expenses);
+const open = computed(() => props.transactions.filter(isOpen));
 const allSelected = computed({
-    get: () => props.transactions.length > 0 && selected.value.length === props.transactions.length,
-    set: (on) => { selected.value = on ? props.transactions.map((transaction) => transaction.id) : []; },
+    get: () => open.value.length > 0 && selected.value.length === open.value.length,
+    set: (on) => { selected.value = on ? open.value.map((transaction) => transaction.id) : []; },
+});
+
+// Deposits confirmed together are one row, where the first of them would be.
+const rows = computed(() => {
+    const seen = new Set();
+
+    return props.transactions.filter(({ match }) => !match || (!seen.has(match.id) && seen.add(match.id)));
 });
 
 const busy = ref(false);
@@ -75,6 +91,29 @@ const send = (action, ids, flowId = null) => {
         onFinish: () => { busy.value = false; },
     });
 };
+
+// Matching the ticked deposits by hand, and the suggested ones in one go.
+const isMatching = ref(false);
+const chosen = computed(() => props.transactions.filter((transaction) => selected.value.includes(transaction.id)));
+const canMatch = computed(() => props.tab === 'deposits' && chosen.value.every((transaction) => transaction.amount < 0 && !transaction.is_pending));
+// What each income was due around the ticked deposits: the last one's day
+// says, but an income paid several times a month is due each payday they cover.
+const duesOfChosen = computed(() => {
+    const days = [...new Set(chosen.value.map((transaction) => transaction.on))].sort();
+    const paydays = new Map(days.flatMap((day) => props.dues[day] ?? []).filter((due) => due.payday).map((due) => [`${due.id}@${due.payday}`, due]));
+    const totals = new Map();
+
+    paydays.forEach(({ id, amount }) => totals.set(id, (totals.get(id) ?? 0) + amount));
+
+    return [...(props.dues[days.at(-1)] ?? []).filter((due) => !due.payday), ...Array.from(totals, ([id, amount]) => ({ id, amount }))];
+});
+const incomeName = (id) => props.incomes.find((income) => income.id === id)?.name;
+const payerOf = (suggestion) => props.transactions.find((transaction) => transaction.id === suggestion.ids[0])?.merchant;
+const accept = ({ ids, flow_ids: flowIds }) => router.post('/finance/transactions/match', { ids, flow_ids: flowIds }, {
+    preserveScroll: true,
+    onStart: () => { busy.value = true; },
+    onFinish: () => { busy.value = false; },
+});
 
 // Approves one row: as guessed, or moved to what was picked on it.
 const approve = (transaction) => send('approve', [transaction.id], picks.value[transaction.id] !== transaction.flow_id ? picks.value[transaction.id] : null);
@@ -123,9 +162,21 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                 </div>
             </div>
 
+            <div v-for="suggestion in suggestions" :key="suggestion.ids.join()" class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-fin-green-500 bg-fin-green-50 px-5 py-4 text-sm">
+                <div class="min-w-0 flex-1">
+                    <p class="font-medium text-fin-black">
+                        {{ suggestion.ids.length === 1 ? 'This deposit is' : `These ${suggestion.ids.length} deposits come to` }} {{ moneyExact(suggestion.total) }}, exactly what {{ suggestion.flow_ids.length === 1 ? 'this income was' : `these ${suggestion.flow_ids.length} incomes were` }} due
+                    </p>
+                    <p class="mt-1 text-fin-charcoal">{{ suggestion.flow_ids.map(incomeName).join(', ') }}</p>
+                    <p class="mt-0.5 truncate text-xs text-fin-grey-500">{{ payerOf(suggestion) }}</p>
+                </div>
+                <button type="button" class="fin-btn fin-btn-primary" :disabled="busy" @click="accept(suggestion)"><IconCheck :size="16" /> Confirm match</button>
+            </div>
+
             <div v-if="isReviewing && selected.length" class="flex flex-wrap items-center gap-2 rounded-xl bg-fin-green-50 px-4 py-2 text-sm">
                 <span class="font-medium text-fin-black">{{ selected.length }} selected</span>
                 <button type="button" class="fin-btn fin-btn-primary" :disabled="busy" @click="send('approve', selected)"><IconCheck :size="16" /> Approve as guessed</button>
+                <button v-if="canMatch" type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="isMatching = true"><IconLink :size="16" /> Match together</button>
                 <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('transfer', selected)"><IconArrowsExchange :size="16" /> Transfers</button>
                 <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('ignore', selected)"><IconEyeOff :size="16" /> Ignore</button>
             </div>
@@ -148,26 +199,36 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                 {{ tab === 'review' ? 'Nothing to review. New transactions arrive with each refresh.' : 'Nothing here.' }}
                             </td>
                         </tr>
-                        <tr v-for="transaction in transactions" :key="transaction.id" class="border-b border-fin-grey-100 align-top last:border-0" :class="{ 'text-fin-grey-500': transaction.is_pending || transaction.is_removed }">
-                            <td v-if="isReviewing" class="px-4 py-2.5"><input v-model="selected" type="checkbox" :value="transaction.id" :aria-label="`Select ${transaction.merchant}`"></td>
+                        <tr v-for="transaction in rows" :key="transaction.id" class="border-b border-fin-grey-100 align-top last:border-0" :class="{ 'text-fin-grey-500': transaction.is_pending || transaction.is_removed }">
+                            <td v-if="isReviewing" class="px-4 py-2.5"><input v-if="isOpen(transaction)" v-model="selected" type="checkbox" :value="transaction.id" :aria-label="`Select ${transaction.merchant}`"></td>
                             <td class="whitespace-nowrap px-4 py-2.5 text-fin-charcoal">{{ asDate(transaction.on, { month: 'short', day: 'numeric' }) }}</td>
                             <td class="px-3 py-2.5">
                                 <span class="font-medium text-fin-black">{{ transaction.merchant }}</span>
                                 <span v-if="transaction.is_pending" class="ml-1.5 rounded-full bg-fin-grey-100 px-2 py-0.5 text-xs text-fin-grey-600">Pending</span>
-                                <span class="block text-xs text-fin-grey-500">{{ transaction.account }}<template v-if="transaction.name !== transaction.merchant"> · {{ transaction.name }}</template></span>
+                                <span v-if="transaction.match" class="block text-xs text-fin-grey-500">
+                                    {{ transaction.match.transactions.map((deposit) => `${asDate(deposit.on, { month: 'short', day: 'numeric' })} ${moneyExact(-deposit.amount)}`).join(' + ') }}
+                                </span>
+                                <span v-else class="block text-xs text-fin-grey-500">{{ transaction.account }}<template v-if="transaction.name !== transaction.merchant"> · {{ transaction.name }}</template></span>
                             </td>
-                            <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ amountOf(transaction) }}</td>
+                            <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ transaction.match ? `+${moneyExact(transaction.match.received)}` : amountOf(transaction) }}</td>
                             <td class="min-w-60 px-3 py-2.5">
                                 <template v-if="isOpen(transaction)">
-                                    <div class="fin-field">
-                                        <select v-model="picks[transaction.id]" :aria-label="`What ${transaction.merchant} was for`">
-                                            <option :value="null">{{ guessLabel(transaction) ?? 'Not known yet' }}</option>
-                                            <option v-for="flow in choicesFor(transaction)" :key="flow.id" :value="flow.id">{{ flow.name }}</option>
-                                        </select>
-                                    </div>
+                                    <FlowPicker
+                                        v-model="picks[transaction.id]"
+                                        class="max-w-80"
+                                        :choices="choicesFor(transaction)"
+                                        :dues="transaction.amount < 0 ? dues[transaction.on] : []"
+                                        :placeholder="guessLabel(transaction) ?? 'Not known yet'"
+                                        :label="`What ${transaction.merchant} was for`"
+                                    />
                                     <span v-if="transaction.guess_reason" class="mt-1 block text-xs text-fin-grey-500">{{ transaction.guess_reason }}</span>
                                     <span v-if="transaction.differs" class="mt-1 block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
                                     <span v-else-if="transaction.expected" class="mt-1 block text-xs text-fin-green-700">As expected</span>
+                                </template>
+                                <template v-else-if="transaction.match">
+                                    <span v-for="line in transaction.match.lines" :key="line.name" class="flex justify-between gap-4 text-fin-charcoal"><span>{{ line.name }}</span><span class="tabular-nums">{{ moneyExact(line.amount) }}</span></span>
+                                    <span v-if="transaction.match.differs" class="block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.match.expected) }}, got {{ moneyExact(transaction.match.received) }}</span>
+                                    <span v-else class="block text-xs text-fin-grey-500">Confirmed together</span>
                                 </template>
                                 <template v-else>
                                     <span class="text-fin-charcoal">{{ transaction.flow_name ?? '—' }}</span>
@@ -188,12 +249,14 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                     <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', [transaction.id])"><IconArrowsExchange :size="16" /></button>
                                     <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Ignore ${transaction.merchant}`" title="Ignore" @click="send('ignore', [transaction.id])"><IconEyeOff :size="16" /></button>
                                 </template>
-                                <button v-else-if="!transaction.is_removed" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Put ${transaction.merchant} back up for review`" title="Undo" @click="send('undo', [transaction.id])"><IconArrowBackUp :size="16" /></button>
+                                <button v-else-if="!transaction.is_removed" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Put ${transaction.merchant} back up for review`" title="Undo" @click="send('undo', transaction.match ? transaction.match.transactions.map((deposit) => deposit.id) : [transaction.id])"><IconArrowBackUp :size="16" /></button>
                             </td>
                         </tr>
                     </tbody>
                 </table>
             </div>
+
+            <MatchDepositsDialog :open="isMatching" :deposits="chosen" :incomes="incomes" :dues="duesOfChosen" @close="isMatching = false" @matched="selected = []" />
 
             <p v-if="has_banks" class="text-xs text-fin-grey-500">Transactions from {{ asDate(review_from) }} on are brought in.</p>
         </div>

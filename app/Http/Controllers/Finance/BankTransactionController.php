@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Finance\MatchDepositsRequest;
 use App\Http\Requests\Finance\ReviewTransactionsRequest;
 use App\Services\Finance\TransactionReview;
 use App\Services\Finance\TransactionsBoard;
@@ -30,6 +31,15 @@ class BankTransactionController extends Controller
             $filters['tab'] ?? 'review',
             isset($filters['month']) ? Carbon::createFromFormat('!Y-m', $filters['month']) : null,
         ));
+    }
+
+    /** Confirms deposits together against the incomes they paid. */
+    public function match(MatchDepositsRequest $request, TransactionReview $review): RedirectResponse
+    {
+        $deposits = $request->deposits();
+        $review->match($request->user(), $deposits, $request->incomes());
+
+        return back()->with('success', $deposits->count().' '.($deposits->count() === 1 ? 'deposit' : 'deposits').' confirmed.');
     }
 
     public function review(ReviewTransactionsRequest $request, TransactionReview $review): RedirectResponse

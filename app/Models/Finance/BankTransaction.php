@@ -20,18 +20,20 @@ use Database\Factories\Finance\BankTransactionFactory;
  * makes it part of its expense's actual for the month of `on`, the day the
  * card was charged. A deposit approved against an income is only checked
  * against it: nothing is recorded to incomes. `transfer` and `ignored` count
- * nowhere.
+ * nowhere. Deposits confirmed together against several incomes name their
+ * TransactionMatch instead of a flow.
  *
  * `amount` is Plaid's: positive is money out, negative money in, so a
  * refund at a shop is negative and takes from its expense.
  *
  * @property-read bool $is_spending
  * @property-read bool $is_counted
+ * @property-read bool $is_open_deposit
  * @property-read Carbon $month
  * @property-read string $merchant
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
+#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
 class BankTransaction extends OwnedModel
 {
     /** @use HasFactory<BankTransactionFactory> */
@@ -85,6 +87,12 @@ class BankTransaction extends OwnedModel
     protected function isCounted(): Attribute
     {
         return Attribute::get(fn (): bool => $this->removed_at === null && in_array($this->status, ['unreviewed', 'approved'], true));
+    }
+
+    /** Money in, posted and still to be decided about: what can go in a match. */
+    protected function isOpenDeposit(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->amount < 0 && $this->status === 'unreviewed' && ! $this->is_pending && $this->removed_at === null);
     }
 
     /** The month it counts in: the month of the day it was charged. */
@@ -150,5 +158,11 @@ class BankTransaction extends OwnedModel
     public function flow(): BelongsTo
     {
         return $this->belongsTo(Flow::class);
+    }
+
+    /** @return BelongsTo<TransactionMatch, $this> */
+    public function transactionMatch(): BelongsTo
+    {
+        return $this->belongsTo(TransactionMatch::class);
     }
 }

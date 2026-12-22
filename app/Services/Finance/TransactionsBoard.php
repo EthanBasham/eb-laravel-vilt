@@ -18,7 +18,8 @@ use App\Models\User;
  *  - `deposits`: money in that is not a refund, unreviewed or confirmed
  *    against an income, each checked against what that income was
  *    expected to put in the bank (its take-home, for a paycheck). Nothing
- *    is recorded to incomes;
+ *    is recorded to incomes. Those confirmed together carry their `match`,
+ *    and `suggestions` are deposits that add up to several incomes' pay;
  *  - `approved`: what counts in an expense's actuals, and any the bank has
  *    since withdrawn;
  *  - `other`: transfers and ignored ones.
@@ -32,7 +33,7 @@ class TransactionsBoard
 
     private const LIMIT = 500;
 
-    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync) {}
+    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher) {}
 
     /**
      * @return array<string, mixed>
@@ -41,12 +42,12 @@ class TransactionsBoard
     {
         $from = $this->sync->reviewFrom($user->id);
         $leaves = $this->guesser->leaves($user)->reject(fn (Flow $flow): bool => $flow->ends_on !== null && $flow->ends_on->lt($from));
-        $names = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $this->nameOf($flow)]);
+        $names = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->full_name]);
 
         $inflationRate = Profile::for($user)->inflation_rate;
         $transactions = $this->inTab(BankTransaction::query()->onlyOwnedBy($user), $tab)
             ->when($month !== null, fn (Builder $query) => $query->onlyIn($month))
-            ->with(['account.item', 'flow.parent'])
+            ->with(['account.item', 'flow.parent', 'transactionMatch.lines.flow.parent', 'transactionMatch.transactions'])
             ->inDefaultOrder()->limit(self::LIMIT)->get();
 
         $months = BankTransaction::query()->onlyOwnedBy($user)->pluck('on')
@@ -63,11 +64,14 @@ class TransactionsBoard
             'transactions' => $transactions->map(fn (BankTransaction $transaction): array => [
                 ...$transaction->props,
                 'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
-                'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $this->nameOf($transaction->flow)),
+                'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $transaction->flow->full_name),
+                'match' => $transaction->transactionMatch?->props,
                 ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
             'expenses' => $this->choices($leaves->reject->is_income, $names),
             'incomes' => $this->choices($leaves->filter->is_income, $names),
+            'dues' => $this->matcher->dues($user, $leaves, $transactions->filter(fn (BankTransaction $transaction): bool => $transaction->amount < 0 && $transaction->status === 'unreviewed')->map(fn (BankTransaction $transaction): string => $transaction->on->toDateString()), $inflationRate),
+            'suggestions' => $tab === 'deposits' ? $this->matcher->suggestions($user, $leaves, $transactions, $inflationRate) : [],
         ];
     }
 
@@ -111,21 +115,13 @@ class TransactionsBoard
     }
 
     /**
-     * What a flow is called in a list: an item with its household expense.
-     */
-    private function nameOf(Flow $flow): string
-    {
-        return $flow->parent === null ? $flow->name : "{$flow->parent->name} › {$flow->name}";
-    }
-
-    /**
      * @param  Collection<int, Flow>  $flows
      * @param  Collection<int, string>  $names
-     * @return list<array{id: int, name: string, category_label: string}>
+     * @return list<array{id: int, name: string, category_label: string, on?: string|null}> `on` is a one-time income's day.
      */
     private function choices(Collection $flows, Collection $names): array
     {
-        return $flows->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $names[$flow->id], 'category_label' => $flow->category_label])
+        return $flows->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $names[$flow->id], 'category_label' => $flow->category_label, ...($flow->is_income ? ['on' => $flow->frequency === 'once' ? $flow->starts_on?->toDateString() : null] : [])])
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
     }
 }

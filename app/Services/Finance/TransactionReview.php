@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Profile;
+use App\Models\Finance\TransactionMatch;
 use App\Models\User;
 
 /**
@@ -19,6 +21,9 @@ use App\Models\User;
  * Undoing the last one clears the month. A deposit approved against an
  * income is only confirmed: nothing is recorded to incomes.
  *
+ * Deposits that only add up together are confirmed together (match()), and
+ * undone together: deciding again about any one of them frees the others.
+ *
  * A pending charge cannot be approved — its amount can still change — so
  * placing one only records the choice (`is_user_choice`), which carries
  * over to the posted transaction that replaces it.
@@ -28,7 +33,7 @@ use App\Models\User;
  */
 class TransactionReview
 {
-    public function __construct(private TransactionGuesser $guesser) {}
+    public function __construct(private TransactionGuesser $guesser, private DepositMatcher $matcher) {}
 
     /**
      * Approves each transaction as it was guessed, or against `$flow` when
@@ -52,6 +57,7 @@ class TransactionReview
                     continue;
                 }
 
+                $this->release($transaction);
                 $target = $this->guesser->termOn($target, $transaction->on, $leaves);
                 $before = $this->snapshot($transaction);
 
@@ -74,6 +80,39 @@ class TransactionReview
     }
 
     /**
+     * Confirms deposits together against the incomes they paid between them,
+     * each put down for what it was due around the deposits. One
+     * deposit against one income is an ordinary approval.
+     *
+     * @param  Collection<int, BankTransaction>  $deposits
+     * @param  Collection<int, Flow>  $incomes
+     */
+    public function match(User $user, Collection $deposits, Collection $incomes): void
+    {
+        if ($deposits->count() === 1 && $incomes->count() === 1) {
+            $this->approve($user, $deposits, $incomes->first());
+
+            return;
+        }
+
+        $days = $deposits->pluck('on');
+        $inflationRate = Profile::for($user)->inflation_rate;
+        $leaves = $this->guesser->leaves($user);
+
+        DB::transaction(function () use ($user, $deposits, $incomes, $days, $inflationRate, $leaves): void {
+            $match = TransactionMatch::query()->create(['user_id' => $user->id]);
+
+            foreach ($leaves->whereIn('id', $incomes->pluck('id')) as $income) {
+                $match->lines()->create(['flow_id' => $income->id, 'amount' => $this->matcher->due($income, $days, $inflationRate)]);
+            }
+
+            foreach ($deposits as $deposit) {
+                $deposit->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'guessed_as' => 'income', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
+            }
+        });
+    }
+
+    /**
      * Marks each transaction `transfer` or `ignored`.
      *
      * @param  Collection<int, BankTransaction>  $transactions
@@ -82,6 +121,7 @@ class TransactionReview
     {
         DB::transaction(function () use ($transactions, $status): void {
             foreach ($transactions as $transaction) {
+                $this->release($transaction);
                 $before = $this->snapshot($transaction);
 
                 $transaction->fill(['status' => $status, 'guessed_as' => $status, 'flow_id' => null, 'reviewed_at' => now(), 'is_user_choice' => true])->save();
@@ -99,8 +139,12 @@ class TransactionReview
      */
     public function undo(User $user, Collection $transactions): void
     {
+        $matchIds = $transactions->pluck('transaction_match_id')->filter()->unique();
+        $transactions = $transactions->merge(BankTransaction::query()->whereIn('transaction_match_id', $matchIds)->whereNull('removed_at')->get())->unique('id')->values();
+
         DB::transaction(function () use ($transactions): void {
             foreach ($transactions as $transaction) {
+                $this->release($transaction);
                 $before = $this->snapshot($transaction);
 
                 $transaction->fill(['status' => 'unreviewed', 'reviewed_at' => null, 'is_user_choice' => false])->save();
@@ -157,6 +201,28 @@ class TransactionReview
             'flow_id' => $transaction->flow_id,
             'on' => $transaction->on->copy(),
         ];
+    }
+
+    /**
+     * Takes a deposit out of the match it was confirmed in, if any. The match
+     * no longer adds up without it, so it goes, and its other deposits are
+     * back up for review (those the bank has withdrawn go with it).
+     */
+    private function release(BankTransaction $transaction): void
+    {
+        $matchId = $transaction->transaction_match_id;
+
+        if ($matchId === null) {
+            return;
+        }
+
+        $others = BankTransaction::query()->where('transaction_match_id', $matchId)->whereKeyNot($transaction->id);
+
+        (clone $others)->whereNotNull('removed_at')->delete();
+        $others->update(['transaction_match_id' => null, 'status' => 'unreviewed', 'guessed_as' => null, 'reviewed_at' => null, 'is_user_choice' => false]);
+
+        $transaction->update(['transaction_match_id' => null]);
+        TransactionMatch::query()->whereKey($matchId)->delete();
     }
 
     /**

@@ -238,6 +238,7 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     // Their transactions, reviewed into the expenses' actuals.
     Route::get('/transactions', [BankTransactionController::class, 'index'])->name('transactions');
     Route::post('/transactions/review', [BankTransactionController::class, 'review'])->name('transactions.review');
+    Route::post('/transactions/match', [BankTransactionController::class, 'match'])->name('transactions.match');
 });
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');

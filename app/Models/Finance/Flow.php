@@ -68,6 +68,7 @@ use Database\Factories\Finance\FlowFactory;
  * ran for is a flow of its own, dated by its start and end, every later term
  * naming the first in `series_id` (see `series_key` and terms()).
  *
+ * @property-read string $full_name
  * @property-read bool $is_compound
  * @property-read bool $is_bucket
  * @property-read array{category: string, taxation: string|null, taxed_portion: float}|null $item_treatment
@@ -971,6 +972,12 @@ class Flow extends OwnedModel
                 $actual->update(['flow_id' => $next->id]);
             }
         }
+    }
+
+    /** Its name in a list: an item's with what it is inside. Load `parent` first. */
+    protected function fullName(): Attribute
+    {
+        return Attribute::get(fn (): string => $this->parent === null ? $this->name : "{$this->parent->name} › {$this->name}");
     }
 
     protected function isIncome(): Attribute
