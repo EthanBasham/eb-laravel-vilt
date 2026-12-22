@@ -9,6 +9,8 @@ use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
 use App\Http\Controllers\Finance\EscrowController;
+use App\Http\Controllers\Finance\ExpenseController;
+use App\Http\Controllers\Finance\ExpenseTermController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
@@ -101,6 +103,13 @@ Route::post('/cashflow/buckets/{flow}/items', [IncomeBucketController::class, 'g
 // A recurring income's own page, where its payments can be deferred and
 // its changes in pay (raises, rent increases, hours cut) recorded.
 Route::get('/cashflow/incomes/{flow}', [IncomeController::class, 'show'])->name('incomes.show');
+// An expense's own page: its history of terms — each price, frequency or
+// stretch it ran for — and what was recorded for it month by month.
+Route::get('/cashflow/expenses/{flow}', [ExpenseController::class, 'show'])->name('expenses.show');
+Route::post('/cashflow/expenses/{expense}/terms', [ExpenseTermController::class, 'store'])->name('expense-terms.store');
+Route::put('/cashflow/expenses/{expense}/stop', [ExpenseTermController::class, 'stop'])->name('expense-terms.stop');
+Route::post('/cashflow/expenses/{expense}/joined', [ExpenseTermController::class, 'join'])->name('expense-terms.join');
+Route::delete('/expense-terms/{flow}', [ExpenseTermController::class, 'destroy'])->name('expense-terms.destroy');
 Route::post('/flows', [FlowController::class, 'store'])->name('flows.store');
 Route::patch('/flows/{flow}', [FlowController::class, 'update'])->name('flows.update');
 Route::delete('/flows/{flow}', [FlowController::class, 'destroy'])->name('flows.destroy');

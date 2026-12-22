@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 import QuarterMonthsPicker from './QuarterMonthsPicker.vue';
-import { moneyExact } from '../lib/format';
+import { moneyExact, today } from '../lib/format';
 import { DEFAULT_QUARTER_MONTHS, MONTHS, WEEKDAYS, daysInMonth, ordinal } from '../lib/schedule';
 
 /**
@@ -45,6 +45,12 @@ const props = defineProps({
     // percentage of, as { name, value, rate } — upkeep at 1% of a house's
     // worth. Null where it cannot.
     valueOf: { type: Object, default: null },
+    // The latest term of an expense's history, when recording the next: a
+    // new price, another frequency or — with `restarts` — a restart after
+    // it was stopped. The form starts from it, and the new term starts on
+    // the day picked; see Flow::continueWith().
+    continues: { type: Object, default: null },
+    restarts: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['close']);
@@ -63,6 +69,11 @@ const cards = computed(() => usePage().props.cards ?? []);
 // The income buckets a one-time income can be put in.
 const buckets = computed(() => usePage().props.income_buckets ?? []);
 const dialog = ref(null);
+// Recording the next term of an expense, rather than adding or editing a flow.
+const isContinuing = computed(() => Boolean(props.continues) && !props.flow);
+// What it cost until the new term, for a change recorded after its amount
+// was already typed over. Not offered on a restart: nothing ran up to it.
+const previousAmount = ref(null);
 
 // Every schedule field at once, so switching frequency back and forth keeps
 // what was picked; the server keeps only the frequency's own.
@@ -170,17 +181,25 @@ watch(() => props.open, (open) => {
 
     form.clearErrors();
 
-    if (props.flow) {
+    const source = props.flow ?? props.continues;
+
+    if (source) {
         Object.keys(form.data()).forEach((key) => {
-            form[key] = props.flow[key];
+            form[key] = source[key];
         });
 
-        growthMode.value = modeOf(props.flow);
-        costKind.value = props.flow.follows_value ? 'value' : (props.flow.percent_of_id ? 'percent' : 'amount');
-        cashbackChoice.value = choiceOf(props.flow);
+        growthMode.value = modeOf(source);
+        costKind.value = source.follows_value ? 'value' : (source.percent_of_id ? 'percent' : 'amount');
+        cashbackChoice.value = choiceOf(source);
 
-        const saved = props.flow.schedule ?? {};
+        const saved = source.schedule ?? {};
         form.schedule = { ...blankSchedule(), ...saved, days: [saved.days?.[0] ?? null, saved.days?.[1] ?? null] };
+
+        if (isContinuing.value) {
+            form.starts_on = props.startsOn ?? today();
+            form.ends_on = null;
+            previousAmount.value = props.restarts ? null : source.amount;
+        }
 
         return;
     }
@@ -308,9 +327,12 @@ const save = () => {
         card_reward_id: typeof cashbackChoice.value === 'number' ? cashbackChoice.value : null,
         cashback_rate: cashbackChoice.value === 'custom' ? data.cashback_rate : null,
         ...(props.recordsActual && !props.flow ? { record_actual: true } : {}),
+        ...(isContinuing.value && !props.restarts ? { previous_amount: previousAmount.value } : {}),
     }));
 
-    if (props.flow) {
+    if (isContinuing.value) {
+        form.post(`/finance/cashflow/expenses/${props.continues.id}/terms`, options);
+    } else if (props.flow) {
         form.patch(`/finance/flows/${props.flow.id}`, options);
     } else {
         form.post('/finance/flows', options);
@@ -319,7 +341,7 @@ const save = () => {
 </script>
 
 <template>
-    <FinDialog ref="dialog" :open="open" :title="flow ? `Edit ${flow.name}` : (parent ? `Add an item to ${parent.name}` : (isIncome ? 'Add income' : 'Add an expense'))" @close="emit('close')">
+    <FinDialog ref="dialog" :open="open" :title="isContinuing ? (restarts ? `Restart ${continues.name}` : `Record a change to ${continues.name}`) : flow ? `Edit ${flow.name}` : (parent ? `Add an item to ${parent.name}` : (isIncome ? 'Add income' : 'Add an expense'))" @close="emit('close')">
         <form class="flex flex-col gap-4" @submit.prevent="save">
             <div class="grid gap-4 sm:grid-cols-2">
                 <Field v-if="!isItem" label="Kind" :error="form.errors.direction">
@@ -442,11 +464,20 @@ const save = () => {
                 </div>
 
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <Field :label="form.frequency === 'once' ? 'On' : 'Starts'" hint="Blank means already running." :error="form.errors.starts_on">
+                    <Field v-if="isContinuing" :label="restarts ? 'Starts again' : 'Changes on'" hint="The first day of the new price or schedule." :error="form.errors.starts_on">
+                        <input v-model="form.starts_on" type="date" required>
+                    </Field>
+                    <Field v-else :label="form.frequency === 'once' ? 'On' : 'Starts'" hint="Blank means already running." :error="form.errors.starts_on">
                         <input v-model="form.starts_on" type="date">
                     </Field>
                     <Field v-if="form.frequency !== 'once'" label="Ends" hint="Blank means open-ended." :error="form.errors.ends_on">
                         <input v-model="form.ends_on" type="date">
+                    </Field>
+                </div>
+
+                <div v-if="isContinuing && !restarts" class="grid gap-4 sm:grid-cols-2">
+                    <Field label="Until then it cost" prefix="$" :hint="`Each time, ${continues.frequency_label.toLowerCase()}. Ends the day before the change.`" :error="form.errors.previous_amount">
+                        <input v-model.number="previousAmount" type="number" min="0" step="0.01">
                     </Field>
                 </div>
 
@@ -620,7 +651,7 @@ const save = () => {
 
             <div class="mt-2 flex justify-end gap-2">
                 <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
-                <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ flow ? 'Save changes' : 'Add' }}</button>
+                <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ isContinuing ? 'Record' : flow ? 'Save changes' : 'Add' }}</button>
             </div>
         </form>
     </FinDialog>

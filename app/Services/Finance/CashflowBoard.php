@@ -44,7 +44,9 @@ class CashflowBoard
         // Forward-looking: a one-time amount already paid and a flow that has
         // ended are listed on the glance pages instead. Neither counts in a
         // month's run rate anyway. An escrow is in its loan's payment.
-        $standalone = $flows->whereNotIn('id', $inFlotillas)->reject(fn (Flow $flow): bool => $flow->is_past || $flow->is_escrow);
+        // An expense with a history shows one term, as on Household expenses.
+        $hiddenTerms = $this->fleet->hiddenTermIds($this->fleet->flowLeaves($flows));
+        $standalone = $flows->whereNotIn('id', $inFlotillas)->whereNotIn('id', $hiddenTerms)->reject(fn (Flow $flow): bool => $flow->is_past || $flow->is_escrow);
         $loanPayments = (float) $loans->sum->payment;
 
         $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($this->fleet->flowLeaves($flows), Profile::for($user)));

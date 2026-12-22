@@ -203,6 +203,30 @@ class Fleet
     }
 
     /**
+     * The terms of an expense's history a listing leaves out, by id: every
+     * term but the one it shows — the one running today, else the next to
+     * start, else the latest. The terms left out add nothing to a month
+     * today anyway; they are listed on the expense's own page.
+     *
+     * @param  Collection<int, Flow>  $leaves  From flowLeaves().
+     * @return Collection<int, int>
+     */
+    public function hiddenTermIds(Collection $leaves): Collection
+    {
+        $today = today()->toDateString();
+
+        return $leaves->groupBy('series_key')->filter(fn (Collection $terms): bool => $terms->count() > 1)
+            ->flatMap(function (Collection $terms) use ($today): Collection {
+                $terms = $terms->sortBy(fn (Flow $term): string => $term->starts_on?->toDateString() ?? '');
+                $shown = $terms->first(fn (Flow $term): bool => ($term->starts_on?->toDateString() ?? '') <= $today && ($term->ends_on?->toDateString() ?? '9999-12-31') >= $today)
+                    ?? $terms->first(fn (Flow $term): bool => $term->starts_on?->toDateString() > $today)
+                    ?? $terms->last();
+
+                return $terms->reject(fn (Flow $term): bool => $term->is($shown))->pluck('id');
+            })->values();
+    }
+
+    /**
      * @param  Collection<int, Holding>  $holdings
      * @return array{assets: float, liabilities: float, net_worth: float}
      */

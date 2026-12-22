@@ -13,7 +13,8 @@ import { asDate, asMonth, heldMonths, moneyExact, percent, rateTextTone } from '
  * they are itemised and edited, rather than being edited here. A household
  * expense links to its own page, where its items are set up. A loan's
  * payment is edited on the loan, so its row links there. A recurring income
- * links to its own page, where its payments can be deferred.
+ * links to its own page, where its payments can be deferred, and an expense
+ * to its own, with what it really cost and its history of prices.
  */
 const props = defineProps({
     flows: { type: Array, required: true },
@@ -47,8 +48,10 @@ const yearlyChange = (flow) => (flow.is_inflation_adjusted ? inflationRate.value
 // Signed even at nothing, so every row's change reads the same way: +0%.
 const yearlyChangeLabel = (flow) => `${yearlyChange(flow) >= 0 ? '+' : ''}${percent(yearlyChange(flow), 1)}`;
 
-// A recurring income has a page of its own, where its payments can be deferred.
+// A recurring income has a page of its own, where its payments can be
+// deferred; an expense has one with what it really cost and its history.
 const hasPage = (flow) => flow.direction === 'income' && flow.frequency !== 'once' && !flow.is_flotilla && !flow.is_bucket;
+const hasExpensePage = (flow) => flow.direction === 'expense' && !flow.is_flotilla && !flow.is_loan && !flow.is_itemized && !flow.is_escrow;
 
 const remove = (flow) => {
     if (window.confirm(flow.items_count ? `Remove ${flow.name} and the ${flow.items_count} items inside it?` : `Remove ${flow.name}?`)) {
@@ -81,6 +84,7 @@ const remove = (flow) => {
                         <Link v-else-if="flow.is_itemized" href="/finance/cashflow/household" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="flow.is_loan" :href="`/finance/fleet/${flow.holding_id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <Link v-else-if="hasPage(flow)" :href="`/finance/cashflow/incomes/${flow.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
+                        <Link v-else-if="hasExpensePage(flow)" :href="`/finance/cashflow/expenses/${flow.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flow.name }}</Link>
                         <span v-else class="font-medium text-fin-black">{{ flow.name }}</span>
                         <span v-if="!flow.is_running" class="ml-2 whitespace-nowrap rounded-full bg-fin-gold-100 px-2 py-0.5 text-[11px] text-fin-gold-600">
                             {{ flow.starts_later ? `Starts ${asMonth(flow.starts_on)}` : 'Ended' }}

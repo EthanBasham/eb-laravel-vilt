@@ -64,6 +64,10 @@ use Database\Factories\Finance\FlowFactory;
  * record, the `earner`'s: `self` (the profile's owner) or `spouse`. How much
  * of the gross counts toward it is `covered_share`.
  *
+ * An expense's history is kept as terms: each price, frequency or stretch it
+ * ran for is a flow of its own, dated by its start and end, every later term
+ * naming the first in `series_id` (see `series_key` and terms()).
+ *
  * @property-read bool $is_compound
  * @property-read bool $is_bucket
  * @property-read bool $is_itemized
@@ -90,12 +94,13 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read float $current_monthly_amount
  * @property-read bool $is_earned
  * @property-read float $taxable_share
+ * @property-read int $series_key
  * @property-read string $category_label
  * @property-read ?string $schedule_label
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -750,6 +755,184 @@ class Flow extends OwnedModel
         ]));
     }
 
+    /**
+     * Its terms: every flow in its history, itself included, from the first
+     * to start (an undated start first).
+     *
+     * @return Collection<int, self>
+     */
+    public function terms(): Collection
+    {
+        return self::query()->where(fn (Builder $query) => $query->whereKey($this->series_key)->orWhere('series_id', $this->series_key))
+            ->get()->sortBy([fn (self $a, self $b): int => [$a->starts_on?->toDateString() ?? '', $a->id] <=> [$b->starts_on?->toDateString() ?? '', $b->id]])
+            ->values();
+    }
+
+    /**
+     * Records the next term of this expense: a new price, a move to another
+     * frequency, or a restart after it was stopped. `$attributes` are the new
+     * term's columns, `starts_on` included. This term, if it runs into that
+     * day, ends the day before it, at `$previousAmount` when one is given
+     * (a change recorded after the fact, when the amount had already been
+     * typed over). Months it no longer lands in hand what was recorded for
+     * them to the new term — but one an exact expense filled in itself is
+     * dropped, for the new term to fill at its own amount.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function continueWith(array $attributes, ?float $previousAmount, ?float $inflationRate): self
+    {
+        $from = Carbon::parse($attributes['starts_on']);
+        $revision = [];
+
+        if ($this->ends_on === null || $this->ends_on->gte($from)) {
+            $revision['ends_on'] = $from->copy()->subDay()->toDateString();
+        }
+
+        if ($previousAmount !== null && abs($previousAmount - $this->amount) >= 0.005) {
+            $revision['amount'] = $previousAmount;
+        }
+
+        $planned = $this->plannedByRecordedMonth($inflationRate);
+
+        if ($revision !== []) {
+            $this->revise($revision, $inflationRate);
+        }
+
+        $next = self::query()->create([
+            ...$attributes,
+            'user_id' => $this->user_id,
+            'series_id' => $this->series_key,
+            // An exact expense stays exact from when it was first marked so.
+            'exact_from' => ($attributes['is_exact'] ?? false) && $this->is_exact ? $this->exact_from : ($attributes['exact_from'] ?? null),
+        ]);
+
+        $this->handOverActuals($planned, $next, $inflationRate);
+        $next->recordExactActuals($inflationRate);
+
+        return $next;
+    }
+
+    /**
+     * Stops it on a day: its end date, as an edit would set it. What was
+     * recorded for months it no longer lands in is kept, but for months an
+     * exact expense filled in itself.
+     */
+    public function stopOn(CarbonInterface $on, ?float $inflationRate): void
+    {
+        $planned = $this->plannedByRecordedMonth($inflationRate);
+
+        $this->revise(['ends_on' => $on->toDateString()], $inflationRate);
+        $this->handOverActuals($planned, null, $inflationRate);
+    }
+
+    /**
+     * Puts other expenses into this one's history as terms of it — two
+     * Netflix records from before there was a history to keep them in. A
+     * flow with a history of its own brings all of it.
+     *
+     * @param  Collection<int, self>  $flows
+     */
+    public function joinTerms(Collection $flows): void
+    {
+        foreach ($flows as $flow) {
+            self::query()->where('series_id', $flow->series_key)->update(['series_id' => $this->series_key]);
+            $flow->update(['series_id' => $this->series_key]);
+        }
+    }
+
+    /**
+     * Takes it out of its history, to stand on its own: before it is
+     * removed, or when it was put in one by mistake. The first term handing
+     * the history on to the next.
+     */
+    public function leaveSeries(): void
+    {
+        if ($this->series_id !== null) {
+            $this->update(['series_id' => null]);
+
+            return;
+        }
+
+        $terms = $this->terms()->reject(fn (self $term): bool => $term->is($this));
+
+        if ($terms->isEmpty()) {
+            return;
+        }
+
+        $first = $terms->first();
+        self::query()->whereKey($terms->pluck('id'))->update(['series_id' => $first->id]);
+        $first->update(['series_id' => null]);
+    }
+
+    /**
+     * Whether its dates and another's share a day: two terms of one expense
+     * never may. An undated start or end runs without limit; a one-time
+     * amount is its one day.
+     */
+    public function overlaps(self $other): bool
+    {
+        [$start, $end] = $this->dateSpan();
+        [$otherStart, $otherEnd] = $other->dateSpan();
+
+        return $start <= $otherEnd && $otherStart <= $end;
+    }
+
+    /**
+     * Its first and last days, "Y-m-d", open ends as far as they go.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function dateSpan(): array
+    {
+        if ($this->frequency === 'once') {
+            $on = ($this->starts_on ?? today())->toDateString();
+
+            return [$on, $on];
+        }
+
+        return [$this->starts_on?->toDateString() ?? '0000-01-01', $this->ends_on?->toDateString() ?? '9999-12-31'];
+    }
+
+    /**
+     * What it planned for each month it has a figure recorded for, "Y-m"
+     * keyed, before a change to its dates: what tells a figure an exact
+     * expense filled in itself from one typed.
+     *
+     * @return array<string, float>
+     */
+    private function plannedByRecordedMonth(?float $inflationRate): array
+    {
+        return $this->actuals()->get()->mapWithKeys(fn (Actual $actual): array => [
+            $actual->month->format('Y-m') => round($this->landedIn($actual->month, $inflationRate), 2),
+        ])->all();
+    }
+
+    /**
+     * Sees to what was recorded for months it no longer lands in after its
+     * dates changed: a figure an exact expense filled in itself goes, and
+     * any other moves to the term that follows it, if that has none of its
+     * own for the month, or stays.
+     *
+     * @param  array<string, float>  $plannedBefore
+     */
+    private function handOverActuals(array $plannedBefore, ?self $next, ?float $inflationRate): void
+    {
+        foreach ($this->actuals()->get() as $actual) {
+            $isAfterEnd = $this->ends_on !== null && $actual->month->gte($this->ends_on->copy()->startOfMonth());
+
+            if (! $isAfterEnd || round($this->landedIn($actual->month, $inflationRate), 2) != 0.0) {
+                continue;
+            }
+
+            if ($this->is_exact && abs($actual->amount - ($plannedBefore[$actual->month->format('Y-m')] ?? 0.0)) < 0.005) {
+                $actual->delete();
+            } elseif ($next !== null && ! $next->actuals()->whereDate('month', $actual->month)->exists()) {
+                $actual->update(['flow_id' => $next->id]);
+            }
+        }
+    }
+
     protected function isIncome(): Attribute
     {
         return Attribute::get(fn (): bool => $this->direction === 'income');
@@ -1173,6 +1356,12 @@ class Flow extends OwnedModel
         });
     }
 
+    /** The first term of its history, by id: its own when it is the first or has none. */
+    protected function seriesKey(): Attribute
+    {
+        return Attribute::get(fn (): int => $this->series_id ?? $this->id);
+    }
+
     protected function categoryLabel(): Attribute
     {
         return Attribute::get(fn (): string => config("finance.flow_categories.{$this->direction}.{$this->category}.label", $this->category));
@@ -1239,6 +1428,8 @@ class Flow extends OwnedModel
             'holding_id' => $this->holding_id,
             'holding_name' => $this->holding?->name,
             'parent_id' => $this->parent_id,
+            // The first term of the expense's history it is a later term of.
+            'series_id' => $this->series_id,
             // The bucket or household expense it is an item of.
             'parent_name' => $this->parent_id ? $this->parent?->name : null,
             'is_bucket' => $this->is_bucket,
@@ -1427,6 +1618,16 @@ class Flow extends OwnedModel
     public function paycheckLines(): HasMany
     {
         return $this->hasMany(PaycheckLine::class);
+    }
+
+    /**
+     * The later terms of the expense this is the first term of.
+     *
+     * @return HasMany<Flow, $this>
+     */
+    public function seriesTerms(): HasMany
+    {
+        return $this->hasMany(self::class, 'series_id');
     }
 
     /** @return HasMany<Actual, $this> */

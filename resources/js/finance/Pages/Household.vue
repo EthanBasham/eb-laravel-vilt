@@ -102,7 +102,7 @@ const splitTone = (part) => {
                                 <tr v-for="item in household.items" :key="item.id" class="border-b border-fin-grey-100" :class="{ 'opacity-55': !isCounted(item) }">
                                     <td class="px-5 py-1.5">
                                         <NeedWantMark :essential="item.is_essential" class="mr-2" />
-                                        <span class="font-medium text-fin-black">{{ item.name }}</span>
+                                        <Link :href="`/finance/cashflow/expenses/${item.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ item.name }}</Link>
                                         <span class="ml-2 text-xs text-fin-grey-500">{{ item.category_label }}<template v-if="!item.is_running"> · {{ item.starts_later ? 'not started' : 'ended' }}</template></span>
                                         <span v-if="item.card_name" class="ml-2 inline-flex items-center gap-1 text-xs text-fin-grey-500" :title="item.is_card_inherited ? 'Charged where the household expenses are' : ''">
                                             <IconCreditCard :size="13" aria-hidden="true" />{{ item.card_name }}<span v-if="item.cashback_percent" class="font-medium text-fin-green-600">· {{ percent(item.cashback_percent) }} back</span>

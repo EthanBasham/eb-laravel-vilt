@@ -1,5 +1,5 @@
 <script setup>
-import { router } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import { IconChevronDown, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import ActualInput from './ActualInput.vue';
@@ -244,7 +244,8 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                 <tr v-for="row in section.rows" :key="row.id" class="border-b border-fin-grey-100 last:border-0">
                                     <td class="px-5 py-2.5">
                                         <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
-                                        <span class="font-medium text-fin-black">{{ row.name }}</span>
+                                        <Link v-if="row.direction === 'expense' && row.flow && !row.flow.is_itemized" :href="`/finance/cashflow/expenses/${row.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
+                                        <span v-else class="font-medium text-fin-black">{{ row.name }}</span>
                                         <span class="block text-xs text-fin-grey-500">
                                             {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.flow?.frequency === 'once'"> · one-off</template>
                                         </span>

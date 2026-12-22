@@ -55,6 +55,7 @@ class HouseholdBoard
         $expenses = $this->fleet->flowLeaves($flows)->where('direction', 'expense')->reject->is_escrow;
         [$rentalCosts, $spending] = $expenses->partition(fn (Flow $flow): bool => $isRental($flow->property_key));
         $properties = (float) $rentalCosts->sum->current_monthly_amount + (float) $rentalLoans->sum->payment;
+        $hiddenTerms = $this->fleet->hiddenTermIds($this->fleet->flowLeaves($flows));
 
         $deductions = $flows->where('direction', 'income')->filter->has_paycheck
             // Each line works out its month from its job, which is already in hand.
@@ -83,12 +84,14 @@ class HouseholdBoard
              * Each household expense with its items — every one, running now
              * or not, since this is where they are edited — needs first, then
              * wants, the largest of each first. Without items it stands at the
-             * one estimate it was given.
+             * one estimate it was given. An item with a history is listed
+             * once, by the term running today (Fleet::hiddenTermIds), and
+             * the rest are on its own page.
              */
             'households' => $flows->filter(fn (Flow $flow): bool => $flow->is_itemized && ! $flow->is_bucket)->map(fn (Flow $flow): array => [
                 ...$flow->props,
                 'is_itemised' => $flow->is_compound,
-                'items' => $flow->children
+                'items' => $flow->children->whereNotIn('id', $hiddenTerms)
                     ->sortBy([['is_essential', 'desc'], ['current_monthly_amount', 'desc'], ['name', 'asc']])
                     ->map->props->values()->all(),
             ])->values()->all(),

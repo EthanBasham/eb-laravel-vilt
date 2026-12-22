@@ -62,12 +62,16 @@ class FlowController extends Controller
         // Its paycheck's lines go the long way, so the accounts they paid
         // into stop counting them.
         $flow->forgetPaycheck();
-        // Its own page goes with it: removed from there, back to the list.
-        $ownPages = [route('finance.incomes.show', $flow), route('finance.buckets.show', $flow)];
+        // An expense's history goes on without it, from its next term.
+        $otherTerm = $flow->terms()->reject(fn (Flow $term): bool => $term->is($flow))->last();
+        $flow->leaveSeries();
+        // Its own page goes with it: removed from there, back to the list,
+        // or to the page of the history it was a term of.
+        $ownPages = [route('finance.incomes.show', $flow), route('finance.buckets.show', $flow), route('finance.expenses.show', $flow)];
         $flow->delete();
 
         if (in_array(strtok(url()->previous(), '?'), $ownPages, true)) {
-            return to_route('finance.cashflow')->with('success', "{$flow->name} removed.");
+            return ($otherTerm ? to_route('finance.expenses.show', $otherTerm) : to_route('finance.cashflow'))->with('success', "{$flow->name} removed.");
         }
 
         return back(fallback: route('finance.cashflow'))->with('success', "{$flow->name} removed.");

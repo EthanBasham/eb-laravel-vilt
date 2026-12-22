@@ -265,6 +265,7 @@ class GuestFleet
                 ...$row,
                 'user_id' => $guest->id,
                 'parent_id' => null,
+                'series_id' => null,
                 'percent_of_id' => null,
                 'holding_id' => $this->mapped($holdings, $row['holding_id']),
                 'account_id' => $this->mapped($holdings, $row['account_id']),
@@ -277,9 +278,10 @@ class GuestFleet
         }
 
         foreach ($rows as $row) {
-            if ($row['parent_id'] !== null || $row['percent_of_id'] !== null) {
+            if ($row['parent_id'] !== null || $row['series_id'] !== null || $row['percent_of_id'] !== null) {
                 DB::table('fin_flows')->where('id', $ids[$row['id']])->update([
                     'parent_id' => $this->mapped($ids, $row['parent_id']),
+                    'series_id' => $this->mapped($ids, $row['series_id']),
                     'percent_of_id' => $this->mapped($ids, $row['percent_of_id']),
                 ]);
             }
