@@ -263,7 +263,14 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
                     </template>
 
                     <div class="overflow-x-auto">
-                        <table class="w-full text-sm">
+                        <!-- Fixed widths, so the columns line up from one bank's table to the next. -->
+                        <table class="w-full min-w-[44rem] table-fixed text-sm">
+                            <colgroup>
+                                <col class="w-[34%]">
+                                <col class="w-[14%]">
+                                <col class="w-[16%]">
+                                <col class="w-[36%]">
+                            </colgroup>
                             <thead>
                                 <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
                                     <th class="px-5 py-2 font-medium">Account</th>
