@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
 use App\Models\User;
 use Carbon\CarbonInterface;
@@ -45,6 +46,7 @@ class FleetBoard
             'assets' => $standalone->where('side', 'asset')->map->props->values(),
             'liabilities' => $standalone->where('side', 'liability')->map->props->values(),
             'flotillas' => $this->fleet->flotillas($user, $holdings, $flows)->map->props->values(),
+            'bank_links' => $this->bankLinks($user, $leaves),
             'totals' => $totals,
             // What the asset and liability tables list, a flotilla's holdings aside.
             'listed' => $this->fleet->totals($standalone),
@@ -58,6 +60,23 @@ class FleetBoard
                 'momentum' => $this->momentum($leaves, $profile),
             ],
         ];
+    }
+
+    /**
+     * The bank accounts matched through Plaid, named, by the holding listed
+     * for them: an account inside another counts for the outer one.
+     *
+     * @param  Collection<int, Holding>  $leaves
+     * @return array<int, list<string>>
+     */
+    private function bankLinks(User $user, Collection $leaves): array
+    {
+        $listedIds = $leaves->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->parent_id ?? $holding->id]);
+
+        return PlaidAccount::query()->onlyOwnedBy($user)->whereIn('holding_id', $listedIds->keys())->with('item')->orderBy('id')->get()
+            ->groupBy(fn (PlaidAccount $account): int => $listedIds[$account->holding_id])
+            ->map(fn (Collection $accounts): array => $accounts->map->source->values()->all())
+            ->all();
     }
 
     /**

@@ -299,6 +299,26 @@ it('fills this month\'s balance update with a matched account\'s newer Plaid bal
     ])->and($past['plaid_fills'])->toBe([]);
 });
 
+it('names the bank accounts linked to each holding on the fleet page', function () {
+    $user = User::factory()->create();
+    $checking = Holding::factory()->ofType('checking')->create(['user_id' => $user->id]);
+    $outer = Holding::factory()->retirement()->create(['user_id' => $user->id]);
+    $inner = Holding::factory()->inside($outer)->create(['user_id' => $user->id]);
+    Holding::factory()->ofType('savings')->create(['user_id' => $user->id]);
+    $item = PlaidItem::factory()->create(['user_id' => $user->id, 'institution_name' => 'Chase']);
+    PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'holding_id' => $checking->id]);
+    PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'holding_id' => $inner->id, 'name' => 'Roth', 'mask' => '1111']);
+    PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'mask' => '2222']);
+
+    $page = $this->actingAs($user)->get(route('finance.fleet'))->assertOk()->inertiaProps();
+
+    expect($page['bank_links'])->toEqual([
+        $checking->id => ['Chase Plaid Checking ••0000'],
+        // An account inside another is marked on the outer one, which is listed.
+        $outer->id => ['Chase Roth ••1111'],
+    ]);
+});
+
 it('refreshes every connected bank each day but one waiting for its user to sign in again', function () {
     $waiting = PlaidItem::factory()->loginRequired()->create();
     $item = PlaidItem::factory()->create(['institution_name' => 'Chase']);

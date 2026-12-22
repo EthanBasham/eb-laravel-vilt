@@ -2,6 +2,7 @@
 import { Link, usePage } from '@inertiajs/vue3';
 import { IconPencil, IconPlugConnected, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
+import BankLinkMark from '../Components/BankLinkMark.vue';
 import Card from '../Components/Card.vue';
 import DonutChart from '../Components/DonutChart.vue';
 import EmptyState from '../Components/EmptyState.vue';
@@ -17,6 +18,9 @@ const props = defineProps({
     // Each property with the loans against it, under one name. Their
     // holdings are in neither list above.
     flotillas: Array,
+    // The names of the bank accounts connected to a holding, by its id; a
+    // holding with none has no entry, and with none at all it is an empty array.
+    bank_links: [Object, Array],
     totals: Object,
     // The totals of what the asset and liability tables list: a flotilla's
     // holdings are counted in `totals` but listed under Real Estate.
@@ -45,6 +49,10 @@ const launching = ref(false);
 
 // The equity across every property, for the Real Estate card's subtitle.
 const realEstateEquity = computed(() => props.flotillas.reduce((sum, flotilla) => sum + flotilla.equity, 0));
+
+// The bank accounts connected to a property's asset or loans, which have no
+// rows of their own here.
+const flotillaLinks = (flotilla) => [flotilla.asset, ...flotilla.loans].flatMap((holding) => props.bank_links[holding?.id] ?? []);
 
 // The holding being edited from its row, or null.
 const editing = ref(null);
@@ -283,6 +291,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                             <tr v-for="flotilla in flotillas" :key="flotilla.id" class="border-b border-fin-grey-100 last:border-0 hover:bg-fin-cream-50">
                                 <td class="px-5 py-3">
                                     <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>
+                                    <BankLinkMark :accounts="flotillaLinks(flotilla)" />
                                     <span class="block text-xs text-fin-grey-500">
                                         <template v-if="flotilla.loans.length">{{ flotilla.loans.map((loan) => loan.type_label).join(', ') }} at {{ flotilla.loans.map((loan) => percent(loan.expected_rate)).join(', ') }}</template>
                                         <template v-else>Owned outright</template>
@@ -322,6 +331,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                 <tr v-for="holding in holdings" :key="holding.id" class="border-b border-fin-grey-100 last:border-0 hover:bg-fin-cream-50">
                                     <td class="px-5 py-3">
                                         <Link :href="`/finance/fleet/${holding.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ holding.name }}</Link>
+                                        <BankLinkMark :accounts="bank_links[holding.id]" />
                                         <span class="block text-xs text-fin-grey-500">
                                             {{ holding.type_label }}<template v-if="holding.institution"> · {{ holding.institution }}</template>
                                             <template v-if="holding.children_count"> · holds {{ holding.children_count }} {{ holding.children_count === 1 ? 'account' : 'accounts' }}</template>

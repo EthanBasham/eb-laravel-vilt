@@ -21,6 +21,7 @@ use Database\Factories\Finance\PlaidAccountFactory;
  * @property-read string|null $suggested_type
  * @property-read float|null $fill_balance
  * @property-read string $label
+ * @property-read string $source
  * @property-read array<string, mixed> $props
  */
 #[Fillable(['user_id', 'plaid_item_id', 'holding_id', 'account_id', 'name', 'official_name', 'mask', 'type', 'subtype', 'current_balance', 'available_balance', 'currency', 'balance_at'])]
@@ -82,6 +83,14 @@ class PlaidAccount extends OwnedModel
     protected function label(): Attribute
     {
         return Attribute::get(fn (): string => $this->mask ? "{$this->name} ••{$this->mask}" : $this->name);
+    }
+
+    /**
+     * The account named with its bank: "Chase Checking ••0000".
+     */
+    protected function source(): Attribute
+    {
+        return Attribute::get(fn (): string => trim(($this->item->institution_name ?? '').' '.$this->label));
     }
 
     /**

@@ -310,7 +310,7 @@ class MonthGlanceBoard
             ->mapWithKeys(fn (PlaidAccount $account): array => [$account->holding_id => [
                 'balance' => $account->fill_balance,
                 'on' => $account->balance_at->toDateString(),
-                'source' => trim(($account->item->institution_name ?? '').' '.$account->label),
+                'source' => $account->source,
             ]])
             ->all();
     }
