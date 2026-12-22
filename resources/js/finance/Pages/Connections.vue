@@ -169,10 +169,17 @@ const disconnect = (item) => {
  * would otherwise go on sending accounts that are gone — keeping what was
  * picked for any account still there.
  */
-const rowsFor = (items, picked = {}) => items.flatMap((item) => item.accounts.map((account) => ({
-    id: account.id,
-    holding_id: account.id in picked ? picked[account.id] : (account.holding_id ?? account.suggested_holding_id),
-})));
+const rowsFor = (items, picked = {}) => {
+    const rows = items.flatMap((item) => item.accounts.map((account) => ({
+        id: account.id,
+        holding_id: account.id in picked ? picked[account.id] : account.holding_id,
+        suggested: account.id in picked ? null : account.suggested_holding_id,
+    })));
+    const taken = new Set(rows.map((row) => row.holding_id));
+
+    // A suggestion gives way to a holding already picked for another account.
+    return rows.map(({ id, holding_id, suggested }) => ({ id, holding_id: holding_id ?? (taken.has(suggested) ? null : suggested) }));
+};
 const matches = useForm({ accounts: rowsFor(props.items) });
 
 watch(() => props.items, (items) => {
@@ -184,6 +191,17 @@ watch(() => props.items, (items) => {
 });
 
 const matchOf = (account) => matches.accounts.find((row) => row.id === account.id) ?? { holding_id: null };
+
+/*
+ * A holding stands for one account only, so one picked for an account can't
+ * be picked for another. Goes by what is picked on the page, saved or not:
+ * setting an account to Not tracked frees its holding straight away.
+ */
+const accountLabels = computed(() => Object.fromEntries(props.items.flatMap((item) => item.accounts.map((account) => [account.id, `${item.institution_name} ${account.label}`]))));
+const takenBy = computed(() => Object.fromEntries(matches.accounts.filter((row) => row.holding_id !== null).map((row) => [row.holding_id, row.id])));
+const isTaken = (holding, account) => holding.id in takenBy.value && takenBy.value[holding.id] !== account.id;
+const choiceLabel = (holding, account) => `${holding.name} · ${holding.type_label}${isTaken(holding, account) ? ` (linked to ${accountLabels.value[takenBy.value[holding.id]]})` : ''}`;
+
 const unsavedSuggestions = computed(() => props.items.flatMap((item) => item.accounts).filter((account) => account.holding_id === null && account.suggested_holding_id !== null && matchOf(account)?.holding_id === account.suggested_holding_id).length);
 const saveMatches = () => matches.put('/finance/connections/matches', { preserveScroll: true });
 const matchErrors = computed(() => [...new Set(Object.values(matches.errors))]);
@@ -261,10 +279,10 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
                                             <select v-model="matchOf(account).holding_id" :aria-label="`What ${account.label} stands for`">
                                                 <option :value="null">Not tracked</option>
                                                 <optgroup label="Assets">
-                                                    <option v-for="holding in assets" :key="holding.id" :value="holding.id">{{ holding.name }} · {{ holding.type_label }}</option>
+                                                    <option v-for="holding in assets" :key="holding.id" :value="holding.id" :disabled="isTaken(holding, account)">{{ choiceLabel(holding, account) }}</option>
                                                 </optgroup>
                                                 <optgroup label="Liabilities">
-                                                    <option v-for="holding in liabilities" :key="holding.id" :value="holding.id">{{ holding.name }} · {{ holding.type_label }}</option>
+                                                    <option v-for="holding in liabilities" :key="holding.id" :value="holding.id" :disabled="isTaken(holding, account)">{{ choiceLabel(holding, account) }}</option>
                                                 </optgroup>
                                             </select>
                                         </div>

@@ -159,6 +159,18 @@ it('refuses a match to a holding valued by what is inside it, or already standin
     expect($account->fresh()->holding_id)->toBeNull();
 });
 
+it('refuses one holding for two accounts', function () {
+    $user = User::factory()->create();
+    $holding = Holding::factory()->ofType('checking')->create(['user_id' => $user->id]);
+    $item = PlaidItem::factory()->create(['user_id' => $user->id]);
+    [$first, $second] = PlaidAccount::factory()->count(2)->create(['plaid_item_id' => $item->id, 'user_id' => $user->id])->all();
+
+    $this->actingAs($user)->put(route('finance.connections.match'), ['accounts' => [['id' => $first->id, 'holding_id' => $holding->id], ['id' => $second->id, 'holding_id' => $holding->id]]])
+        ->assertSessionHasErrors(['accounts.0.holding_id' => 'An account in the fleet can stand for one bank account only.']);
+
+    expect($first->fresh()->holding_id)->toBeNull()->and($second->fresh()->holding_id)->toBeNull();
+});
+
 it('refuses to match another user\'s account or holding', function () {
     $user = User::factory()->create();
     $theirs = PlaidAccount::factory()->create();
