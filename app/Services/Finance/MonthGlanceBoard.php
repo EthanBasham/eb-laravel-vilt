@@ -15,6 +15,7 @@ use App\Models\Finance\LoanRecord;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TaxPayment;
+use App\Models\Finance\TransactionMatchLine;
 use App\Models\Finance\Transfer;
 use App\Models\User;
 
@@ -280,13 +281,15 @@ class MonthGlanceBoard
             ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
             ->get(['flow_id', 'status', 'amount', 'guessed_as']);
 
+        // Each part of a charge split between expenses counts as one of its expense's.
+        $parts = TransactionMatchLine::query()->whereRelation('transactionMatch', 'user_id', $user->id)->onlyApprovedIn($month)->pluck('flow_id');
         $unreviewed = $transactions->where('status', 'unreviewed');
         $unassigned = $unreviewed->whereNull('flow_id');
 
         return [
             'unreviewed' => $unreviewed->whereNotNull('flow_id')->groupBy('flow_id')->map(fn (Collection $group): float => round((float) $group->sum('amount'), 2))->all(),
             'unassigned' => $unassigned->isEmpty() ? null : round((float) $unassigned->sum('amount'), 2),
-            'approved' => $transactions->where('status', 'approved')->countBy('flow_id')->all(),
+            'approved' => $transactions->where('status', 'approved')->whereNotNull('flow_id')->pluck('flow_id')->merge($parts)->countBy()->all(),
         ];
     }
 

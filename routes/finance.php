@@ -239,6 +239,8 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     Route::get('/transactions', [BankTransactionController::class, 'index'])->name('transactions');
     Route::post('/transactions/review', [BankTransactionController::class, 'review'])->name('transactions.review');
     Route::post('/transactions/match', [BankTransactionController::class, 'match'])->name('transactions.match');
+    Route::post('/transactions/split', [BankTransactionController::class, 'split'])->name('transactions.split');
+    Route::post('/transactions/{transaction}/expense', [BankTransactionController::class, 'expense'])->name('transactions.expense');
 });
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');

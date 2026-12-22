@@ -12,8 +12,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * payments to stay under a transfer limit. Which deposit paid which income
  * is not asked; only the totals are compared.
  *
- * Its deposits are `approved` with no `flow_id` of their own. Like any
- * deposit's, confirming them records nothing to the incomes. Made and undone
+ * Or charges split between two or more expenses: rent and water paid as one.
+ * There each line is the part the user gave that expense, the parts add up to
+ * the charges exactly, and each counts in its expense's actual for the month.
+ *
+ * Its transactions are `approved` with no `flow_id` of their own. Like any
+ * deposit's, confirming deposits records nothing to the incomes. Made and undone
  * only by TransactionReview.
  *
  * Load `lines.flow.parent` and `transactions` before reading `props`.
@@ -27,13 +31,13 @@ class TransactionMatch extends OwnedModel
 {
     protected $table = 'fin_transaction_matches';
 
-    /** What its deposits came to, less any the bank has since withdrawn. */
+    /** What its deposits, or charges, came to, less any the bank has since withdrawn. */
     protected function received(): Attribute
     {
-        return Attribute::get(fn (): float => round(-$this->transactions->whereNull('removed_at')->sum('amount'), 2));
+        return Attribute::get(fn (): float => round(abs($this->transactions->whereNull('removed_at')->sum('amount')), 2));
     }
 
-    /** What its incomes were due when they were matched. */
+    /** What its incomes were due when they were matched, or its expenses' parts. */
     protected function expected(): Attribute
     {
         return Attribute::get(fn (): float => round($this->lines->sum('amount'), 2));

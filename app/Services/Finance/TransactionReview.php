@@ -10,6 +10,7 @@ use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TransactionMatch;
+use App\Models\Finance\TransactionMatchLine;
 use App\Models\User;
 
 /**
@@ -23,6 +24,9 @@ use App\Models\User;
  *
  * Deposits that only add up together are confirmed together (match()), and
  * undone together: deciding again about any one of them frees the others.
+ *
+ * Charges split between expenses (split()) are kept the same way, but each
+ * part counts in its expense's actual like a transaction of its own.
  *
  * A pending charge cannot be approved — its amount can still change — so
  * placing one only records the choice (`is_user_choice`), which carries
@@ -51,6 +55,12 @@ class TransactionReview
             foreach ($transactions as $transaction) {
                 $target = $flow ?? $leaves->firstWhere('id', $transaction->flow_id);
 
+                if ($flow === null && $transaction->guessed_as === 'tax_payment' && $transaction->tax_payment_id !== null && ! $transaction->is_pending) {
+                    $transaction->update(['status' => 'tax_payment', 'reviewed_at' => now()]);
+
+                    continue;
+                }
+
                 if ($target === null) {
                     $skipped++;
 
@@ -61,7 +71,7 @@ class TransactionReview
                 $target = $this->guesser->termOn($target, $transaction->on, $leaves);
                 $before = $this->snapshot($transaction);
 
-                $transaction->fill(['flow_id' => $target->id, 'guessed_as' => $target->direction]);
+                $transaction->fill(['flow_id' => $target->id, 'tax_payment_id' => null, 'guessed_as' => $target->direction]);
 
                 if ($transaction->is_pending) {
                     $transaction->fill(['is_user_choice' => true, 'guess_reason' => 'Your choice'])->save();
@@ -113,6 +123,73 @@ class TransactionReview
     }
 
     /**
+     * Approves charges of one month together, split between expenses. The
+     * parts add up to the charges: SplitTransactionsRequest sees to it.
+     *
+     * @param  Collection<int, BankTransaction>  $charges
+     * @param  list<array{flow_id: int, amount: float}>  $lines
+     */
+    public function split(User $user, Collection $charges, array $lines): void
+    {
+        $leaves = $this->guesser->leaves($user);
+        $on = $charges->first()->on;
+
+        DB::transaction(function () use ($user, $charges, $lines, $leaves, $on): void {
+            $match = TransactionMatch::query()->create(['user_id' => $user->id]);
+
+            foreach ($lines as $line) {
+                $match->lines()->create(['flow_id' => $this->guesser->termOn($leaves->firstWhere('id', $line['flow_id']), $on, $leaves)->id, 'amount' => $line['amount']]);
+            }
+
+            foreach ($charges as $charge) {
+                $charge->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'tax_payment_id' => null, 'guessed_as' => 'expense', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
+            }
+
+            foreach ($match->lines()->pluck('flow_id') as $flowId) {
+                $this->rewrite($flowId, $on);
+            }
+        });
+    }
+
+    /**
+     * Makes a one-time expense of a charge nothing planned was for, on its
+     * day and paid from its account, and approves the charge against it.
+     *
+     * @param  array{name: string, category: string, is_essential: bool}  $attributes
+     */
+    public function makeExpense(User $user, BankTransaction $charge, array $attributes): Flow
+    {
+        return DB::transaction(function () use ($user, $charge, $attributes): Flow {
+            $holding = $charge->account->holding;
+
+            $expense = Flow::query()->create([
+                ...$attributes,
+                'user_id' => $user->id,
+                'direction' => 'expense',
+                'amount' => $charge->amount,
+                'frequency' => 'once',
+                'annual_growth_rate' => 0,
+                'starts_on' => $charge->on,
+                $holding?->type === 'credit_card' ? 'card_id' : 'account_id' => $holding?->id,
+            ]);
+
+            $this->approve($user, collect([$charge]), $expense);
+
+            return $expense;
+        });
+    }
+
+    /**
+     * Undoes the split a charge is in, when what the bank says of it has
+     * changed: its parts no longer add up. The charge is up for review again.
+     */
+    public function breakSplit(BankTransaction $charge): void
+    {
+        $this->release($charge);
+        $charge->update(['status' => 'unreviewed', 'guessed_as' => null, 'reviewed_at' => null, 'is_user_choice' => false]);
+    }
+
+    /**
      * Marks each transaction `transfer` or `ignored`.
      *
      * @param  Collection<int, BankTransaction>  $transactions
@@ -124,7 +201,7 @@ class TransactionReview
                 $this->release($transaction);
                 $before = $this->snapshot($transaction);
 
-                $transaction->fill(['status' => $status, 'guessed_as' => $status, 'flow_id' => null, 'reviewed_at' => now(), 'is_user_choice' => true])->save();
+                $transaction->fill(['status' => $status, 'guessed_as' => $status, 'flow_id' => null, 'tax_payment_id' => null, 'reviewed_at' => now(), 'is_user_choice' => true])->save();
                 $this->rewriteAround($before, $transaction);
             }
         });
@@ -157,7 +234,8 @@ class TransactionReview
 
     /**
      * Sets an expense's actual for a month to the total of its approved
-     * transactions in it, or clears it when there are none.
+     * transactions in it, and its parts of those split between expenses, or
+     * clears it when there are none.
      */
     public function rewrite(int $flowId, Carbon $month): void
     {
@@ -169,7 +247,10 @@ class TransactionReview
 
         $approved = BankTransaction::query()->where('flow_id', $flowId)->where('status', 'approved')->whereNull('removed_at')->onlyIn($month);
 
-        Actual::record($flow, $month->copy()->startOfMonth(), $approved->exists() ? round((float) $approved->sum('amount'), 2) : null);
+        $parts = TransactionMatchLine::query()->where('flow_id', $flowId)->onlyApprovedIn($month);
+        $total = $approved->exists() || $parts->exists() ? round((float) $approved->sum('amount') + (float) $parts->sum('amount'), 2) : null;
+
+        Actual::record($flow, $month->copy()->startOfMonth(), $total);
     }
 
     /**
@@ -204,9 +285,10 @@ class TransactionReview
     }
 
     /**
-     * Takes a deposit out of the match it was confirmed in, if any. The match
-     * no longer adds up without it, so it goes, and its other deposits are
-     * back up for review (those the bank has withdrawn go with it).
+     * Takes a transaction out of the match or split it is in, if any. That no
+     * longer adds up without it, so it goes, its other transactions are back
+     * up for review (those the bank has withdrawn go with it), and a split's
+     * parts come out of their expenses' actuals.
      */
     private function release(BankTransaction $transaction): void
     {
@@ -221,8 +303,14 @@ class TransactionReview
         (clone $others)->whereNotNull('removed_at')->delete();
         $others->update(['transaction_match_id' => null, 'status' => 'unreviewed', 'guessed_as' => null, 'reviewed_at' => null, 'is_user_choice' => false]);
 
+        $flowIds = TransactionMatchLine::query()->where('transaction_match_id', $matchId)->pluck('flow_id');
+
         $transaction->update(['transaction_match_id' => null]);
         TransactionMatch::query()->whereKey($matchId)->delete();
+
+        foreach ($flowIds as $flowId) {
+            $this->rewrite($flowId, $transaction->on);
+        }
     }
 
     /**

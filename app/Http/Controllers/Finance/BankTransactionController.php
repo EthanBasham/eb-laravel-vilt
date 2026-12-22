@@ -9,6 +9,9 @@ use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\MatchDepositsRequest;
 use App\Http\Requests\Finance\ReviewTransactionsRequest;
+use App\Http\Requests\Finance\SaveTransactionExpenseRequest;
+use App\Http\Requests\Finance\SplitTransactionsRequest;
+use App\Models\Finance\BankTransaction;
 use App\Services\Finance\TransactionReview;
 use App\Services\Finance\TransactionsBoard;
 use Inertia\Inertia;
@@ -40,6 +43,25 @@ class BankTransactionController extends Controller
         $review->match($request->user(), $deposits, $request->incomes());
 
         return back()->with('success', $deposits->count().' '.($deposits->count() === 1 ? 'deposit' : 'deposits').' confirmed.');
+    }
+
+    /** Approves charges split between expenses. */
+    public function split(SplitTransactionsRequest $request, TransactionReview $review): RedirectResponse
+    {
+        $lines = $request->lines();
+        $review->split($request->user(), $request->charges(), $lines);
+
+        return back()->with('success', 'Split between '.count($lines).' expenses.');
+    }
+
+    /** Makes a one-time expense of a charge, and approves it against it. */
+    public function expense(SaveTransactionExpenseRequest $request, BankTransaction $transaction, TransactionReview $review): RedirectResponse
+    {
+        abort_unless($transaction->isOwnedBy($request->user()), 404);
+
+        $expense = $review->makeExpense($request->user(), $transaction, $request->validated());
+
+        return back()->with('success', "{$expense->name} added, and the charge approved against it.");
     }
 
     public function review(ReviewTransactionsRequest $request, TransactionReview $review): RedirectResponse

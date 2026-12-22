@@ -8,6 +8,7 @@ use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\PlaidItem;
 use App\Models\User;
 use App\Services\Finance\PlaidConnections;
+use App\Services\Finance\TransactionReview;
 
 beforeEach(function () {
     $this->travelTo('2026-10-15 09:00');
@@ -138,6 +139,28 @@ it('rewrites the actual when the bank changes or withdraws an approved transacti
     expect(Actual::query()->where('flow_id', $groceries->id)->value('amount'))->toBe(55.0)
         ->and(BankTransaction::query()->firstWhere('transaction_id', 't-2')->removed_at)->not->toBeNull()
         ->and(BankTransaction::query()->where('transaction_id', 't-3')->exists())->toBeFalse();
+});
+
+it('breaks up a split when the bank changes its amount or withdraws it, taking its parts out of the actuals', function () {
+    $rent = Flow::factory()->for($this->user)->create(['name' => 'Rent', 'amount' => 1350]);
+    $water = Flow::factory()->for($this->user)->create(['name' => 'Water', 'amount' => 35]);
+
+    foreach (['t-changed', 't-withdrawn'] as $id) {
+        $charge = BankTransaction::factory()->create(['plaid_account_id' => $this->account->id, 'transaction_id' => $id, 'amount' => 100, 'on' => '2026-10-03']);
+        app(TransactionReview::class)->split($this->user, collect([$charge]), [['flow_id' => $rent->id, 'amount' => 90.0], ['flow_id' => $water->id, 'amount' => 10.0]]);
+    }
+
+    expect(Actual::query()->where('flow_id', $rent->id)->value('amount'))->toBe(180.0);
+
+    fakeSync([[
+        'modified' => [plaidTransaction('t-changed', ['amount' => 105, 'authorized_date' => '2026-10-03'])],
+        'removed' => [['transaction_id' => 't-withdrawn']],
+    ]]);
+    app(PlaidConnections::class)->refresh($this->item);
+
+    expect(Actual::query()->count())->toBe(0)
+        ->and(BankTransaction::query()->firstWhere('transaction_id', 't-changed'))->status->toBe('unreviewed')->amount->toBe(105.0)
+        ->and(BankTransaction::query()->firstWhere('transaction_id', 't-withdrawn')->removed_at)->not->toBeNull();
 });
 
 it('starts the sync over from the saved cursor when Plaid changes its data mid-way', function () {

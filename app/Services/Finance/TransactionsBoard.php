@@ -14,7 +14,9 @@ use App\Models\User;
 /**
  * The Transactions page: the user's bank transactions in four tabs.
  *
- *  - `review`: unreviewed money out, and refunds guessed to an expense;
+ *  - `review`: unreviewed money out, and refunds guessed to an expense. A
+ *    transfer seen from both accounts names its other side (`pair_id`), and
+ *    a bill that came to more than it was due may have a `split` suggested;
  *  - `deposits`: money in that is not a refund, unreviewed or confirmed
  *    against an income, each checked against what that income was
  *    expected to put in the bank (its take-home, for a paycheck). Nothing
@@ -22,7 +24,7 @@ use App\Models\User;
  *    and `suggestions` are deposits that add up to several incomes' pay;
  *  - `approved`: what counts in an expense's actuals, and any the bank has
  *    since withdrawn;
- *  - `other`: transfers and ignored ones.
+ *  - `other`: transfers, ignored ones and estimated tax payments.
  *
  * Each lists the newest first, optionally one month's, with the expenses and
  * incomes a transaction can be put against.
@@ -33,7 +35,7 @@ class TransactionsBoard
 
     private const LIMIT = 500;
 
-    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher) {}
+    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher, private TransferPairs $pairs, private SplitSuggester $splits) {}
 
     /**
      * @return array<string, mixed>
@@ -47,8 +49,11 @@ class TransactionsBoard
         $inflationRate = Profile::for($user)->inflation_rate;
         $transactions = $this->inTab(BankTransaction::query()->onlyOwnedBy($user), $tab)
             ->when($month !== null, fn (Builder $query) => $query->onlyIn($month))
-            ->with(['account.item', 'flow.parent', 'transactionMatch.lines.flow.parent', 'transactionMatch.transactions'])
+            ->with(['account.item', 'flow.parent', 'taxPayment', 'transactionMatch.lines.flow.parent', 'transactionMatch.transactions'])
             ->inDefaultOrder()->limit(self::LIMIT)->get();
+
+        $pairs = $tab === 'review' ? $this->pairs->in($transactions) : [];
+        $splits = $tab === 'review' ? $this->splits->for($transactions, $leaves, $inflationRate) : [];
 
         $months = BankTransaction::query()->onlyOwnedBy($user)->pluck('on')
             ->map(fn (Carbon $on): string => $on->format('Y-m'))->unique()->sortDesc()->values();
@@ -66,6 +71,9 @@ class TransactionsBoard
                 'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
                 'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $transaction->flow->full_name),
                 'match' => $transaction->transactionMatch?->props,
+                'pair_id' => $pairs[$transaction->id] ?? null,
+                'split' => $splits[$transaction->id] ?? null,
+                'tax_payment' => $transaction->taxPayment?->props,
                 ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
             'expenses' => $this->choices($leaves->reject->is_income, $names),
@@ -110,7 +118,7 @@ class TransactionsBoard
             'review' => $query->where('status', 'unreviewed')->whereNull('removed_at')->whereNot($isDeposit),
             'deposits' => $query->whereIn('status', ['unreviewed', 'approved'])->whereNull('removed_at')->where($isDeposit),
             'approved' => $query->where('status', 'approved')->where('guessed_as', 'expense'),
-            'other' => $query->whereIn('status', ['transfer', 'ignored']),
+            'other' => $query->whereIn('status', ['transfer', 'ignored', 'tax_payment']),
         };
     }
 

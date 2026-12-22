@@ -6,6 +6,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\TransactionMatchLine;
 
 /**
  * What one flow actually came to in one month. A null amount clears it.
@@ -42,7 +43,8 @@ class SaveActualRequest extends FinanceRequest
                     return;
                 }
 
-                $isFromTransactions = BankTransaction::query()->where('flow_id', $flow->id)->where('status', 'approved')->whereNull('removed_at')->onlyIn($this->month())->exists();
+                $isFromTransactions = BankTransaction::query()->where('flow_id', $flow->id)->where('status', 'approved')->whereNull('removed_at')->onlyIn($this->month())->exists()
+                    || TransactionMatchLine::query()->where('flow_id', $flow->id)->onlyApprovedIn($this->month())->exists();
 
                 if ($isFromTransactions) {
                     $validator->errors()->add('amount', "This month's figure is the total of its approved bank transactions: change them on Transactions.");

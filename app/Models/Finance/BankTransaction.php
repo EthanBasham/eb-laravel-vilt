@@ -20,8 +20,10 @@ use Database\Factories\Finance\BankTransactionFactory;
  * makes it part of its expense's actual for the month of `on`, the day the
  * card was charged. A deposit approved against an income is only checked
  * against it: nothing is recorded to incomes. `transfer` and `ignored` count
- * nowhere. Deposits confirmed together against several incomes name their
- * TransactionMatch instead of a flow.
+ * nowhere. Deposits confirmed together against several incomes, and
+ * charges split between several expenses, name their TransactionMatch
+ * instead of a flow. One that is a recorded estimated tax payment is
+ * `tax_payment`, names it, and counts as no expense.
  *
  * `amount` is Plaid's: positive is money out, negative money in, so a
  * refund at a shop is negative and takes from its expense.
@@ -29,17 +31,18 @@ use Database\Factories\Finance\BankTransactionFactory;
  * @property-read bool $is_spending
  * @property-read bool $is_counted
  * @property-read bool $is_open_deposit
+ * @property-read bool $is_open_charge
  * @property-read Carbon $month
  * @property-read string $merchant
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
+#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'tax_payment_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
 class BankTransaction extends OwnedModel
 {
     /** @use HasFactory<BankTransactionFactory> */
     use HasFactory;
 
-    public const STATUSES = ['unreviewed', 'approved', 'transfer', 'ignored'];
+    public const STATUSES = ['unreviewed', 'approved', 'transfer', 'ignored', 'tax_payment'];
 
     protected $table = 'fin_bank_transactions';
 
@@ -95,6 +98,12 @@ class BankTransaction extends OwnedModel
         return Attribute::get(fn (): bool => $this->amount < 0 && $this->status === 'unreviewed' && ! $this->is_pending && $this->removed_at === null);
     }
 
+    /** Money out, posted and still to be decided about: what can be split. */
+    protected function isOpenCharge(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->amount > 0 && $this->status === 'unreviewed' && ! $this->is_pending && $this->removed_at === null);
+    }
+
     /** The month it counts in: the month of the day it was charged. */
     protected function month(): Attribute
     {
@@ -116,6 +125,7 @@ class BankTransaction extends OwnedModel
             'amount' => $this->amount,
             'name' => $this->name,
             'merchant' => $this->merchant,
+            'merchant_key' => $this->merchant_key,
             'category' => $this->category,
             'is_pending' => $this->is_pending,
             'status' => $this->status,
@@ -158,6 +168,12 @@ class BankTransaction extends OwnedModel
     public function flow(): BelongsTo
     {
         return $this->belongsTo(Flow::class);
+    }
+
+    /** @return BelongsTo<TaxPayment, $this> */
+    public function taxPayment(): BelongsTo
+    {
+        return $this->belongsTo(TaxPayment::class);
     }
 
     /** @return BelongsTo<TransactionMatch, $this> */

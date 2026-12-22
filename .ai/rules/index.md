@@ -5,6 +5,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 | Applies to | Rule file |
 | --- | --- |
 | app/{Models/Finance/BankTransaction,Services/Finance/Transaction*,Services/Finance/TransactionsBoard,Http/Controllers/Finance/BankTransactionController,Http/Requests/Finance/ReviewTransactionsRequest}.php | .ai/rules/bank-transaction-controller-http-requests-finance.md |
+| app/{Models/Finance/{BankTransaction,TransactionMatch,TransactionMatchLine},Services/Finance/{SplitSuggester,TransferPairs,Transaction*,MonthGlanceBoard},Http/Controllers/Finance/{BankTransactionController,TaxPaymentController},Http/Requests/Finance/{SplitTransactionsRequest,SaveTransactionExpenseRequest,SaveActualRequest}}.php | .ai/rules/bank-transaction-controller-tax-payment-controller-http-requests-finance.md |
 | app/Services/Wargaming/Blueprint*.php, resources/js/wot/Components/Blueprint*.vue, resources/js/wot/Components/Grinding/Blueprint*.vue, resources/js/wot/Pages/Grinding.vue | .ai/rules/blueprints.md |
 | app/{Models/Finance/Plaid*,Services/Finance/Plaid*,Http/Controllers/Finance/PlaidConnectionController,Http/Requests/Finance/{ConnectBankRequest,MatchPlaidAccountsRequest},Console/Commands/Finance/RefreshPlaidBalances}.php | .ai/rules/commands-finance.md |
 | app/Models/WotBookmark.php, app/Http/Controllers/Wot/BookmarkController.php, app/Http/Requests/Wot/SaveBookmarksRequest.php, config/wotbookmarks.php, resources/js/wot/Components/Bookmark*.vue | .ai/rules/components.md |

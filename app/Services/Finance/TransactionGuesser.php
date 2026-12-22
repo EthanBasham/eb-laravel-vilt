@@ -7,6 +7,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
 use App\Models\User;
 
 /**
@@ -19,19 +20,20 @@ use App\Models\User;
  *     A one-time flow is no precedent: it won't come again. Nor is a bill
  *     for a charge nothing like it in amount, nor anything for a check or
  *     cash, which come from anyone.
- *  2. A deposit Plaid only supposes is a transfer (a check, a payment app)
- *     that matches an income as in 5: that income.
- *  3. The expense its merchant is named like ("Belden Reserve").
- *  4. Plaid's category, when it is one that moves money between accounts
+ *  2. An estimated tax payment the user recorded, by its amount and day.
+ *  3. A deposit Plaid only supposes is a transfer (a check, a payment app)
+ *     that matches an income as in 6: that income.
+ *  4. The expense its merchant is named like ("Belden Reserve").
+ *  5. Plaid's category, when it is one that moves money between accounts
  *     (a card or loan payment): a transfer.
- *  5. Its amount and day: a charge within 2% (at least $1) of what an
+ *  6. Its amount and day: a charge within 2% (at least $1) of what an
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
  *     puts in the bank — its take-home, for a paycheck. A one-time income
  *     can take two weeks to be deposited. When Plaid's category is not one
  *     the expense's fits, only to the cent: a $20.49 grocery run is not the
  *     $20.79 Spotify.
- *  6. Plaid's category (config finance.plaid_categories): an expense when
+ *  7. Plaid's category (config finance.plaid_categories): an expense when
  *     exactly one landing that month fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
@@ -60,9 +62,12 @@ class TransactionGuesser
         $decisions = $this->decisions($user);
 
         foreach ($transactions as $transaction) {
-            [$as, $flowId, $reason] = $this->guessOne($transaction, $leaves, $decisions, $inflationRate);
+            $payment = $this->taxPaymentFor($transaction);
+            [$as, $flowId, $reason] = $payment === null
+                ? $this->guessOne($transaction, $leaves, $decisions, $inflationRate)
+                : ['tax_payment', null, 'Matches the estimated tax payment you recorded'];
 
-            $transaction->fill(['guessed_as' => $as, 'flow_id' => $flowId, 'guess_reason' => $reason]);
+            $transaction->fill(['guessed_as' => $as, 'flow_id' => $flowId, 'tax_payment_id' => $payment?->id, 'guess_reason' => $reason]);
 
             if ($transaction->isDirty()) {
                 $transaction->save();
@@ -289,6 +294,23 @@ class TransactionGuesser
         $isLike = fn (float $amount): bool => abs($transaction->amount - $amount) <= max(1.0, abs($amount) * 0.25);
 
         return $landings === [] || $isLike($decision->amount) || collect($landings)->contains(fn (array $landing): bool => $isLike($landing['amount']));
+    }
+
+    /**
+     * The estimated tax payment the user recorded that a charge is: of its
+     * amount, paid within days of it, and not another charge's already.
+     */
+    private function taxPaymentFor(BankTransaction $transaction): ?TaxPayment
+    {
+        if (! $transaction->is_spending || $transaction->category_detailed !== 'GOVERNMENT_AND_NON_PROFIT_TAX_PAYMENT') {
+            return null;
+        }
+
+        return TaxPayment::query()->where('user_id', $transaction->user_id)
+            ->whereBetween('amount', [$transaction->amount - 0.005, $transaction->amount + 0.005])
+            ->whereDate('paid_on', '>=', $transaction->on->copy()->subDays(10))->whereDate('paid_on', '<=', $transaction->on->copy()->addDays(10))
+            ->whereNotIn('id', BankTransaction::query()->whereNotNull('tax_payment_id')->whereKeyNot($transaction->id)->select('tax_payment_id'))
+            ->inDefaultOrder()->first();
     }
 
     /**

@@ -1,10 +1,12 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconArrowBackUp, IconArrowsExchange, IconCheck, IconEyeOff, IconLink, IconReceipt } from '@tabler/icons-vue';
+import { IconArrowBackUp, IconArrowsExchange, IconArrowsSplit, IconCheck, IconChevronRight, IconEyeOff, IconLink, IconPlus, IconReceipt } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import FinShell from '../Components/FinShell.vue';
 import FlowPicker from '../Components/FlowPicker.vue';
+import MakeExpenseDialog from '../Components/MakeExpenseDialog.vue';
 import MatchDepositsDialog from '../Components/MatchDepositsDialog.vue';
+import SplitChargeDialog from '../Components/SplitChargeDialog.vue';
 import { asDate, moneyExact } from '../lib/format';
 
 /**
@@ -15,6 +17,13 @@ import { asDate, moneyExact } from '../lib/format';
  * Picking another expense on a row and approving it moves it there. A
  * pending charge can be placed but not approved: its amount can still
  * change, and the choice carries over when it posts.
+ *
+ * To review is grouped: first what needs deciding (no guess, or a bill that
+ * came to more than it was due and is probably two), then a group for each
+ * expense guessed, to approve in one go, then transfers, whose two sides are
+ * one row when both accounts are connected. A row whose expense was changed
+ * is left out of its group's approval, and offers to take the same
+ * merchant's others with it.
  *
  * Deposits are only checked: each set against an income shows whether it
  * brought in what the income was expected to put in the bank (its
@@ -70,18 +79,24 @@ const isReviewing = computed(() => ['review', 'deposits'].includes(props.tab));
 // Still to decide about; a confirmed deposit can only be undone.
 const isOpen = (transaction) => isReviewing.value && transaction.status === 'unreviewed';
 const choicesFor = (transaction) => (transaction.amount < 0 && transaction.guessed_as !== 'expense' ? [...props.incomes, ...props.expenses] : props.expenses);
-const open = computed(() => props.transactions.filter(isOpen));
+const open = computed(() => rows.value.filter(isOpen));
+const selectedIds = computed(() => selected.value.flatMap((id) => idsOf(byId.value.get(id))));
 const allSelected = computed({
     get: () => open.value.length > 0 && selected.value.length === open.value.length,
     set: (on) => { selected.value = on ? open.value.map((transaction) => transaction.id) : []; },
 });
 
-// Deposits confirmed together are one row, where the first of them would be.
+// Deposits confirmed together are one row, where the first of them would be;
+// so are charges split together, and the two sides of a transfer (the money out).
 const rows = computed(() => {
     const seen = new Set();
+    const arrivals = new Set(props.transactions.map((transaction) => transaction.pair_id));
 
-    return props.transactions.filter(({ match }) => !match || (!seen.has(match.id) && seen.add(match.id)));
+    return props.transactions.filter(({ id, match }) => !arrivals.has(id) && (!match || (!seen.has(match.id) && seen.add(match.id))));
 });
+const byId = computed(() => new Map(props.transactions.map((transaction) => [transaction.id, transaction])));
+// A row's transactions: itself, and a transfer's other side.
+const idsOf = (transaction) => (transaction.pair_id ? [transaction.id, transaction.pair_id] : [transaction.id]);
 
 const busy = ref(false);
 const send = (action, ids, flowId = null) => {
@@ -91,6 +106,69 @@ const send = (action, ids, flowId = null) => {
         onFinish: () => { busy.value = false; },
     });
 };
+
+// To review in groups; every other tab is one group with no heading.
+const opened = ref(new Set());
+const toggle = (key) => { opened.value.has(key) ? opened.value.delete(key) : opened.value.add(key); };
+const isChanged = (transaction) => picks.value[transaction.id] !== transaction.flow_id;
+const totalOf = (transactions) => transactions.reduce((sum, transaction) => sum + Math.round(transaction.amount * 100), 0) / 100;
+const merchantsOf = (transactions) => {
+    const names = [...new Set(transactions.map((transaction) => transaction.merchant))];
+
+    return names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '');
+};
+const kinds = {
+    tax_payment: { name: 'Estimated tax payments', action: 'approve', verb: 'Confirm' },
+    transfer: { name: 'Transfers', action: 'transfer', verb: 'Confirm' },
+    ignored: { name: 'Ignored before', action: 'ignore', verb: 'Ignore' },
+};
+const groups = computed(() => {
+    if (props.tab !== 'review') return [{ key: 'all', rows: rows.value }];
+
+    const byKey = new Map();
+    rows.value.forEach((transaction) => {
+        const needsDeciding = transaction.split || (!transaction.flow_id && !kinds[transaction.guessed_as]);
+        const key = needsDeciding ? 'decide' : (transaction.flow_id ?? transaction.guessed_as);
+        byKey.set(key, [...(byKey.get(key) ?? []), transaction]);
+    });
+
+    const order = (group) => (group.key === 'decide' ? 0 : typeof group.key === 'number' ? 1 : 2 + Object.keys(kinds).indexOf(group.key));
+
+    return Array.from(byKey, ([key, transactions]) => {
+        const ready = transactions.filter((transaction) => !transaction.is_pending && !isChanged(transaction));
+
+        return {
+            key,
+            rows: transactions,
+            total: totalOf(transactions),
+            merchants: merchantsOf(transactions),
+            ...(key === 'decide' ? { name: 'Needs a decision' } : { action: 'approve', verb: 'Approve', name: transactions[0].flow_name, ...kinds[key], ready }),
+        };
+    }).sort((a, b) => order(a) - order(b) || b.total - a.total);
+});
+const isShown = (group) => !group.name || group.key === 'decide' || opened.value.has(group.key);
+const confirmGroup = (group) => send(group.action, group.ready.flatMap(idsOf));
+
+// The same merchant's other charges, guessed the same as this one was, to
+// put against what was just picked for it.
+const alike = (transaction) => (props.tab === 'review' && isChanged(transaction) && picks.value[transaction.id]
+    ? open.value.filter((other) => other.id !== transaction.id && other.merchant_key === transaction.merchant_key && other.flow_id === transaction.flow_id && !other.split && !other.is_pending && !isChanged(other))
+    : []);
+const approveAlike = (transaction) => send('approve', [transaction.id, ...alike(transaction).map((other) => other.id)], picks.value[transaction.id]);
+
+// Splitting charges between expenses, and making one a new expense.
+const canSplit = (transaction) => props.tab === 'review' && transaction.amount > 0 && !transaction.is_pending;
+const splitting = ref([]);
+const making = ref(null);
+const canSplitChosen = computed(() => chosen.value.length > 0 && chosen.value.every(canSplit) && new Set(chosen.value.map((transaction) => transaction.on.slice(0, 7))).size === 1);
+const expenseName = (id) => props.expenses.find((expense) => expense.id === id)?.name;
+const acceptSplit = (transaction) => router.post('/finance/transactions/split', { ids: [transaction.id], lines: transaction.split }, {
+    preserveScroll: true,
+    onStart: () => { busy.value = true; },
+    onFinish: () => { busy.value = false; },
+});
+// Puts every ticked row against one expense.
+const approveSelectedAs = (flowId) => { if (flowId) send('approve', selected.value, flowId); };
 
 // Matching the ticked deposits by hand, and the suggested ones in one go.
 const isMatching = ref(false);
@@ -116,11 +194,12 @@ const accept = ({ ids, flow_ids: flowIds }) => router.post('/finance/transaction
 });
 
 // Approves one row: as guessed, or moved to what was picked on it.
-const approve = (transaction) => send('approve', [transaction.id], picks.value[transaction.id] !== transaction.flow_id ? picks.value[transaction.id] : null);
+const approve = (transaction) => send('approve', [transaction.id], isChanged(transaction) ? picks.value[transaction.id] : null);
 
 const amountOf = (transaction) => (transaction.amount < 0 ? `+${moneyExact(-transaction.amount)}` : moneyExact(transaction.amount));
-const guessLabel = (transaction) => ({ transfer: 'Transfer', ignored: 'Ignore' })[transaction.guessed_as] ?? null;
-const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the bank' : ({ transfer: 'Transfer', ignored: 'Ignored' })[transaction.status] ?? (props.tab === 'deposits' ? 'Confirmed' : null));
+const guessLabel = (transaction) => ({ transfer: 'Transfer', ignored: 'Ignore', tax_payment: 'Estimated tax payment' })[transaction.guessed_as] ?? null;
+const paymentLabel = (payment) => `${payment.quarter ? `Q${payment.quarter} ` : ''}${payment.tax_year} · ${payment.jurisdiction_label}`;
+const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the bank' : ({ transfer: 'Transfer', ignored: 'Ignored', tax_payment: 'Estimated tax payment' })[transaction.status] ?? (props.tab === 'deposits' ? 'Confirmed' : null));
 </script>
 
 <template>
@@ -176,9 +255,11 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
             <div v-if="isReviewing && selected.length" class="flex flex-wrap items-center gap-2 rounded-xl bg-fin-green-50 px-4 py-2 text-sm">
                 <span class="font-medium text-fin-black">{{ selected.length }} selected</span>
                 <button type="button" class="fin-btn fin-btn-primary" :disabled="busy" @click="send('approve', selected)"><IconCheck :size="16" /> Approve as guessed</button>
+                <FlowPicker v-if="tab === 'review'" class="w-52" :model-value="null" :choices="expenses" placeholder="Approve all as…" label="Approve everything selected as" @update:model-value="approveSelectedAs" />
+                <button v-if="canSplitChosen" type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="splitting = chosen"><IconArrowsSplit :size="16" /> Split</button>
                 <button v-if="canMatch" type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="isMatching = true"><IconLink :size="16" /> Match together</button>
-                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('transfer', selected)"><IconArrowsExchange :size="16" /> Transfers</button>
-                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('ignore', selected)"><IconEyeOff :size="16" /> Ignore</button>
+                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('transfer', selectedIds)"><IconArrowsExchange :size="16" /> Transfers</button>
+                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('ignore', selectedIds)"><IconEyeOff :size="16" /> Ignore</button>
             </div>
 
             <div class="overflow-x-auto rounded-2xl border border-fin-grey-200 bg-fin-white">
@@ -193,26 +274,59 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                             <th class="px-4 py-2"><span class="sr-only">Actions</span></th>
                         </tr>
                     </thead>
-                    <tbody>
-                        <tr v-if="!transactions.length">
+                    <tbody v-if="!transactions.length">
+                        <tr>
                             <td colspan="6" class="px-5 py-8 text-center text-fin-grey-500">
                                 {{ tab === 'review' ? 'Nothing to review. New transactions arrive with each refresh.' : 'Nothing here.' }}
                             </td>
                         </tr>
-                        <tr v-for="transaction in rows" :key="transaction.id" class="border-b border-fin-grey-100 align-top last:border-0" :class="{ 'text-fin-grey-500': transaction.is_pending || transaction.is_removed }">
+                    </tbody>
+                    <tbody v-for="group in groups" :key="group.key" class="border-b border-fin-grey-200 last:border-0">
+                        <tr v-if="group.name" class="bg-fin-cream-50">
+                            <td colspan="6" class="px-4 py-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-3">
+                                    <component
+                                        :is="group.key === 'decide' ? 'div' : 'button'"
+                                        :type="group.key === 'decide' ? undefined : 'button'"
+                                        class="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                        :aria-expanded="group.key === 'decide' ? undefined : isShown(group)"
+                                        @click="group.key !== 'decide' && toggle(group.key)"
+                                    >
+                                        <IconChevronRight v-if="group.key !== 'decide'" :size="16" class="shrink-0 text-fin-grey-400" :class="{ 'rotate-90': isShown(group) }" />
+                                        <span class="min-w-0">
+                                            <span class="block font-medium text-fin-black">{{ group.name }} <span class="ml-1 font-normal tabular-nums text-fin-grey-500">{{ group.rows.length }}<template v-if="group.action === 'approve'"> · {{ moneyExact(group.total) }}</template></span></span>
+                                            <span v-if="group.key !== 'decide'" class="block truncate text-xs text-fin-grey-500">{{ group.merchants }}</span>
+                                        </span>
+                                    </component>
+                                    <button v-if="group.ready?.length" type="button" class="fin-btn fin-btn-quiet" :disabled="busy" :aria-label="`${group.verb} ${group.ready.length} for ${group.name}`" @click="confirmGroup(group)">
+                                        <IconCheck :size="16" /> {{ group.verb }} {{ group.ready.length === group.rows.length && group.rows.length > 1 ? `all ${group.ready.length}` : group.ready.length }}
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr v-for="transaction in (isShown(group) ? group.rows : [])" :key="transaction.id" class="border-b border-fin-grey-100 align-top last:border-0" :class="{ 'text-fin-grey-500': transaction.is_pending || transaction.is_removed }">
                             <td v-if="isReviewing" class="px-4 py-2.5"><input v-if="isOpen(transaction)" v-model="selected" type="checkbox" :value="transaction.id" :aria-label="`Select ${transaction.merchant}`"></td>
                             <td class="whitespace-nowrap px-4 py-2.5 text-fin-charcoal">{{ asDate(transaction.on, { month: 'short', day: 'numeric' }) }}</td>
                             <td class="px-3 py-2.5">
                                 <span class="font-medium text-fin-black">{{ transaction.merchant }}</span>
                                 <span v-if="transaction.is_pending" class="ml-1.5 rounded-full bg-fin-grey-100 px-2 py-0.5 text-xs text-fin-grey-600">Pending</span>
                                 <span v-if="transaction.match" class="block text-xs text-fin-grey-500">
-                                    {{ transaction.match.transactions.map((deposit) => `${asDate(deposit.on, { month: 'short', day: 'numeric' })} ${moneyExact(-deposit.amount)}`).join(' + ') }}
+                                    {{ transaction.match.transactions.map((deposit) => `${asDate(deposit.on, { month: 'short', day: 'numeric' })} ${moneyExact(Math.abs(deposit.amount))}`).join(' + ') }}
                                 </span>
+                                <span v-else-if="transaction.pair_id" class="block text-xs text-fin-grey-500">{{ transaction.account }} → {{ byId.get(transaction.pair_id)?.account }}, {{ asDate(byId.get(transaction.pair_id)?.on, { month: 'short', day: 'numeric' }) }}</span>
                                 <span v-else class="block text-xs text-fin-grey-500">{{ transaction.account }}<template v-if="transaction.name !== transaction.merchant"> · {{ transaction.name }}</template></span>
                             </td>
-                            <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ transaction.match ? `+${moneyExact(transaction.match.received)}` : amountOf(transaction) }}</td>
+                            <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ transaction.match ? `${transaction.amount < 0 ? '+' : ''}${moneyExact(transaction.match.received)}` : amountOf(transaction) }}</td>
                             <td class="min-w-60 px-3 py-2.5">
-                                <template v-if="isOpen(transaction)">
+                                <template v-if="isOpen(transaction) && transaction.split">
+                                    <span v-for="line in transaction.split" :key="line.flow_id" class="flex justify-between gap-4 text-fin-charcoal"><span>{{ expenseName(line.flow_id) }}</span><span class="tabular-nums">{{ moneyExact(line.amount) }}</span></span>
+                                    <span class="mt-1 block text-xs text-fin-grey-500">More than {{ expenseName(transaction.split[0].flow_id) }} was due, so probably both</span>
+                                    <span class="mt-2 flex flex-wrap gap-2">
+                                        <button type="button" class="fin-btn fin-btn-primary" :disabled="busy" @click="acceptSplit(transaction)"><IconCheck :size="16" /> Confirm split</button>
+                                        <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="splitting = [transaction]">Change</button>
+                                    </span>
+                                </template>
+                                <template v-else-if="isOpen(transaction)">
                                     <FlowPicker
                                         v-model="picks[transaction.id]"
                                         class="max-w-80"
@@ -221,6 +335,10 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                         :placeholder="guessLabel(transaction) ?? 'Not known yet'"
                                         :label="`What ${transaction.merchant} was for`"
                                     />
+                                    <button v-if="alike(transaction).length" type="button" class="mt-1 block text-left text-xs font-medium text-fin-green-700 underline" :disabled="busy" @click="approveAlike(transaction)">
+                                        Approve this and {{ alike(transaction).length }} more from {{ transaction.merchant }} as {{ expenseName(picks[transaction.id]) }}
+                                    </button>
+                                    <span v-if="transaction.tax_payment" class="mt-1 block text-xs text-fin-green-700">{{ paymentLabel(transaction.tax_payment) }}</span>
                                     <span v-if="transaction.guess_reason" class="mt-1 block text-xs text-fin-grey-500">{{ transaction.guess_reason }}</span>
                                     <span v-if="transaction.differs" class="mt-1 block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
                                     <span v-else-if="transaction.expected" class="mt-1 block text-xs text-fin-green-700">As expected</span>
@@ -228,26 +346,29 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                 <template v-else-if="transaction.match">
                                     <span v-for="line in transaction.match.lines" :key="line.name" class="flex justify-between gap-4 text-fin-charcoal"><span>{{ line.name }}</span><span class="tabular-nums">{{ moneyExact(line.amount) }}</span></span>
                                     <span v-if="transaction.match.differs" class="block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.match.expected) }}, got {{ moneyExact(transaction.match.received) }}</span>
-                                    <span v-else class="block text-xs text-fin-grey-500">Confirmed together</span>
+                                    <span v-else class="block text-xs text-fin-grey-500">{{ transaction.amount > 0 ? 'Split' : 'Confirmed together' }}</span>
                                 </template>
                                 <template v-else>
-                                    <span class="text-fin-charcoal">{{ transaction.flow_name ?? '—' }}</span>
+                                    <span class="text-fin-charcoal">{{ transaction.flow_name ?? (transaction.tax_payment ? paymentLabel(transaction.tax_payment) : '—') }}</span>
                                     <span v-if="transaction.differs" class="block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
                                     <span v-if="statusLabel(transaction)" class="block text-xs" :class="transaction.is_removed ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ statusLabel(transaction) }}</span>
                                 </template>
                             </td>
                             <td class="whitespace-nowrap px-4 py-2.5 text-right">
                                 <template v-if="isOpen(transaction)">
+                                    <button v-if="canSplit(transaction)" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Split ${transaction.merchant} between expenses`" title="Split between expenses" @click="splitting = [transaction]"><IconArrowsSplit :size="16" /></button>
+                                    <button v-if="canSplit(transaction) && !transaction.flow_id" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Make ${transaction.merchant} a new expense`" title="New expense" @click="making = transaction"><IconPlus :size="16" /></button>
                                     <button
+                                        v-if="!transaction.split"
                                         type="button"
                                         class="fin-icon-btn"
-                                        :disabled="busy || !picks[transaction.id]"
+                                        :disabled="busy || (!picks[transaction.id] && transaction.guessed_as !== 'tax_payment')"
                                         :aria-label="transaction.is_pending ? `Keep this choice for ${transaction.merchant}` : `Approve ${transaction.merchant}`"
                                         :title="transaction.is_pending ? 'Keep this choice for when it posts' : 'Approve'"
                                         @click="approve(transaction)"
                                     ><IconCheck :size="16" /></button>
-                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', [transaction.id])"><IconArrowsExchange :size="16" /></button>
-                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Ignore ${transaction.merchant}`" title="Ignore" @click="send('ignore', [transaction.id])"><IconEyeOff :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', idsOf(transaction))"><IconArrowsExchange :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Ignore ${transaction.merchant}`" title="Ignore" @click="send('ignore', idsOf(transaction))"><IconEyeOff :size="16" /></button>
                                 </template>
                                 <button v-else-if="!transaction.is_removed" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Put ${transaction.merchant} back up for review`" title="Undo" @click="send('undo', transaction.match ? transaction.match.transactions.map((deposit) => deposit.id) : [transaction.id])"><IconArrowBackUp :size="16" /></button>
                             </td>
@@ -257,6 +378,9 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
             </div>
 
             <MatchDepositsDialog :open="isMatching" :deposits="chosen" :incomes="incomes" :dues="duesOfChosen" @close="isMatching = false" @matched="selected = []" />
+
+            <SplitChargeDialog :open="splitting.length > 0" :charges="splitting" :expenses="expenses" @close="splitting = []" @split="selected = []" />
+            <MakeExpenseDialog :open="making !== null" :charge="making" @close="making = null" />
 
             <p v-if="has_banks" class="text-xs text-fin-grey-500">Transactions from {{ asDate(review_from) }} on are brought in.</p>
         </div>

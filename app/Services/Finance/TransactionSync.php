@@ -18,7 +18,9 @@ use App\Models\Finance\PlaidItem;
  *    or the user's choice, and the pending one goes.
  *  - Everything still unreviewed is guessed again, as an income or expense
  *    added since may be what an earlier one was for.
- *  - Modified ones are updated; an approved one's actual is rewritten.
+ *  - Modified ones are updated; an approved one's actual is rewritten, and
+ *    one split between expenses whose amount or month changed is up for
+ *    review again.
  *  - Removed ones go, except an approved one, which is kept marked removed
  *    (so the review page can say so) and taken out of its actual.
  *
@@ -138,6 +140,12 @@ class TransactionSync
         $transaction = BankTransaction::query()->where('transaction_id', $plaid['transaction_id'])->first();
 
         if ($transaction !== null) {
+            $isMoved = abs($transaction->amount - $attributes['amount']) >= 0.005 || ! $transaction->on->isSameMonth($on);
+
+            if ($isMoved && $transaction->is_spending && $transaction->transaction_match_id !== null) {
+                $this->review->breakSplit($transaction);
+            }
+
             $before = $this->review->snapshot($transaction);
             $transaction->update($attributes);
             $this->review->rewriteAround($before, $transaction);
@@ -154,7 +162,7 @@ class TransactionSync
             'transaction_id' => $plaid['transaction_id'],
             'status' => 'unreviewed',
             'is_user_choice' => false,
-            ...($pending?->only(['flow_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
+            ...($pending?->only(['flow_id', 'tax_payment_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
         ]);
 
         $pending?->delete();
@@ -170,6 +178,14 @@ class TransactionSync
         BankTransaction::query()->whereIn('transaction_id', $ids)->get()->each(function (BankTransaction $transaction): void {
             if ($transaction->status !== 'approved') {
                 $transaction->delete();
+
+                return;
+            }
+
+            // What is left of a split no longer adds up: its other charges are to be decided about again.
+            if ($transaction->is_spending && $transaction->transaction_match_id !== null) {
+                $this->review->breakSplit($transaction);
+                $transaction->update(['status' => 'approved', 'guessed_as' => 'expense', 'removed_at' => now()]);
 
                 return;
             }
