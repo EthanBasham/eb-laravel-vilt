@@ -58,7 +58,8 @@ use Database\Factories\Finance\FlowFactory;
  *
  * An income can carry the lines of its paycheck (PaycheckLine): deductions,
  * taxes withheld, benefits. Its amount stays the gross; a W-2 wage's
- * before-tax deductions come off what is taxed (`pretax_shares`).
+ * before-tax deductions come off what is taxed (`pretax_shares`). One-time
+ * W-2 pay, a bonus, has only the taxes withheld from it.
  *
  * A W-2 wage or self-employment income builds a Social Security earnings
  * record, the `earner`'s: `self` (the profile's owner) or `spouse`. How much
@@ -992,15 +993,19 @@ class Flow extends OwnedModel
     protected function takeHomeShare(): Attribute
     {
         return Attribute::get(function (): float {
-            if (! $this->has_paycheck || $this->paycheckLines->isEmpty() || $this->annual_amount <= 0) {
+            // A one-time amount comes to nothing a year, so it is weighed as it stands.
+            $isOnce = $this->frequency === 'once';
+            $gross = $isOnce ? $this->amount : $this->annual_amount;
+
+            if (! $this->has_paycheck || $this->paycheckLines->isEmpty() || $gross <= 0) {
                 return 1.0;
             }
 
             $withheld = (float) $this->paycheckLines->whereIn('section', ['deduction', 'tax'])
                 ->each(fn (PaycheckLine $line) => $line->setRelation('flow', $this))
-                ->sum(fn (PaycheckLine $line): float => $line->annual_amount);
+                ->sum(fn (PaycheckLine $line): float => $isOnce ? $line->per_paycheck : $line->annual_amount);
 
-            return max(0.0, 1 - $withheld / $this->annual_amount);
+            return max(0.0, 1 - $withheld / $gross);
         });
     }
 
@@ -1090,11 +1095,12 @@ class Flow extends OwnedModel
 
     /**
      * Whether it is paid as a paycheck, with deductions, withholding and
-     * benefits of its own (PaycheckLine): a recurring W-2 wage.
+     * benefits of its own (PaycheckLine): a W-2 wage. A one-time one (a
+     * bonus) takes tax lines alone: see SavePaycheckLineRequest.
      */
     protected function hasPaycheck(): Attribute
     {
-        return Attribute::get(fn (): bool => $this->is_income && $this->taxation === 'w2' && $this->frequency !== 'once');
+        return Attribute::get(fn (): bool => $this->is_income && $this->taxation === 'w2');
     }
 
     /**

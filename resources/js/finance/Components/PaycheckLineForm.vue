@@ -15,6 +15,8 @@ const props = defineProps({
     // The line being edited, or null to add one.
     line: { type: Object, default: null },
     section: { type: String, default: 'deduction' },
+    // One-time pay: a line is a plain amount, with nothing to count it by.
+    isOnce: { type: Boolean, default: false },
     types: { type: Object, required: true },
     bases: { type: Object, required: true },
     // What a line can be paid into, as { id, name, type, tax_type }.
@@ -89,7 +91,7 @@ const save = () => {
                 <Field label="Amount" :prefix="form.basis === 'percent' ? '' : '$'" :suffix="form.basis === 'percent' ? '%' : ''" :error="form.errors.amount">
                     <input v-model.number="form.amount" type="number" min="0" :max="form.basis === 'percent' ? 100 : undefined" step="0.01" required>
                 </Field>
-                <Field label="Counted" :error="form.errors.basis">
+                <Field v-if="!isOnce" label="Counted" :error="form.errors.basis">
                     <select v-model="form.basis">
                         <option v-for="(basis, key) in bases" :key="key" :value="key">{{ basis.label }}</option>
                     </select>

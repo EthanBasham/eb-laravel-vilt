@@ -8,6 +8,7 @@ use App\Models\Finance\Armada;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\SocialSecurityEarning;
 use Carbon\Carbon;
 
@@ -183,8 +184,13 @@ class SaveFlowRequest extends FinanceRequest
 
                 // A paycheck is a W-2 wage's: its lines would be left on an
                 // income that no longer has one.
-                if ($editing?->paycheckLines()->exists() && ($this->input('direction') !== 'income' || $this->input('taxation') !== 'w2' || $this->input('frequency') === 'once')) {
-                    $validator->errors()->add('taxation', 'This income has paycheck deductions. Remove them before it stops being a recurring W-2 wage.');
+                if ($editing?->paycheckLines()->exists() && ($this->input('direction') !== 'income' || $this->input('taxation') !== 'w2')) {
+                    $validator->errors()->add('taxation', 'This income has paycheck deductions. Remove them before it stops being a W-2 wage.');
+                }
+
+                // One-time pay has only the taxes withheld from it.
+                if ($this->input('frequency') === 'once' && $editing?->paycheckLines->contains(fn (PaycheckLine $line): bool => $line->section !== 'tax' || $line->basis !== 'per_paycheck')) {
+                    $validator->errors()->add('frequency', 'One-time pay can only have taxes withheld, as plain amounts. Remove the other lines from its paycheck first.');
                 }
 
                 // Recategorising a flow out from under its items would leave

@@ -198,7 +198,7 @@ const status = (row, group) => {
                                         <span class="block text-xs text-fin-grey-500">{{ job.taxation_label }} · {{ money(job.gross) }} in {{ year }}<template v-if="job.before_tax"> · {{ money(job.before_tax) }} before tax</template></span>
                                     </td>
                                     <td class="px-5 py-2.5 text-right">
-                                        <span v-if="job.paid">{{ money(job.paid) }}<span class="block text-[11px] text-fin-grey-500">paid a year</span></span>
+                                        <span v-if="job.paid">{{ money(job.paid) }}<span class="block text-[11px] text-fin-grey-500">{{ job.is_one_time ? 'withheld' : 'paid a year' }}</span></span>
                                         <Link v-else-if="job.has_paycheck" :href="`/finance/paychecks/${job.id}`" class="text-xs text-fin-green-600 hover:underline">Add what is withheld</Link>
                                     </td>
                                 </tr>

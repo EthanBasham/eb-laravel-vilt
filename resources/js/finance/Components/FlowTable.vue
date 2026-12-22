@@ -100,7 +100,7 @@ const remove = (flow) => {
                             Deferred: payments due {{ heldMonths(deferral) }}, paid {{ asDate(deferral.paid_on) }}
                         </span>
                         <Link v-if="flow.has_paycheck && !flow.is_flotilla" :href="`/finance/paychecks/${flow.id}`" class="block text-xs text-fin-green-600 hover:underline">
-                            Paycheck: deductions, taxes, benefits
+                            {{ flow.frequency === 'once' ? 'Taxes withheld' : 'Paycheck: deductions, taxes, benefits' }}
                         </Link>
                     </td>
                     <td class="px-3 py-3 text-fin-grey-600">

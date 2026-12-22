@@ -10,7 +10,8 @@ use App\Models\User;
 /**
  * The page for one job's paycheck: the gross, what is taken from it before
  * and after tax, the taxes withheld, what is left to take home, and the
- * benefits paid on top that make up the rest of what the job is worth.
+ * benefits paid on top that make up the rest of what the job is worth. For
+ * one-time pay, a bonus, `annual` is the one payment.
  */
 class PaycheckBoard
 {
@@ -27,9 +28,10 @@ class PaycheckBoard
         $types = config('finance.paycheck_line_types');
         $isBeforeTax = fn (PaycheckLine $line): bool => $types[$line->type]['skips_income_tax'] ?? false;
         $deductions = $lines->where('section', 'deduction');
-        $sum = fn ($lines): float => (float) $lines->sum->annual_amount;
+        $isOnce = $flow->frequency === 'once';
+        $sum = fn ($lines): float => (float) ($isOnce ? $lines->sum->per_paycheck : $lines->sum->annual_amount);
 
-        $gross = $flow->annual_amount;
+        $gross = $isOnce ? $flow->amount : $flow->annual_amount;
         $beforeTax = $sum($deductions->filter($isBeforeTax));
         $afterTax = $sum($deductions->reject($isBeforeTax));
         $taxes = $sum($lines->where('section', 'tax'));

@@ -18,7 +18,8 @@ use App\Models\User;
  *
  * The estimate is TaxCalculator::flowTaxFor()'s, the same every other page
  * uses, so the figures here explain theirs. What is paid comes from the
- * tax lines of each W-2 wage's paycheck (PaycheckLine), at today's run rate,
+ * tax lines of each W-2 wage's paycheck (PaycheckLine), at today's run rate
+ * (a one-time bonus's as it stands, in the year it is paid),
  * and from the estimated payments recorded for the year (TaxPayment), as
  * they were actually paid.
  *
@@ -136,9 +137,10 @@ class TaxBoard
                     'id' => $flow->id,
                     'name' => $flow->name,
                     'has_paycheck' => $flow->has_paycheck,
+                    'is_one_time' => $flow->frequency === 'once',
                     'taxation_label' => $taxations[$taxationOf($flow)]['label'] ?? 'Not taxed',
                     'gross' => round($landed[$flow->id], 2),
-                    'paid' => round((float) $flow->paycheckLines->where('section', 'tax')->sum->current_monthly_amount * 12, 2),
+                    'paid' => round(array_sum($this->paid($this->fleet->flowLeaves(collect([$flow])))), 2),
                     'before_tax' => round(array_sum($flow->pretax_shares) * $landed[$flow->id], 2),
                 ])->values(),
             'projection' => $this->projection($flows, $profile, $gross, $estimate),
@@ -178,7 +180,6 @@ class TaxBoard
     private function standing(User $user, Collection $flows, Profile $profile): array
     {
         $incomes = $flows->where('direction', 'income');
-        $incomes->each(fn (Flow $flow) => $flow->paycheckLines->each->setRelation('flow', $flow));
 
         ['amounts' => $amounts, 'kinds' => $kinds, 'rental_deductions' => $rentalDeductions, 'rental_loss' => $rentalLoss, 'suspended_losses' => $suspendedLosses, 'shifted' => $shifted] = TaxCalculator::yearAmounts($this->fleet->flowLeaves($flows), now()->year, $profile->inflation_rate, $profile->rental_losses);
         $estimate = $this->tax->flowTaxFor($profile)($amounts, 1.0, $profile->age, $kinds);
@@ -196,7 +197,7 @@ class TaxBoard
                 'payroll' => $estimate['wage_payroll'],
                 'state_local' => $estimate['state_local'],
             ],
-            'withheld' => $this->paid($incomes),
+            'withheld' => $this->paid($this->fleet->flowLeaves($incomes)),
             'payments' => TaxPayment::query()->onlyOwnedBy($user)->where('tax_year', '>=', now()->year - 1)->inDefaultOrder()->get(),
         ];
     }
@@ -231,19 +232,29 @@ class TaxBoard
     }
 
     /**
-     * What the paychecks' tax lines pay a year at today's run rate, by the
-     * estimate each is set against.
+     * What the paychecks' tax lines pay a year at today's run rate, and those
+     * of one-time pay landing this year in full, by the estimate each is set
+     * against.
      *
-     * @param  Collection<int, Flow>  $incomes
+     * @param  Collection<int, Flow>  $incomes  From flowLeaves().
      * @return array{federal: float, payroll: float, state_local: float}
      */
     private function paid(Collection $incomes): array
     {
         $paid = ['federal' => 0.0, 'payroll' => 0.0, 'state_local' => 0.0];
 
-        foreach ($incomes->flatMap->paycheckLines->where('section', 'tax') as $line) {
-            /** @var PaycheckLine $line */
-            $paid[config("finance.paycheck_line_types.{$line->type}.tax", 'federal')] += $line->current_monthly_amount * 12;
+        foreach ($incomes->filter->has_paycheck as $flow) {
+            $isOnce = $flow->frequency === 'once';
+
+            if ($isOnce && $flow->landedInYear(now()->year) <= 0) {
+                continue;
+            }
+
+            foreach ($flow->paycheckLines->where('section', 'tax') as $line) {
+                /** @var PaycheckLine $line */
+                $line->setRelation('flow', $flow);
+                $paid[config("finance.paycheck_line_types.{$line->type}.tax", 'federal')] += $isOnce ? $line->per_paycheck : $line->current_monthly_amount * 12;
+            }
         }
 
         return $paid;

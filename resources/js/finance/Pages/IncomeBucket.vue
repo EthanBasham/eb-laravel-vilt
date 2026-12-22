@@ -93,6 +93,7 @@ const moveIn = () => gather.post(`/finance/cashflow/buckets/${props.bucket.id}/i
                                         </td>
                                         <td class="px-3 py-3">
                                             <span class="font-medium text-fin-black">{{ item.name }}</span>
+                                            <Link v-if="item.has_paycheck" :href="`/finance/paychecks/${item.id}`" class="block text-xs text-fin-green-600 hover:underline">Taxes withheld</Link>
                                             <span v-if="item.account_name" class="block text-xs text-fin-grey-500">Paid into {{ item.account_name }}</span>
                                         </td>
                                         <td class="px-3 py-3 text-fin-grey-600">{{ item.taxation_label ?? 'Not taxed' }}</td>

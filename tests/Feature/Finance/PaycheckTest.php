@@ -181,19 +181,18 @@ it('sets this year\'s estimate against what the paychecks withhold', function ()
             ->has('projection', TaxBoard::YEARS_AHEAD));
 });
 
-it('gives a paycheck only to a recurring W-2 wage', function () {
+it('gives a paycheck only to a W-2 wage', function () {
     [$user, $job] = salaried();
     $contract = Flow::factory()->income('contract')->for($user)->create(['frequency' => 'quarterly']);
     $bonus = Flow::factory()->income('salary')->for($user)->create(['frequency' => 'once']);
 
-    foreach ([$contract, $bonus] as $flow) {
-        $this->actingAs($user)->get(route('finance.paychecks.show', $flow))->assertNotFound();
-        $this->actingAs($user)->post(route('finance.paychecks.lines.store', $flow), linePayload())->assertNotFound();
-    }
+    $this->actingAs($user)->get(route('finance.paychecks.show', $contract))->assertNotFound();
+    $this->actingAs($user)->post(route('finance.paychecks.lines.store', $contract), linePayload())->assertNotFound();
+    $this->actingAs($user)->get(route('finance.paychecks.show', $bonus))->assertOk();
 
     $this->actingAs($user)->get(route('finance.cashflow'))
         ->assertInertia(fn ($page) => $page
-            ->where('income', fn ($incomes) => collect($incomes)->pluck('has_paycheck', 'id')->sortKeys()->all() == [$job->id => true, $contract->id => false, $bonus->id => false]));
+            ->where('income', fn ($incomes) => collect($incomes)->pluck('has_paycheck', 'id')->sortKeys()->all() == [$job->id => true, $contract->id => false, $bonus->id => true]));
 });
 
 it('will not let a wage with paycheck lines stop being a W-2 wage', function () {
@@ -207,3 +206,68 @@ it('will not let a wage with paycheck lines stop being a W-2 wage', function () 
 
     expect($job->fresh()->taxation)->toBe('w2');
 });
+
+/** A $1,000 bonus with $296.50 withheld from it: 22% federal, 6.2% and 1.45%. */
+function bonus(User $user, array $attributes = []): Flow
+{
+    $bonus = Flow::factory()->income('salary')->for($user)->create(['name' => 'Bonus', 'amount' => 1000, 'frequency' => 'once', 'starts_on' => '2026-09-15', ...$attributes]);
+
+    foreach (['federal_withholding' => 220, 'social_security' => 62, 'medicare' => 14.5] as $type => $amount) {
+        PaycheckLine::saveFor($bonus, ['type' => $type, 'basis' => 'per_paycheck', 'amount' => $amount]);
+    }
+
+    return $bonus;
+}
+
+it('takes what is withheld from a bonus off what reaches the bank, leaving its run rate at nothing', function () {
+    [$user] = salaried();
+    $bonus = bonus($user);
+
+    $this->actingAs($user)->get(route('finance.paychecks.show', $bonus))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.gross.per_paycheck', 1000)
+            ->where('summary.taxes.per_paycheck', 296.5)
+            ->where('summary.take_home.per_paycheck', 703.5)
+            ->where('flow.withheld_monthly', 0));
+
+    expect(round($bonus->fresh()->take_home_share, 4))->toBe(0.7035);
+});
+
+it('counts what is withheld from a bonus once, in the year it is paid, in a bucket or out of one', function (string $paidOn, bool $isBucketed, float $federal) {
+    [$user] = salaried();
+    $bucket = $isBucketed ? Flow::factory()->income('bucket')->for($user)->create(['name' => 'Extras', 'amount' => 0, 'taxation' => null]) : null;
+    bonus($user, ['starts_on' => $paidOn, 'parent_id' => $bucket?->id]);
+
+    $taxes = app(TaxBoard::class)->for($user);
+
+    expect($taxes['comparison'][0]['withheld'])->toBe($federal)
+        ->and($taxes['jobs']->firstWhere('name', $isBucketed ? 'Extras' : 'Bonus')['paid'])->toBe($federal > 0 ? 296.5 : 0.0);
+})->with([
+    'this year' => ['2026-09-15', false, 220.0],
+    'in a bucket' => ['2026-09-15', true, 220.0],
+    'last year' => ['2025-09-15', false, 0.0],
+]);
+
+it('takes only plain tax amounts on one-time pay', function (array $line, string $error) {
+    [$user] = salaried();
+    $bonus = bonus($user);
+
+    $this->actingAs($user)->post(route('finance.paychecks.lines.store', $bonus), linePayload($line))->assertSessionHasErrors($error);
+    $this->actingAs($user)->patch(route('finance.paychecks.lines.update', $bonus->paycheckLines()->first()), linePayload($line))->assertSessionHasErrors($error);
+})->with([
+    'a deduction' => [['type' => 'hsa'], 'type'],
+    'a benefit' => [['type' => 'employer_match'], 'type'],
+    'a yearly amount' => [['basis' => 'annual'], 'basis'],
+]);
+
+it('will not let a wage with deductions become one-time pay', function (string $type, bool $isRefused) {
+    [$user, $job] = salaried();
+    PaycheckLine::saveFor($job, ['type' => $type, 'basis' => 'per_paycheck', 'amount' => 100]);
+
+    $response = $this->actingAs($user)->patch(route('finance.flows.update', $job), [
+        'direction' => 'income', 'category' => 'salary', 'name' => 'Acme', 'amount' => 2400, 'frequency' => 'once', 'starts_on' => '2026-09-15',
+        'annual_growth_rate' => 0, 'taxation' => 'w2', 'taxed_portion' => 100, 'is_essential' => false,
+    ]);
+
+    $isRefused ? $response->assertSessionHasErrors('frequency') : $response->assertSessionHasNoErrors();
+})->with([['hsa', true], ['federal_withholding', false]]);

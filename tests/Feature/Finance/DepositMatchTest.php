@@ -5,6 +5,7 @@ use App\Models\Finance\Actual;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\IncomeDeferral;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\TransactionMatch;
@@ -218,4 +219,15 @@ it('says which payday an income paid twice a month was due on', function () {
 
     depositsPage()->assertInertia(fn (Assert $page) => $page
         ->where('dues.2026-12-16', fn ($dues) => collect($dues)->firstWhere('id', $salary->id) == ['id' => $salary->id, 'amount' => 2000, 'payday' => '2026-12-15']));
+});
+
+it('matches a paycheck and a bonus paid together to the cent, after what is withheld from each', function () {
+    $salary = contract(['name' => 'Salary', 'amount' => 2000, 'taxation' => 'w2', 'frequency' => 'semimonthly', 'schedule' => ['days' => [15, 31]]]);
+    $bonus = oneTimeIncome('Bonus', 1000, '2026-12-15', ['taxation' => 'w2']);
+    PaycheckLine::factory()->on($salary)->create(['amount' => 400]);
+    PaycheckLine::factory()->on($bonus)->create(['amount' => 296.5]);
+    $deposit = zelle(2303.5, '2026-12-15', 'A', ['name' => 'PAYROLL']);
+
+    depositsPage()->assertInertia(fn (Assert $page) => $page
+        ->where('suggestions', [['ids' => [$deposit->id], 'flow_ids' => [$salary->id, $bonus->id], 'total' => 2303.5]]));
 });

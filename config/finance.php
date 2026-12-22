@@ -253,7 +253,8 @@ return [
     | a Roth 401(k) skips neither. The tax estimates everywhere take them off
     | (TaxCalculator::splitWages()).
     |
-    | Only a recurring W-2 wage has a paycheck (Flow::has_paycheck).
+    | Only a W-2 wage has a paycheck (Flow::has_paycheck), and a one-time
+    | one, a bonus, takes `tax` lines alone.
     |
     | `tax` groups a tax line with the estimate it is set against on the
     | Taxes page: `federal` (income tax, and self-employment tax paid with

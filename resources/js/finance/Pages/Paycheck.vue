@@ -6,12 +6,13 @@ import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
 import PaycheckLineForm from '../Components/PaycheckLineForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { money, moneyExact } from '../lib/format';
+import { asDate, money, moneyExact } from '../lib/format';
 
 /**
  * One job's paycheck, top to bottom: the gross, what comes out before tax,
  * the taxes, what comes out after, and what is left to take home — then the
- * benefits paid on top, and what the job is worth in all.
+ * benefits paid on top, and what the job is worth in all. One-time pay, a
+ * bonus, shows just its gross, the taxes withheld and what is left.
  */
 const props = defineProps({
     flow: Object,
@@ -24,9 +25,13 @@ const props = defineProps({
     bases: Object,
 });
 
+const isOnce = computed(() => props.flow.frequency === 'once');
+
 // Per paycheck or per year, for the whole page.
 const per = ref('per_paycheck');
 const figure = (figures) => figures[per.value];
+// To the cent on one-time pay, to check against the deposit.
+const tile = (figures) => (isOnce.value ? moneyExact : money)(figure(figures));
 const lineFigure = (line) => (per.value === 'annual' ? line.annual_amount : line.per_paycheck);
 
 const isBeforeTax = (line) => Boolean(props.types[line.type]?.skips_income_tax);
@@ -40,7 +45,7 @@ const stub = computed(() => [
     { key: 'before_tax', title: 'Before-tax deductions', lines: beforeTax.value, section: 'deduction', total: props.summary.before_tax },
     { key: 'taxes', title: 'Taxes', lines: taxes.value, section: 'tax', total: props.summary.taxes },
     { key: 'after_tax', title: 'After-tax deductions', lines: afterTax.value, section: 'deduction', total: props.summary.after_tax },
-]);
+].filter((group) => !isOnce.value || group.section === 'tax'));
 
 const form = ref({ open: false, line: null, section: 'deduction' });
 const add = (section) => { form.value = { open: true, line: null, section }; };
@@ -56,26 +61,26 @@ const basisNote = (line) => (line.basis === 'percent' ? `${line.amount}% of gros
 </script>
 
 <template>
-    <FinShell :title="flow.name" :subtitle="`Paycheck · ${flow.frequency_label}, ${paychecks_a_year} a year`">
+    <FinShell :title="flow.name" :subtitle="isOnce ? `One-time pay${flow.starts_on ? ` · ${asDate(flow.starts_on)}` : ''}` : `Paycheck · ${flow.frequency_label}, ${paychecks_a_year} a year`">
         <template #actions>
             <Link href="/finance/cashflow" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Income &amp; expenses</Link>
-            <div class="flex rounded-xl border border-fin-grey-200 p-0.5 text-sm" role="group" aria-label="Show figures">
+            <div v-if="!isOnce" class="flex rounded-xl border border-fin-grey-200 p-0.5 text-sm" role="group" aria-label="Show figures">
                 <button v-for="(label, key) in { per_paycheck: 'Per paycheck', annual: 'Per year' }" :key="key" type="button" class="rounded-lg px-3 py-1" :class="per === key ? 'bg-fin-charcoal text-fin-white' : 'text-fin-grey-600'" @click="per = key">{{ label }}</button>
             </div>
         </template>
 
         <div class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatTile label="Gross" :value="money(figure(summary.gross))" :hint="per === 'annual' ? `${money(summary.gross.per_paycheck)} a paycheck` : `${money(summary.gross.annual)} a year`" />
-                <StatTile label="Taxes" :value="money(figure(summary.taxes))" :hint="summary.gross.annual ? `${(summary.taxes.annual / summary.gross.annual * 100).toFixed(1)}% of gross withheld` : ''" />
-                <StatTile feature label="Take-home" :value="money(figure(summary.take_home))" :hint="`${money(summary.take_home.monthly)} a month`" />
-                <StatTile accent label="Total compensation" :value="money(summary.total_compensation.annual)" :hint="summary.benefits.annual ? `A year, with ${money(summary.benefits.annual)} of benefits` : 'A year. Add benefits to see their worth.'" />
+                <StatTile label="Gross" :value="tile(summary.gross)" :hint="isOnce ? 'Before tax' : per === 'annual' ? `${money(summary.gross.per_paycheck)} a paycheck` : `${money(summary.gross.annual)} a year`" />
+                <StatTile label="Taxes" :value="tile(summary.taxes)" :hint="summary.gross.annual ? `${(summary.taxes.annual / summary.gross.annual * 100).toFixed(1)}% of gross withheld` : ''" />
+                <StatTile feature label="Take-home" :value="tile(summary.take_home)" :hint="isOnce ? 'What reaches the bank' : `${money(summary.take_home.monthly)} a month`" />
+                <StatTile v-if="!isOnce" accent label="Total compensation" :value="money(summary.total_compensation.annual)" :hint="summary.benefits.annual ? `A year, with ${money(summary.benefits.annual)} of benefits` : 'A year. Add benefits to see their worth.'" />
             </div>
 
             <div class="grid items-start gap-5 xl:grid-cols-3">
                 <Card title="The paycheck" subtitle="From gross to take-home. The gross is the income's own amount; edit it on Income &amp; expenses." class="xl:col-span-2" flush>
                     <template #actions>
-                        <button type="button" class="fin-btn fin-btn-quiet" @click="add('deduction')"><IconPlus :size="16" /> Deduction</button>
+                        <button v-if="!isOnce" type="button" class="fin-btn fin-btn-quiet" @click="add('deduction')"><IconPlus :size="16" /> Deduction</button>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="add('tax')"><IconPlus :size="16" /> Tax</button>
                     </template>
 
@@ -118,7 +123,7 @@ const basisNote = (line) => (line.basis === 'percent' ? `${line.amount}% of gros
                     </table>
                 </Card>
 
-                <Card title="Company benefits" :subtitle="`${money(summary.benefits.annual)} a year, paid on top. Not income: counted only in what the job is worth.`" flush>
+                <Card v-if="!isOnce" title="Company benefits" :subtitle="`${money(summary.benefits.annual)} a year, paid on top. Not income: counted only in what the job is worth.`" flush>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="add('benefit')"><IconPlus :size="16" /> Benefit</button>
                     </template>
@@ -147,7 +152,7 @@ const basisNote = (line) => (line.basis === 'percent' ? `${line.amount}% of gros
         </div>
 
         <PaycheckLineForm
-            :open="form.open" :flow-id="flow.id" :line="form.line" :section="form.section"
+            :open="form.open" :flow-id="flow.id" :line="form.line" :section="form.section" :is-once="isOnce"
             :types="types" :bases="bases" :accounts="accounts"
             @close="form.open = false"
         />

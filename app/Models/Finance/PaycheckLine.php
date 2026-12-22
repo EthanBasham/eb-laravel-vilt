@@ -18,6 +18,10 @@ use Database\Factories\Finance\PaycheckLineFactory;
  * year. Its figures follow the income it belongs to, so load `flow` before
  * reading them across a list.
  *
+ * One-time pay (a bonus) has tax lines only, each a plain amount per
+ * paycheck, that being its one paycheck. Like the pay itself they come to
+ * nothing a year or a month, so read `per_paycheck` for those.
+ *
  * A line that names an account (a 401(k), an HSA) sets that account's
  * monthly contribution: every change goes through saveFor(), revise() or
  * remove(), which bring the accounts it touches back in step.
@@ -125,7 +129,7 @@ class PaycheckLine extends OwnedModel
 
     protected function perPaycheck(): Attribute
     {
-        return Attribute::get(fn (): float => $this->flow->paychecks_a_year > 0 ? $this->annual_amount / $this->flow->paychecks_a_year : $this->annual_amount);
+        return Attribute::get(fn (): float => $this->flow->paychecks_a_year > 0 ? $this->annual_amount / $this->flow->paychecks_a_year : $this->amount);
     }
 
     /**

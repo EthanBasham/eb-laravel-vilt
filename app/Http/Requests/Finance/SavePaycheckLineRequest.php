@@ -4,10 +4,14 @@ namespace App\Http\Requests\Finance;
 
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
+use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 
 /**
- * A line of a job's paycheck, added or changed.
+ * A line of a job's paycheck, added or changed. One-time pay (a bonus) takes
+ * only the taxes withheld from it, as plain amounts: deductions and benefits
+ * set yearly figures and account contributions, which it has none of.
  */
 class SavePaycheckLineRequest extends FinanceRequest
 {
@@ -19,12 +23,18 @@ class SavePaycheckLineRequest extends FinanceRequest
     public function rules(): array
     {
         $type = config('finance.paycheck_line_types.'.$this->input('type'));
+        $isOnce = $this->flow()?->frequency === 'once';
+        $types = collect(config('finance.paycheck_line_types'))->when($isOnce, fn ($types) => $types->where('section', 'tax'));
 
         return [
-            'type' => ['required', 'string', Rule::in(array_keys(config('finance.paycheck_line_types')))],
+            'type' => ['required', 'string', Rule::in($types->keys())],
             'name' => ['nullable', 'string', 'max:80'],
             // A percent of gross only where the type allows one.
-            'basis' => ['required', 'string', Rule::in(($type['percent'] ?? false) ? ['per_paycheck', 'percent', 'annual'] : ['per_paycheck', 'annual'])],
+            'basis' => ['required', 'string', Rule::in(match (true) {
+                $isOnce => ['per_paycheck'],
+                $type['percent'] ?? false => ['per_paycheck', 'percent', 'annual'],
+                default => ['per_paycheck', 'annual'],
+            })],
             'amount' => ['required', 'numeric', 'min:0', $this->input('basis') === 'percent' ? 'max:100' : 'max:999999999'],
             // Only one of the user's own accounts, and only for a type that
             // is paid into one.
@@ -59,6 +69,14 @@ class SavePaycheckLineRequest extends FinanceRequest
                 }
             },
         ];
+    }
+
+    /** The job the line is on: the one it is added to, or already on. */
+    private function flow(): ?Flow
+    {
+        $line = $this->route('line');
+
+        return $line instanceof PaycheckLine ? $line->flow : $this->route('flow');
     }
 
     /**
