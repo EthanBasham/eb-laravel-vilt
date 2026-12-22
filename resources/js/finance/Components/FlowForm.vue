@@ -101,6 +101,10 @@ const form = useForm(() => ({
     is_inflation_adjusted: false,
     taxation: null,
     taxed_portion: 100,
+    // What a bucket sets for every income in it. No category leaves each its own.
+    item_category: null,
+    item_taxation: null,
+    item_taxed_portion: 100,
     // Whose Social Security record a wage or self-employment income builds.
     earner: 'self',
     is_essential: false,
@@ -173,6 +177,30 @@ const isItemized = computed(() => !isItem.value && Boolean(categories.value[form
 const isBucket = computed(() => isItemized.value && form.direction === 'income');
 // A one-time income in a bucket, which has to stay one-time.
 const isInBucket = computed(() => form.direction === 'income' && form.parent_id !== null);
+// The bucket an income sits in, when it sets every income's category and tax.
+const governingBucket = computed(() => (isInBucket.value ? buckets.value.find((bucket) => bucket.id === form.parent_id && bucket.item_category) ?? null : null));
+const followBucket = () => {
+    const bucket = governingBucket.value;
+
+    if (!bucket) return;
+
+    form.category = bucket.item_category;
+    form.taxation = bucket.item_taxation;
+    form.taxed_portion = bucket.item_taxed_portion ?? 100;
+};
+
+// The categories a bucket can set for its incomes: any that holds no items.
+const itemCategories = computed(() => Object.fromEntries(Object.entries(lists.value.flow_categories.income ?? {}).filter(([, category]) => !category.itemized)));
+const setsItems = computed({
+    get: () => form.item_category !== null,
+    set: (on) => {
+        const first = Object.keys(itemCategories.value)[0];
+
+        form.item_category = on ? first : null;
+        form.item_taxation = on ? (itemCategories.value[first]?.taxation ?? null) : null;
+        form.item_taxed_portion = 100;
+    },
+});
 // Offered on a one-time income that holds nothing itself.
 const offersBucket = computed(() => form.direction === 'income' && form.frequency === 'once' && buckets.value.length > 0 && !isBucket.value && !props.flow?.items_count);
 
@@ -194,6 +222,8 @@ watch(() => props.open, (open) => {
 
         const saved = source.schedule ?? {};
         form.schedule = { ...blankSchedule(), ...saved, days: [saved.days?.[0] ?? null, saved.days?.[1] ?? null] };
+        form.item_taxed_portion = source.item_taxed_portion ?? 100;
+        followBucket();
 
         if (isContinuing.value) {
             form.starts_on = props.startsOn ?? today();
@@ -218,7 +248,11 @@ watch(() => props.open, (open) => {
     form.taxation = categories.value[form.category]?.taxation ?? null;
     if (props.frequency) form.frequency = props.frequency;
     if (props.startsOn) form.starts_on = props.startsOn;
+    followBucket();
 }, { immediate: true });
+
+// Put in a bucket that sets them, an income takes its category and tax.
+watch(governingBucket, followBucket);
 
 // Changing direction empties the category list out from under the current
 // choice, so move to the first of the new list.
@@ -350,8 +384,8 @@ const save = () => {
                         <option value="expense">Expense</option>
                     </select>
                 </Field>
-                <Field label="Category" :error="form.errors.category || form.errors.parent_id">
-                    <select v-model="form.category" @change="onCategoryChange">
+                <Field label="Category" :hint="governingBucket ? `Set by ${governingBucket.name}.` : ''" :error="form.errors.category || form.errors.parent_id">
+                    <select v-model="form.category" :disabled="Boolean(governingBucket)" @change="onCategoryChange">
                         <option v-for="(category, key) in categories" :key="key" :value="key">{{ category.label }}</option>
                     </select>
                 </Field>
@@ -367,11 +401,35 @@ const save = () => {
             </p>
             <p v-else-if="isBucket" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
                 A bucket groups one-time incomes — a gig, a speaking fee — under one name and one line on Income &amp; expenses.
-                It has no amount of its own: add the incomes to it on its page, each with its own date, amount and tax treatment.
+                It has no amount of its own: add the incomes to it on its page, each with its own date and amount<template v-if="!setsItems">, category and tax treatment</template>.
             </p>
             <p v-else-if="isItemized" class="rounded-xl bg-fin-cream-100 px-4 py-3 text-xs text-fin-grey-600">
                 Enter one estimate for everything the household spends, or leave it rough and itemise it on the Household expenses page — once it has items, it comes to their sum.
             </p>
+
+            <template v-if="isBucket">
+                <label class="flex items-center gap-2 text-sm font-medium text-fin-charcoal">
+                    <input v-model="setsItems" type="checkbox">
+                    Set every income's category and tax here
+                </label>
+                <div v-if="setsItems" class="grid gap-4 sm:grid-cols-3">
+                    <Field label="Category" :error="form.errors.item_category">
+                        <select v-model="form.item_category">
+                            <option v-for="(category, key) in itemCategories" :key="key" :value="key">{{ category.label }}</option>
+                        </select>
+                    </Field>
+                    <Field label="Taxed as" :error="form.errors.item_taxation">
+                        <select v-model="form.item_taxation">
+                            <option v-for="(taxation, key) in lists.flow_taxations" :key="key" :value="key">{{ taxation.label }}</option>
+                            <option :value="null">Not taxed</option>
+                        </select>
+                    </Field>
+                    <Field v-if="form.item_taxation" label="Taxed portion" suffix="%" :error="form.errors.item_taxed_portion">
+                        <input v-model.number="form.item_taxed_portion" type="number" min="0" max="100" step="0.1" required>
+                    </Field>
+                </div>
+                <p v-if="setsItems" class="text-xs text-fin-grey-600">Every income in it takes these: the ones there now, and any added or moved in.</p>
+            </template>
 
             <Field v-if="!isIncome && !isItem && (incomes.length || offersValue)" label="Costs">
                 <select v-model="costKind" @change="costKind === 'value' && !form.percent && (form.percent = maintenancePercent)">
@@ -619,14 +677,14 @@ const save = () => {
             </div>
 
             <div v-if="isIncome && !isBucket" class="grid gap-4 sm:grid-cols-2">
-                <Field label="Taxed as" :hint="lists.flow_taxations[form.taxation]?.hint ?? 'No tax is taken from this income.'" :error="form.errors.taxation">
-                    <select v-model="form.taxation">
+                <Field label="Taxed as" :hint="governingBucket ? `Set by ${governingBucket.name}.` : (lists.flow_taxations[form.taxation]?.hint ?? 'No tax is taken from this income.')" :error="form.errors.taxation">
+                    <select v-model="form.taxation" :disabled="Boolean(governingBucket)">
                         <option v-for="(taxation, key) in lists.flow_taxations" :key="key" :value="key">{{ taxation.label }}</option>
                         <option :value="null">Not taxed</option>
                     </select>
                 </Field>
                 <Field v-if="form.taxation" label="Taxed portion" suffix="%" hint="Usually all of it. Social Security is at most 85." :error="form.errors.taxed_portion">
-                    <input v-model.number="form.taxed_portion" type="number" min="0" max="100" step="0.1" required>
+                    <input v-model.number="form.taxed_portion" type="number" min="0" max="100" step="0.1" required :disabled="Boolean(governingBucket)">
                 </Field>
                 <Field v-if="asksEarner" label="Earned by" hint="Whose Social Security record it counts toward." :error="form.errors.earner">
                     <select v-model="form.earner">
@@ -635,7 +693,7 @@ const save = () => {
                     </select>
                 </Field>
             </div>
-            <fieldset v-else class="flex items-center gap-5 text-sm text-fin-charcoal">
+            <fieldset v-else-if="!isIncome" class="flex items-center gap-5 text-sm text-fin-charcoal">
                 <legend class="sr-only">Need or want</legend>
                 <label class="flex items-center gap-2">
                     <input v-model="form.is_essential" type="radio" name="is_essential" :value="true">

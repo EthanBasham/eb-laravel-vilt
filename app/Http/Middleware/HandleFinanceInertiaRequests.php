@@ -84,8 +84,10 @@ class HandleFinanceInertiaRequests extends Middleware
                     'cashback_rate' => $card->cashback_rate,
                     'rewards' => $card->cardRewards->map->only(['id', 'name', 'rate', 'flow_category'])->values(),
                 ])->values() : [],
-            // The income buckets a one-time income can be put in.
-            'income_buckets' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->onlyTopLevel()->whereIn('category', $this->bucketCategories())->orderBy('name')->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
+            // The income buckets a one-time income can be put in, with the
+            // category and tax each sets for its incomes, if it does.
+            'income_buckets' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->onlyTopLevel()->whereIn('category', $this->bucketCategories())->orderBy('name')
+                ->get(['id', 'name', 'item_category', 'item_taxation', 'item_taxed_portion'])->map->only(['id', 'name', 'item_category', 'item_taxation', 'item_taxed_portion'])->values() : [],
             // The incomes an expense can be a percentage of.
             'incomes' => fn () => $user ? Flow::query()->onlyOwnedBy($user)->onlyIncome()->whereNotIn('category', $this->bucketCategories())->inDefaultOrder()->get(['id', 'name'])->map->only(['id', 'name'])->values() : [],
             // The profile's inflation rate: what the flow form shows an

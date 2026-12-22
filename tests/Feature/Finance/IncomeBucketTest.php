@@ -152,3 +152,42 @@ it('moves the tax on an item\'s pay when the item is shifted', function () {
     expect(TaxCalculator::yearAmounts($fleet->flowLeaves($fleet->flows($user)), 2026)['amounts']['self_employed'])->toEqual(0.0)
         ->and(TaxCalculator::yearAmounts($fleet->flowLeaves($fleet->flows($user)), 2027)['amounts']['self_employed'])->toEqualWithDelta(5000, 0.01);
 });
+
+it('sets every income\'s category and tax from the bucket, and leaves them be once it stops', function () {
+    ['user' => $user, 'bucket' => $bucket] = preachingBucket();
+    $first = gig($user, '2026-06-07', 125, ['parent_id' => $bucket->id, 'taxation' => 'self_employed', 'earner' => 'spouse']);
+    $second = gig($user, '2026-11-08', 600, ['parent_id' => $bucket->id, 'category' => 'business', 'taxation' => 'income_only', 'taxed_portion' => 50]);
+    $settings = ['item_category' => 'other_income', 'item_taxation' => 'capital_gains', 'item_taxed_portion' => 80];
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $bucket), bucketPayload($settings))->assertSessionHasNoErrors();
+
+    expect($bucket->fresh())->taxation->toBeNull()->item_category->toBe('other_income')->item_taxation->toBe('capital_gains')->item_taxed_portion->toBe(80.0);
+
+    foreach ([$first, $second] as $item) {
+        expect($item->fresh())->category->toBe('other_income')->taxation->toBe('capital_gains')->taxed_portion->toBe(80.0)->earner->toBe('self');
+    }
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $bucket), bucketPayload(['item_category' => null, 'item_taxation' => 'w2']))->assertSessionHasNoErrors();
+
+    expect($bucket->fresh())->item_category->toBeNull()->item_taxation->toBeNull()->item_taxed_portion->toBeNull()
+        ->and($first->fresh())->category->toBe('other_income')->taxation->toBe('capital_gains');
+});
+
+it('gives an income added or moved into such a bucket its category and tax, whatever is sent', function () {
+    ['user' => $user, 'bucket' => $bucket] = preachingBucket();
+    $bucket->update(['item_category' => 'other_income', 'item_taxation' => null, 'item_taxed_portion' => null]);
+    $loose = gig($user, '2026-06-07', 125, ['taxation' => 'self_employed']);
+    $payload = ['direction' => 'income', 'category' => 'contract', 'name' => 'Preaching at Smartt', 'amount' => 450, 'frequency' => 'once', 'starts_on' => '2026-11-08', 'annual_growth_rate' => 0, 'taxation' => 'self_employed', 'taxed_portion' => 60, 'is_essential' => false, 'parent_id' => $bucket->id];
+
+    $this->actingAs($user)->post(route('finance.flows.store'), $payload)->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('finance.buckets.gather', $bucket), ['flow_ids' => [$loose->id]])->assertSessionHasNoErrors();
+
+    expect($bucket->children()->get())->toHaveCount(2)
+        ->each(fn ($item) => $item->category->toBe('other_income')->taxation->toBeNull()->taxed_portion->toBe(100.0));
+});
+
+it('refuses a category that holds items as what a bucket sets', function () {
+    ['user' => $user, 'bucket' => $bucket] = preachingBucket();
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $bucket), bucketPayload(['item_category' => 'bucket']))->assertSessionHasErrors('item_category');
+});

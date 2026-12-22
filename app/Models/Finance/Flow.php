@@ -70,6 +70,7 @@ use Database\Factories\Finance\FlowFactory;
  *
  * @property-read bool $is_compound
  * @property-read bool $is_bucket
+ * @property-read array{category: string, taxation: string|null, taxed_portion: float}|null $item_treatment
  * @property-read bool $is_itemized
  * @property-read bool $is_past
  * @property-read ?int $armada_key
@@ -100,7 +101,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'item_category', 'item_taxation', 'item_taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -157,6 +158,7 @@ class Flow extends OwnedModel
             'annual_growth_rate' => 'float',
             'is_inflation_adjusted' => 'boolean',
             'taxed_portion' => 'float',
+            'item_taxed_portion' => 'float',
             'is_essential' => 'boolean',
             'is_exact' => 'boolean',
             'exact_from' => 'date',
@@ -636,6 +638,26 @@ class Flow extends OwnedModel
 
         // A new gross or schedule moves what its paycheck pays into accounts.
         $this->paycheckLines()->with('flow')->get()->each->syncAccounts();
+
+        $this->applyItemTreatment();
+    }
+
+    /**
+     * Gives every income in this bucket the category and tax treatment it
+     * sets for them, when it sets one. An earner only a wage or
+     * self-employment income has goes back to the owner.
+     */
+    public function applyItemTreatment(): void
+    {
+        if ($this->item_treatment === null) {
+            return;
+        }
+
+        $this->children()->update([
+            ...$this->item_treatment,
+            ...(in_array($this->item_treatment['taxation'], ['w2', 'self_employed'], true) ? [] : ['earner' => 'self']),
+        ]);
+        $this->unsetRelation('children');
     }
 
     /**
@@ -649,8 +671,9 @@ class Flow extends OwnedModel
 
     /**
      * Puts one-time incomes into this bucket as its items. Each keeps its
-     * category, tax treatment, date and account; its armada and holding go,
-     * an item following its bucket's. Returns how many moved.
+     * date and account, and its category and tax treatment unless the bucket
+     * sets those for every item; its armada and holding go, an item following
+     * its bucket's. Returns how many moved.
      *
      * @param  Collection<int, self>  $incomes
      */
@@ -659,6 +682,7 @@ class Flow extends OwnedModel
         $incomes = $incomes->filter(fn (self $income): bool => $income->canJoinBucket($this));
 
         $incomes->each(fn (self $income) => $income->update(['parent_id' => $this->id, 'armada_id' => null, 'holding_id' => null]));
+        $this->applyItemTreatment();
 
         return $incomes->count();
     }
@@ -1181,6 +1205,26 @@ class Flow extends OwnedModel
     }
 
     /**
+     * The category and tax treatment a bucket sets for every income in it,
+     * as the items' columns, or null when each keeps its own. A set
+     * `item_category` is the switch; `item_taxation` null is not taxed.
+     */
+    protected function itemTreatment(): Attribute
+    {
+        return Attribute::get(function (): ?array {
+            if (! $this->is_bucket || $this->item_category === null) {
+                return null;
+            }
+
+            return [
+                'category' => $this->item_category,
+                'taxation' => $this->item_taxation,
+                'taxed_portion' => $this->item_taxed_portion ?? 100.0,
+            ];
+        });
+    }
+
+    /**
      * The armada the flow sails in: its holding's when it belongs to one, the
      * outer flow's when it is an item, its own otherwise.
      */
@@ -1471,6 +1515,10 @@ class Flow extends OwnedModel
             'taxation' => $this->taxation,
             'taxation_label' => config("finance.flow_taxations.{$this->taxation}.label"),
             'taxed_portion' => $this->taxed_portion,
+            // What a bucket sets for every income in it; null leaves each its own.
+            'item_category' => $this->item_category,
+            'item_taxation' => $this->item_taxation,
+            'item_taxed_portion' => $this->item_taxed_portion,
             'earner' => $this->earner,
             'is_essential' => $this->is_essential,
             'is_exact' => $this->is_exact,

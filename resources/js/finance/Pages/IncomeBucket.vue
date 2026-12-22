@@ -111,7 +111,7 @@ const moveIn = () => gather.post(`/finance/cashflow/buckets/${props.bucket.id}/i
                     </Card>
                 </div>
 
-                <Card title="Move incomes in" subtitle="One-time incomes standing on their own. Each keeps its date, amount, tax treatment and account." flush>
+                <Card title="Move incomes in" :subtitle="bucket.item_category ? `One-time incomes standing on their own. Each keeps its date, amount and account, and takes ${bucket.name}'s category and tax.` : 'One-time incomes standing on their own. Each keeps its date, amount, tax treatment and account.'" flush>
                     <p v-if="!candidates.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None left to move.</p>
                     <form v-else @submit.prevent="moveIn">
                         <label class="flex items-center gap-2 border-t border-fin-grey-100 px-5 py-2.5 text-xs font-medium text-fin-grey-600">

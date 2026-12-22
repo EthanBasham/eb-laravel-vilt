@@ -74,6 +74,15 @@ class SaveFlowRequest extends FinanceRequest
             // The share of the income that is taxed at all. Only read when
             // it has a treatment; an expense carries the default and ignores it.
             'taxed_portion' => ['required', 'numeric', 'between:0,100'],
+            /*
+             * What a bucket sets for every income in it: a category (any
+             * income one that holds no items), how they are taxed (null is
+             * not taxed) and the portion. No category leaves each income its
+             * own. Read only on a bucket; left out, it stays as it was.
+             */
+            'item_category' => ['sometimes', 'nullable', 'string', Rule::in($this->itemCategories())],
+            'item_taxation' => ['sometimes', 'nullable', 'string', Rule::in(array_keys(config('finance.flow_taxations')))],
+            'item_taxed_portion' => ['sometimes', 'nullable', 'numeric', 'between:0,100'],
             // Whose Social Security record a wage or self-employment income
             // builds. Left out, as older callers do, it stays as it was.
             'earner' => ['sometimes', 'string', Rule::in(SocialSecurityEarning::PEOPLE)],
@@ -253,6 +262,7 @@ class SaveFlowRequest extends FinanceRequest
         if ($validated['direction'] === 'income' && config("finance.flow_categories.income.{$validated['category']}.itemized", false)) {
             return [
                 ...$validated,
+                ...$this->itemTreatment($validated),
                 'parent_id' => null,
                 'holding_id' => null,
                 'armada_id' => $validated['armada_id'] ?? null,
@@ -278,8 +288,17 @@ class SaveFlowRequest extends FinanceRequest
             ];
         }
 
+        // A bucket that sets its incomes' category and tax overrides what was sent.
+        $validated = [
+            ...$validated,
+            ...($parentId ? Flow::query()->find($parentId)?->item_treatment ?? [] : []),
+        ];
+
         return [
             ...$validated,
+            'item_category' => null,
+            'item_taxation' => null,
+            'item_taxed_portion' => null,
             'parent_id' => $parentId,
             'holding_id' => $holdingId,
             'armada_id' => $parentId || $holdingId ? null : ($validated['armada_id'] ?? null),
@@ -302,6 +321,42 @@ class SaveFlowRequest extends FinanceRequest
             'is_exact' => $isExact,
             'exact_from' => $isExact ? ($editing?->exact_from ?? now()->startOfMonth()->toDateString()) : null,
         ];
+    }
+
+    /**
+     * What a bucket sets for every income in it. Left out, the bucket keeps
+     * what it had; no category clears all three.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return array{item_category: string|null, item_taxation: string|null, item_taxed_portion: float|null}
+     */
+    private function itemTreatment(array $validated): array
+    {
+        $editing = $this->route('flow');
+        $category = array_key_exists('item_category', $validated) ? $validated['item_category'] : $editing?->item_category;
+
+        if ($category === null) {
+            return ['item_category' => null, 'item_taxation' => null, 'item_taxed_portion' => null];
+        }
+
+        $taxation = array_key_exists('item_taxation', $validated) ? $validated['item_taxation'] : $editing?->item_taxation;
+
+        return [
+            'item_category' => $category,
+            'item_taxation' => $taxation,
+            'item_taxed_portion' => $taxation === null ? null : (float) ($validated['item_taxed_portion'] ?? $editing?->item_taxed_portion ?? 100),
+        ];
+    }
+
+    /**
+     * The categories a bucket can set for its incomes: any income category
+     * that holds no items itself.
+     *
+     * @return list<string>
+     */
+    private function itemCategories(): array
+    {
+        return collect(config('finance.flow_categories.income'))->reject(fn (array $category): bool => $category['itemized'] ?? false)->keys()->all();
     }
 
     /**
