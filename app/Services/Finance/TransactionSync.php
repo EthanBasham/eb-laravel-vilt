@@ -16,6 +16,8 @@ use App\Models\Finance\PlaidItem;
  *  - Added ones are stored unreviewed and guessed (TransactionGuesser).
  *    A posted transaction that replaces a pending one takes over its guess
  *    or the user's choice, and the pending one goes.
+ *  - Everything still unreviewed is guessed again, as an income or expense
+ *    added since may be what an earlier one was for.
  *  - Modified ones are updated; an approved one's actual is rewritten.
  *  - Removed ones go, except an approved one, which is kept marked removed
  *    (so the review page can say so) and taken out of its actual.
@@ -44,15 +46,10 @@ class TransactionSync
         $changes = $this->fetch($item);
         $from = $this->reviewFrom($item->user_id);
         $accounts = $item->accounts()->get()->keyBy('account_id');
-        $touched = collect();
 
-        DB::transaction(function () use ($item, $changes, $from, $accounts, &$touched): void {
+        DB::transaction(function () use ($item, $changes, $from, $accounts): void {
             foreach ([...$changes['added'], ...$changes['modified']] as $plaid) {
-                $transaction = $this->store($plaid, $accounts, $from);
-
-                if ($transaction !== null) {
-                    $touched->push($transaction);
-                }
+                $this->store($plaid, $accounts, $from);
             }
 
             $this->remove(array_column($changes['removed'], 'transaction_id'));
@@ -60,7 +57,7 @@ class TransactionSync
             $item->update(['transactions_cursor' => $changes['cursor']]);
         });
 
-        $this->guesser->guess($item->user, $touched);
+        $this->guesser->guess($item->user, BankTransaction::query()->onlyOwnedBy($item->user)->where('status', 'unreviewed')->get());
 
         return count($changes['added']);
     }
@@ -107,19 +104,18 @@ class TransactionSync
     }
 
     /**
-     * Stores an added or modified transaction, returning it when it is
-     * still up for review (to be guessed).
+     * Stores an added or modified transaction.
      *
      * @param  array<string, mixed>  $plaid
      * @param  Collection<string, PlaidAccount>  $accounts
      */
-    private function store(array $plaid, Collection $accounts, Carbon $from): ?BankTransaction
+    private function store(array $plaid, Collection $accounts, Carbon $from): void
     {
         $account = $accounts->get($plaid['account_id']);
         $on = Carbon::parse($plaid['authorized_date'] ?? $plaid['date']);
 
         if ($account === null || $on->lt($from)) {
-            return null;
+            return;
         }
 
         $category = $plaid['personal_finance_category'] ?? [];
@@ -146,14 +142,14 @@ class TransactionSync
             $transaction->update($attributes);
             $this->review->rewriteAround($before, $transaction);
 
-            return $transaction;
+            return;
         }
 
         // A posted transaction takes over what was decided about the pending one.
         $pending = $attributes['pending_transaction_id'] === null ? null
             : BankTransaction::query()->where('transaction_id', $attributes['pending_transaction_id'])->first();
 
-        $transaction = BankTransaction::query()->create([
+        BankTransaction::query()->create([
             ...$attributes,
             'transaction_id' => $plaid['transaction_id'],
             'status' => 'unreviewed',
@@ -162,8 +158,6 @@ class TransactionSync
         ]);
 
         $pending?->delete();
-
-        return $transaction;
     }
 
     /**

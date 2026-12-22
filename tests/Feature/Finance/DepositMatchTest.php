@@ -9,6 +9,7 @@ use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\TransactionMatch;
 use App\Models\User;
+use App\Services\Finance\TransactionGuesser;
 
 beforeEach(function () {
     $this->travelTo('2026-12-22 09:00');
@@ -48,6 +49,12 @@ function oneTimeIncome(string $name, float $amount, string $on, array $attribute
 function zelle(float $amount, string $on, string $reference, array $attributes = []): BankTransaction
 {
     return BankTransaction::factory()->create(['plaid_account_id' => test()->account->id, 'amount' => -$amount, 'on' => $on, 'name' => "Transfer from Zelle ACME, LLC, Ref: {$reference}", 'merchant_name' => null, 'category' => 'INCOME', 'category_detailed' => 'INCOME_CONTRACTOR', ...$attributes]);
+}
+
+/** A check Plaid takes for a transfer. */
+function checkDeposit(float $amount, string $on): BankTransaction
+{
+    return zelle($amount, $on, '', ['name' => 'Deposit by Check', 'category' => 'TRANSFER_IN', 'category_detailed' => 'TRANSFER_IN_DEPOSIT']);
 }
 
 /** @return list<int> */
@@ -161,6 +168,33 @@ it('knows a payer whatever the reference on its transfers', function () {
     expect(BankTransaction::keyFor(null, 'Zelle ACME, LLC, Ref: AB31PPNXC'))->toBe('zelle acme llc')
         ->and(BankTransaction::keyFor(null, 'From Share 0007 REF # 24893826'))->toBe('from share')
         ->and(BankTransaction::keyFor(null, 'Refund: Shoes'))->toBe('refund shoes');
+});
+
+it('guesses a check to be a one-time income of the two weeks before, not a transfer', function () {
+    $november = oneTimeIncome('Talk in November', 600, '2026-11-29');
+    $december = oneTimeIncome('Talk in December', 600, '2026-12-13');
+    $first = checkDeposit(600, '2026-12-01');
+    $second = checkDeposit(600, '2026-12-18');
+    $other = checkDeposit(75, '2026-12-18');
+
+    app(TransactionGuesser::class)->guess($this->user, collect([$first, $second, $other]));
+
+    expect($first->refresh())->flow_id->toBe($november->id)->guess_reason->toBe('Matches Talk in November, $600.00 on Nov 29')
+        ->and($second->refresh()->flow_id)->toBe($december->id)
+        ->and($other->refresh())->guessed_as->toBe('transfer')->flow_id->toBeNull();
+});
+
+it('does not take a one-time income as a precedent for the next check, nor offer it once paid', function () {
+    $talk = oneTimeIncome('Talk', 600, '2026-12-13');
+    zelle(600, '2026-12-14', '', ['name' => 'Deposit by Check', 'status' => 'approved', 'guessed_as' => 'income', 'flow_id' => $talk->id, 'reviewed_at' => now()]);
+    $next = checkDeposit(80, '2026-12-18');
+
+    app(TransactionGuesser::class)->guess($this->user, collect([$next]));
+
+    expect($next->refresh()->guessed_as)->toBe('transfer');
+
+    $this->actingAs($this->user)->get(route('finance.transactions'))
+        ->assertInertia(fn (Assert $page) => $page->where('dues.2026-12-18', fn ($dues) => collect($dues)->pluck('id')->doesntContain($talk->id)));
 });
 
 it('puts an income paid twice a month down for only the paydays its deposits are nearest', function (array $days, float $salaryDue) {

@@ -16,13 +16,17 @@ use App\Models\User;
  *  1. What the user decided for the same merchant before: the expense or
  *     income it was approved against (followed to the term of its history
  *     running that day, so a price change is kept up with), or a transfer.
- *  2. Plaid's category, when it is one that moves money between accounts
+ *     A one-time income is no precedent: it won't be paid again.
+ *  2. A deposit Plaid only supposes is a transfer (a check, a payment app)
+ *     that matches an income as in 4: that income.
+ *  3. Plaid's category, when it is one that moves money between accounts
  *     (a card or loan payment): a transfer.
- *  3. Its amount and day: a charge within 2% (at least $1) of what an
+ *  4. Its amount and day: a charge within 2% (at least $1) of what an
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
- *     puts in the bank — its take-home, for a paycheck.
- *  4. Plaid's category (config finance.plaid_categories): an expense when
+ *     puts in the bank — its take-home, for a paycheck. A one-time income
+ *     can take two weeks to be deposited.
+ *  5. Plaid's category (config finance.plaid_categories): an expense when
  *     exactly one running expense fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
@@ -107,13 +111,22 @@ class TransactionGuesser
 
         $previous = $before === null ? null : $leaves->firstWhere('id', $before->flow_id);
 
-        if ($previous !== null) {
+        if ($previous !== null && ! ($previous->is_income && $previous->frequency === 'once')) {
             $term = $this->termOn($previous, $transaction->on, $leaves);
 
             return [$term->direction, $term->id, "You approved {$before->merchant} as {$term->name} before"];
         }
 
         $config = config('finance.plaid_categories');
+
+        // Plaid files any check or app payment as a transfer in, pay included.
+        if (! $transaction->is_spending && in_array($transaction->category_detailed, $config['possible_income'], true)) {
+            $income = $this->byAmount($transaction, $leaves, $inflationRate);
+
+            if ($income !== null) {
+                return ['income', $income[0]->id, $income[1]];
+            }
+        }
 
         // Before amounts: a $25 card payment is not the $25 phone bill due that week.
         if (in_array($transaction->category, $config['transfers'], true)) {
@@ -152,12 +165,15 @@ class TransactionGuesser
             ->map(function (Flow $flow) use ($transaction, $inflationRate, $isClose): ?array {
                 $share = $flow->is_income ? $flow->take_home_share : 1.0;
 
-                foreach ($flow->occurrencesIn($transaction->month, $inflationRate) as $landing) {
+                $daysLate = $flow->is_income && $flow->frequency === 'once' ? DepositMatcher::DAYS_LATE : 3;
+
+                foreach ($this->landingsAround($flow, $transaction, $daysLate, $inflationRate) as $landing) {
                     $expected = round($landing['amount'] * $share, 2);
-                    $isNear = $landing['on'] === null || abs(Carbon::parse($landing['on'])->diffInDays($transaction->on, false)) <= 3;
+                    $daysAfter = $landing['on'] === null ? 0 : (int) Carbon::parse($landing['on'])->diffInDays($transaction->on, false);
+                    $isNear = $daysAfter >= -3 && $daysAfter <= $daysLate;
 
                     if ($isNear && $isClose($expected)) {
-                        $when = $landing['on'] === null ? 'this month' : 'on the '.Carbon::parse($landing['on'])->format('jS');
+                        $when = $landing['on'] === null ? 'this month' : 'on '.(Carbon::parse($landing['on'])->isSameMonth($transaction->on) ? 'the '.Carbon::parse($landing['on'])->format('jS') : Carbon::parse($landing['on'])->format('M j'));
 
                         return [$flow, "Matches {$flow->name}, \$".number_format($expected, 2)." {$when}"];
                     }
@@ -169,6 +185,26 @@ class TransactionGuesser
             ->values();
 
         return $matches->count() === 1 ? $matches->first() : null;
+    }
+
+    /**
+     * What a flow lands in the transaction's month, with an income's dated
+     * landings just before it: Sunday the 29th's pay, deposited on the 1st.
+     *
+     * @return list<array{on: string|null, amount: float}>
+     */
+    private function landingsAround(Flow $flow, BankTransaction $transaction, int $daysLate, ?float $inflationRate): array
+    {
+        $landings = $flow->occurrencesIn($transaction->month, $inflationRate);
+        $from = $transaction->on->copy()->subDays($daysLate);
+
+        if (! $flow->is_income || $from->isSameMonth($transaction->on)) {
+            return $landings;
+        }
+
+        $before = array_filter($flow->occurrencesIn($from, $inflationRate), fn (array $landing): bool => $landing['on'] !== null);
+
+        return [...array_values($before), ...$landings];
     }
 
     /**
