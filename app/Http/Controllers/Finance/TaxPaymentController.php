@@ -8,7 +8,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveTaxPaymentRequest;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\TaxPayment;
-use App\Services\Finance\TransactionGuesser;
 use App\Services\Finance\TransactionReview;
 
 /**
@@ -16,20 +15,21 @@ use App\Services\Finance\TransactionReview;
  */
 class TaxPaymentController extends Controller
 {
-    public function store(SaveTaxPaymentRequest $request, TransactionGuesser $guesser): RedirectResponse
+    public function store(SaveTaxPaymentRequest $request, TransactionReview $review): RedirectResponse
     {
         TaxPayment::query()->create([...$request->validated(), 'user_id' => $request->user()->id]);
         // A bank charge may be this payment.
-        $guesser->guess($request->user(), BankTransaction::query()->onlyOwnedBy($request->user())->where('status', 'unreviewed')->where('is_user_choice', false)->whereNull('flow_id')->get());
+        $review->guessUnplaced($request->user());
 
         return back(fallback: route('finance.taxes'))->with('success', 'Payment recorded.');
     }
 
-    public function update(SaveTaxPaymentRequest $request, TaxPayment $payment): RedirectResponse
+    public function update(SaveTaxPaymentRequest $request, TaxPayment $payment, TransactionReview $review): RedirectResponse
     {
         abort_unless($payment->isOwnedBy($request->user()), 404);
 
         $payment->update($request->validated());
+        $review->guessUnplaced($request->user());
 
         return back(fallback: route('finance.taxes'))->with('success', 'Payment updated.');
     }

@@ -140,7 +140,7 @@ class TransactionSync
         $transaction = BankTransaction::query()->where('transaction_id', $plaid['transaction_id'])->first();
 
         if ($transaction !== null) {
-            $isMoved = abs($transaction->amount - $attributes['amount']) >= 0.005 || ! $transaction->on->isSameMonth($on);
+            $isMoved = abs($transaction->amount - $attributes['amount']) >= 0.005 || ($transaction->counts_in === null && ! $transaction->on->isSameMonth($on));
 
             if ($isMoved && $transaction->is_spending && $transaction->transaction_match_id !== null) {
                 $this->review->breakSplit($transaction);
@@ -162,7 +162,7 @@ class TransactionSync
             'transaction_id' => $plaid['transaction_id'],
             'status' => 'unreviewed',
             'is_user_choice' => false,
-            ...($pending?->only(['flow_id', 'tax_payment_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
+            ...($pending?->only(['flow_id', 'counts_in', 'tax_payment_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
         ]);
 
         $pending?->delete();

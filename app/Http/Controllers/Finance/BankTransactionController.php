@@ -7,7 +7,10 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Finance\AskMerchantRequest;
+use App\Http\Requests\Finance\CountInMonthRequest;
 use App\Http\Requests\Finance\MatchDepositsRequest;
+use App\Http\Requests\Finance\RecordPriceRequest;
 use App\Http\Requests\Finance\ReviewTransactionsRequest;
 use App\Http\Requests\Finance\SaveTransactionExpenseRequest;
 use App\Http\Requests\Finance\SplitTransactionsRequest;
@@ -64,6 +67,37 @@ class BankTransactionController extends Controller
         return back()->with('success', "{$expense->name} added, and the charge approved against it.");
     }
 
+    /** Records what a bill now costs, from a charge that came to something else. */
+    public function price(RecordPriceRequest $request, BankTransaction $transaction, TransactionReview $review): RedirectResponse
+    {
+        abort_unless($transaction->isOwnedBy($request->user()), 404);
+
+        $term = $review->recordPrice($request->user(), $transaction, $request->flow());
+
+        return back()->with('success', "{$term->name} is \$".number_format($term->amount, 2).' from '.$term->starts_on->format('M j, Y').', and the charge approved. Its history is on its own page.');
+    }
+
+    /** Counts a charge in another month than it was charged in. */
+    public function month(CountInMonthRequest $request, BankTransaction $transaction, TransactionReview $review): RedirectResponse
+    {
+        abort_unless($transaction->isOwnedBy($request->user()), 404);
+
+        $review->countIn($request->user(), $transaction, $request->month());
+
+        return back()->with('success', "{$transaction->merchant} counts in ".$request->month()->format('F Y').'.');
+    }
+
+    /** Has the user decide each of a merchant's charges, or stops asking. */
+    public function ask(AskMerchantRequest $request, BankTransaction $transaction, TransactionReview $review): RedirectResponse
+    {
+        abort_unless($transaction->isOwnedBy($request->user()), 404);
+
+        $asks = $request->boolean('asks');
+        $review->ask($request->user(), $transaction->merchant_key, $asks);
+
+        return back()->with('success', $asks ? "You'll be asked about every {$transaction->merchant} charge." : "{$transaction->merchant} charges are guessed again.");
+    }
+
     public function review(ReviewTransactionsRequest $request, TransactionReview $review): RedirectResponse
     {
         $transactions = $request->transactions();
@@ -71,7 +105,12 @@ class BankTransactionController extends Controller
         $noun = $count === 1 ? 'transaction' : 'transactions';
 
         if ($request->validated('action') === 'approve') {
-            $skipped = $review->approve($request->user(), $transactions, $request->flow());
+            $picks = $request->picks();
+            $skipped = $review->approve($request->user(), $transactions->whereNotIn('id', array_keys($picks)), $request->flow());
+
+            foreach ($request->flows()->whereIn('id', $picks) as $flow) {
+                $review->approve($request->user(), $transactions->whereIn('id', array_keys($picks, $flow->id)), $flow);
+            }
 
             return back()->with($skipped === $count ? 'error' : 'success', match (true) {
                 $skipped === $count => 'Pick what '.($count === 1 ? 'it was' : 'they were').' for first.',

@@ -108,6 +108,10 @@ it('suggests splitting a bill that came to more, when the rest is about another 
     expect($charge->flow_id)->toBe($this->rent->id)
         ->and(collect($suggested())->firstWhere('id', $charge->id)['split'])->toEqual([['flow_id' => $this->rent->id, 'amount' => 1350], ['flow_id' => $this->water->id, 'amount' => 35.64]]);
 
+    // The water bill is not missing: it is waiting on the split.
+    $this->item->update(['refreshed_at' => now()]);
+    expect($this->get(route('finance.transactions'))->viewData('page')['props']['missing'])->toBe([]);
+
     charge('City Water', 35, '2026-12-02', 'RENT_AND_UTILITIES__WATER', ['guessed_as' => 'expense', 'flow_id' => $this->water->id]);
 
     expect(collect($suggested())->firstWhere('id', $charge->id)['split'])->toBeNull();

@@ -2,10 +2,12 @@
 
 namespace App\Services\Finance;
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
+use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Profile;
@@ -37,7 +39,7 @@ use App\Models\User;
  */
 class TransactionReview
 {
-    public function __construct(private TransactionGuesser $guesser, private DepositMatcher $matcher) {}
+    public function __construct(private TransactionGuesser $guesser, private DepositMatcher $matcher, private BillChecker $bills) {}
 
     /**
      * Approves each transaction as it was guessed, or against `$flow` when
@@ -68,7 +70,7 @@ class TransactionReview
                 }
 
                 $this->release($transaction);
-                $target = $this->guesser->termOn($target, $transaction->on, $leaves);
+                $target = $this->guesser->termFor($target, $transaction, $leaves);
                 $before = $this->snapshot($transaction);
 
                 $transaction->fill(['flow_id' => $target->id, 'tax_payment_id' => null, 'guessed_as' => $target->direction]);
@@ -132,13 +134,13 @@ class TransactionReview
     public function split(User $user, Collection $charges, array $lines): void
     {
         $leaves = $this->guesser->leaves($user);
-        $on = $charges->first()->on;
+        $first = $charges->first();
 
-        DB::transaction(function () use ($user, $charges, $lines, $leaves, $on): void {
+        DB::transaction(function () use ($user, $charges, $lines, $leaves, $first): void {
             $match = TransactionMatch::query()->create(['user_id' => $user->id]);
 
             foreach ($lines as $line) {
-                $match->lines()->create(['flow_id' => $this->guesser->termOn($leaves->firstWhere('id', $line['flow_id']), $on, $leaves)->id, 'amount' => $line['amount']]);
+                $match->lines()->create(['flow_id' => $this->guesser->termFor($leaves->firstWhere('id', $line['flow_id']), $first, $leaves)->id, 'amount' => $line['amount']]);
             }
 
             foreach ($charges as $charge) {
@@ -146,7 +148,7 @@ class TransactionReview
             }
 
             foreach ($match->lines()->pluck('flow_id') as $flowId) {
-                $this->rewrite($flowId, $on);
+                $this->rewrite($flowId, $first->month);
             }
         });
     }
@@ -177,6 +179,109 @@ class TransactionReview
 
             return $expense;
         });
+    }
+
+    /**
+     * Records what a bill now costs, from a charge that came to something
+     * else than it was due, and approves the charge against it. It is the
+     * next term of the expense's history, from the day this charge was due;
+     * or when its latest term only started then, that term's price corrected.
+     */
+    public function recordPrice(User $user, BankTransaction $charge, Flow $flow): Flow
+    {
+        return DB::transaction(function () use ($user, $charge, $flow): Flow {
+            $inflationRate = Profile::for($user)->inflation_rate;
+            $from = $this->bills->newPriceFrom($flow, $charge, $inflationRate);
+
+            if ($flow->starts_on !== null && $from->lte($flow->starts_on)) {
+                $flow->revise(['amount' => $charge->amount], $inflationRate);
+                $term = $flow;
+            } else {
+                $columns = Arr::except($flow->only($flow->getFillable()), ['user_id', 'series_id', 'exact_from']);
+                $term = $flow->continueWith([...$columns, 'amount' => $charge->amount, 'starts_on' => $from->toDateString()], null, $inflationRate);
+                $this->followTerm($user, $flow, $term);
+            }
+
+            $this->approve($user, collect([$charge->refresh()]), $term);
+
+            return $term;
+        });
+    }
+
+    /**
+     * Moves what was put against a term of an expense's history, and is for
+     * the one recorded after it, to that one, with its actuals.
+     */
+    public function followTerm(User $user, Flow $previous, Flow $next): void
+    {
+        $leaves = $this->guesser->leaves($user);
+        $isForNext = fn (BankTransaction $transaction): bool => $this->guesser->termFor($previous, $transaction, $leaves)->is($next);
+        $moved = BankTransaction::query()->where('flow_id', $previous->id)->get()->filter($isForNext);
+        $lines = TransactionMatchLine::query()->where('flow_id', $previous->id)->with('transactionMatch.transactions')->get()
+            ->filter(fn (TransactionMatchLine $line): bool => $line->transactionMatch->transactions->contains($isForNext));
+
+        $moved->each->update(['flow_id' => $next->id]);
+        $lines->each->update(['flow_id' => $next->id]);
+
+        $moved->where('status', 'approved')->map->month
+            ->concat($lines->flatMap(fn (TransactionMatchLine $line): Collection => $line->transactionMatch->transactions->map->month))
+            ->unique(fn (Carbon $month): string => $month->format('Y-m'))
+            ->each(function (Carbon $month) use ($previous, $next): void {
+                $this->rewrite($previous->id, $month);
+                $this->rewrite($next->id, $month);
+            });
+    }
+
+    /**
+     * Counts a charge in a month other than the one it was charged in, or in
+     * that one again. Charges split together move together.
+     */
+    public function countIn(User $user, BankTransaction $charge, Carbon $month): void
+    {
+        $leaves = $this->guesser->leaves($user);
+        $match = $charge->transactionMatch;
+        $charges = $match === null ? collect([$charge]) : $match->transactions;
+
+        DB::transaction(function () use ($charges, $match, $month, $leaves): void {
+            $months = $charges->map->month->push($month);
+
+            foreach ($charges as $charge) {
+                $before = $this->snapshot($charge);
+                $charge->fill(['counts_in' => $month->isSameMonth($charge->on) ? null : $month]);
+                $flow = $leaves->firstWhere('id', $charge->flow_id);
+
+                if ($flow !== null) {
+                    $charge->fill(['flow_id' => $this->guesser->termFor($flow, $charge, $leaves)->id]);
+                }
+
+                $charge->save();
+                $this->rewriteAround($before, $charge);
+            }
+
+            foreach ($match?->lines ?? [] as $line) {
+                $months->each(fn (Carbon $month) => $this->rewrite($line->flow_id, $month));
+            }
+        });
+
+        $this->guesser->guess($user, $charges);
+    }
+
+    /**
+     * Has the user decide each of a merchant's charges, or guesses them again.
+     */
+    public function ask(User $user, string $merchantKey, bool $asks): void
+    {
+        $merchant = ['user_id' => $user->id, 'merchant_key' => $merchantKey];
+
+        $asks ? AskedMerchant::query()->firstOrCreate($merchant) : AskedMerchant::query()->where($merchant)->delete();
+
+        $this->guesser->guess($user, BankTransaction::query()->onlyOwnedBy($user)->where('merchant_key', $merchantKey)->where('status', 'unreviewed')->get());
+    }
+
+    /** Guesses again what is against no income or expense: a tax payment recorded or changed may be one of them. */
+    public function guessUnplaced(User $user): void
+    {
+        $this->guesser->guess($user, BankTransaction::query()->onlyOwnedBy($user)->where('status', 'unreviewed')->whereNull('flow_id')->get());
     }
 
     /**
@@ -257,30 +362,30 @@ class TransactionReview
      * Rewrites the actuals a change to an approved transaction touches: the
      * month and expense it counted in before, and the ones it counts in now.
      *
-     * @param  array{status: string, flow_id: int|null, on: Carbon}  $before
+     * @param  array{status: string, flow_id: int|null, month: Carbon}  $before
      */
     public function rewriteAround(array $before, BankTransaction $transaction): void
     {
         $touched = collect([$before, $this->snapshot($transaction)])
             ->filter(fn (array $state): bool => $state['status'] === 'approved' && $state['flow_id'] !== null)
-            ->unique(fn (array $state): string => $state['flow_id'].'@'.$state['on']->format('Y-m'));
+            ->unique(fn (array $state): string => $state['flow_id'].'@'.$state['month']->format('Y-m'));
 
         foreach ($touched as $state) {
-            $this->rewrite($state['flow_id'], $state['on']);
+            $this->rewrite($state['flow_id'], $state['month']);
         }
     }
 
     /**
      * What decides where a transaction counts, to compare after a change.
      *
-     * @return array{status: string, flow_id: int|null, on: Carbon}
+     * @return array{status: string, flow_id: int|null, month: Carbon}
      */
     public function snapshot(BankTransaction $transaction): array
     {
         return [
             'status' => $transaction->removed_at === null ? $transaction->status : 'removed',
             'flow_id' => $transaction->flow_id,
-            'on' => $transaction->on->copy(),
+            'month' => $transaction->month,
         ];
     }
 
@@ -309,7 +414,7 @@ class TransactionReview
         TransactionMatch::query()->whereKey($matchId)->delete();
 
         foreach ($flowIds as $flowId) {
-            $this->rewrite($flowId, $transaction->on);
+            $this->rewrite($flowId, $transaction->month);
         }
     }
 

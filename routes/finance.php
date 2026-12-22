@@ -5,6 +5,7 @@ use App\Http\Controllers\Finance\ActualController;
 use App\Http\Controllers\Finance\ArmadaController;
 use App\Http\Controllers\Finance\BalanceUpdateController;
 use App\Http\Controllers\Finance\BankTransactionController;
+use App\Http\Controllers\Finance\BillSkipController;
 use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
@@ -241,6 +242,12 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     Route::post('/transactions/match', [BankTransactionController::class, 'match'])->name('transactions.match');
     Route::post('/transactions/split', [BankTransactionController::class, 'split'])->name('transactions.split');
     Route::post('/transactions/{transaction}/expense', [BankTransactionController::class, 'expense'])->name('transactions.expense');
+    Route::post('/transactions/{transaction}/price', [BankTransactionController::class, 'price'])->name('transactions.price');
+    Route::put('/transactions/{transaction}/month', [BankTransactionController::class, 'month'])->name('transactions.month');
+    Route::put('/transactions/{transaction}/ask', [BankTransactionController::class, 'ask'])->name('transactions.ask');
+    // Bills no charge has come in for: not to be reported, for a month or ever.
+    Route::post('/bill-skips', [BillSkipController::class, 'store'])->name('bill-skips.store');
+    Route::delete('/bill-skips', [BillSkipController::class, 'destroy'])->name('bill-skips.destroy');
 });
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');

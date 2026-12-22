@@ -5,7 +5,9 @@ namespace App\Services\Finance;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
+use App\Models\Finance\BillSkip;
 use App\Models\Finance\Flow;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
@@ -35,7 +37,7 @@ class TransactionsBoard
 
     private const LIMIT = 500;
 
-    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher, private TransferPairs $pairs, private SplitSuggester $splits) {}
+    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher, private TransferPairs $pairs, private SplitSuggester $splits, private BillChecker $bills) {}
 
     /**
      * @return array<string, mixed>
@@ -55,8 +57,9 @@ class TransactionsBoard
         $pairs = $tab === 'review' ? $this->pairs->in($transactions) : [];
         $splits = $tab === 'review' ? $this->splits->for($transactions, $leaves, $inflationRate) : [];
 
-        $months = BankTransaction::query()->onlyOwnedBy($user)->pluck('on')
-            ->map(fn (Carbon $on): string => $on->format('Y-m'))->unique()->sortDesc()->values();
+        $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
+        $months = BankTransaction::query()->onlyOwnedBy($user)->get(['on', 'counts_in'])
+            ->map(fn (BankTransaction $transaction): string => $transaction->month->format('Y-m'))->unique()->sortDesc()->values();
 
         return [
             'tab' => $tab,
@@ -74,11 +77,18 @@ class TransactionsBoard
                 'pair_id' => $pairs[$transaction->id] ?? null,
                 'split' => $splits[$transaction->id] ?? null,
                 'tax_payment' => $transaction->taxPayment?->props,
+                // Guessed from what the user decided about the merchant before.
+                'is_remembered' => $transaction->flow_id !== null && str_starts_with($transaction->guess_reason ?? '', 'You approved'),
+                'is_asked' => $asked->contains($transaction->merchant_key),
                 ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
             'expenses' => $this->choices($leaves->reject->is_income, $names),
             'incomes' => $this->choices($leaves->filter->is_income, $names),
             'dues' => $this->matcher->dues($user, $leaves, $transactions->filter(fn (BankTransaction $transaction): bool => $transaction->amount < 0 && $transaction->status === 'unreviewed')->map(fn (BankTransaction $transaction): string => $transaction->on->toDateString()), $inflationRate),
+            // What each bill was due, to check its charges against; and those with no charge, not even part of one a split is suggested for.
+            'bills' => in_array($tab, ['review', 'approved'], true) ? (object) $this->bills->bills($user, $leaves, $transactions, $inflationRate) : (object) [],
+            'missing' => $tab === 'review' ? $this->bills->missing($user, $leaves->whereNotIn('id', collect($splits)->flatten(1)->pluck('flow_id')), $from, $month, $inflationRate) : [],
+            'skips' => BillSkip::query()->onlyOwnedBy($user)->whereNull('month')->count(),
             'suggestions' => $tab === 'deposits' ? $this->matcher->suggestions($user, $leaves, $transactions, $inflationRate) : [],
         ];
     }

@@ -10,6 +10,7 @@ use App\Http\Requests\Finance\JoinExpenseTermsRequest;
 use App\Http\Requests\Finance\StopExpenseRequest;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Profile;
+use App\Services\Finance\TransactionReview;
 
 /**
  * An expense's history of terms, kept on its own page: a new term (a new
@@ -19,17 +20,19 @@ use App\Models\Finance\Profile;
  */
 class ExpenseTermController extends Controller
 {
-    public function store(ContinueExpenseRequest $request, Flow $expense): RedirectResponse
+    public function store(ContinueExpenseRequest $request, Flow $expense, TransactionReview $review): RedirectResponse
     {
         abort_unless($expense->isOwnedBy($request->user()), 404);
         abort_unless($expense->direction === 'expense' && ! $expense->is_itemized && ! $expense->is_escrow, 404);
 
         $previousAmount = $request->validated('previous_amount');
-        $term = $request->latestTerm()->continueWith(
+        $previous = $request->latestTerm();
+        $term = $previous->continueWith(
             $request->flowAttributes(),
             $previousAmount === null ? null : (float) $previousAmount,
             Profile::for($request->user())->inflation_rate,
         );
+        $review->followTerm($request->user(), $previous, $term);
 
         return to_route('finance.expenses.show', $term)->with('success', "{$term->name} from ".$term->starts_on->format('M j, Y').' recorded.');
     }

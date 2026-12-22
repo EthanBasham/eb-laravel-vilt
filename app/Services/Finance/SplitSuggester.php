@@ -47,7 +47,7 @@ class SplitSuggester
 
         foreach ($charges as $charge) {
             $bill = $expenses->get($charge->flow_id);
-            $due = $bill === null ? null : $this->dueAround($bill, $charge->on, $inflationRate);
+            $due = $bill === null ? null : $this->dueAround($bill, $charge, $inflationRate);
             $rest = round($charge->amount - ($due ?? 0.0), 2);
 
             if ($due === null || $rest < 1.0) {
@@ -73,7 +73,7 @@ class SplitSuggester
     private function otherBill(BankTransaction $charge, Flow $bill, float $rest, Collection $expenses, ?float $inflationRate): ?Flow
     {
         $fits = $expenses->except($bill->id)->filter(function (Flow $expense) use ($charge, $rest, $inflationRate): bool {
-            $due = $this->dueAround($expense, $charge->on, $inflationRate);
+            $due = $this->dueAround($expense, $charge, $inflationRate);
 
             return $due !== null && abs($rest - $due) <= max(1.0, $due * self::LEEWAY);
         });
@@ -90,10 +90,10 @@ class SplitSuggester
     }
 
     /** What a bill with a day of its own was due within days of this one, or null. */
-    private function dueAround(Flow $expense, Carbon $on, ?float $inflationRate): ?float
+    private function dueAround(Flow $expense, BankTransaction $charge, ?float $inflationRate): ?float
     {
-        $landing = collect($expense->occurrencesIn($on, $inflationRate))
-            ->first(fn (array $landing): bool => $landing['on'] !== null && abs(Carbon::parse($landing['on'])->diffInDays($on, false)) <= self::DAYS);
+        $landing = collect($expense->occurrencesIn($charge->month, $inflationRate))
+            ->first(fn (array $landing): bool => $landing['on'] !== null && abs(Carbon::parse($landing['on'])->diffInDays($charge->on, false)) <= self::DAYS);
 
         return $landing === null || $landing['amount'] <= 0 ? null : round($landing['amount'], 2);
     }

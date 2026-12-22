@@ -61,7 +61,7 @@ class SplitTransactionsRequest extends FinanceRequest
 
                 if (! $charges->every->is_open_charge) {
                     $validator->errors()->add('ids', 'Only posted charges still up for review can be split.');
-                } elseif ($charges->unique(fn (BankTransaction $charge): string => $charge->on->format('Y-m'))->count() > 1) {
+                } elseif ($charges->unique(fn (BankTransaction $charge): string => $charge->month->format('Y-m'))->count() > 1) {
                     $validator->errors()->add('ids', 'Charges split together have to be from the same month.');
                 }
 

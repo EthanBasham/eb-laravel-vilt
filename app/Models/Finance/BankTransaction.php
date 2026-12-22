@@ -25,6 +25,9 @@ use Database\Factories\Finance\BankTransactionFactory;
  * instead of a flow. One that is a recorded estimated tax payment is
  * `tax_payment`, names it, and counts as no expense.
  *
+ * It counts in the month it was charged unless `counts_in` names another
+ * (January's rent, paid on December 31): read `month`, never `on`, for that.
+ *
  * `amount` is Plaid's: positive is money out, negative money in, so a
  * refund at a shop is negative and takes from its expense.
  *
@@ -36,7 +39,7 @@ use Database\Factories\Finance\BankTransactionFactory;
  * @property-read string $merchant
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'tax_payment_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
+#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'tax_payment_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'counts_in', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
 class BankTransaction extends OwnedModel
 {
     /** @use HasFactory<BankTransactionFactory> */
@@ -56,6 +59,7 @@ class BankTransaction extends OwnedModel
         return [
             'on' => 'date',
             'posted_on' => 'date',
+            'counts_in' => 'date',
             'amount' => 'float',
             'is_pending' => 'boolean',
             'is_user_choice' => 'boolean',
@@ -104,10 +108,10 @@ class BankTransaction extends OwnedModel
         return Attribute::get(fn (): bool => $this->amount > 0 && $this->status === 'unreviewed' && ! $this->is_pending && $this->removed_at === null);
     }
 
-    /** The month it counts in: the month of the day it was charged. */
+    /** The month it counts in: the one chosen for it, or that of the day it was charged. */
     protected function month(): Attribute
     {
-        return Attribute::get(fn (): Carbon => $this->on->copy()->startOfMonth());
+        return Attribute::get(fn (): Carbon => ($this->counts_in ?? $this->on)->copy()->startOfMonth())->withoutObjectCaching();
     }
 
     /** The name it goes by on a page. */
@@ -122,6 +126,7 @@ class BankTransaction extends OwnedModel
         return Attribute::get(fn (): array => [
             'id' => $this->id,
             'on' => $this->on->toDateString(),
+            'month' => $this->month->format('Y-m'),
             'amount' => $this->amount,
             'name' => $this->name,
             'merchant' => $this->merchant,
@@ -145,10 +150,20 @@ class BankTransaction extends OwnedModel
         $query->whereNull('removed_at')->whereIn('status', ['unreviewed', 'approved']);
     }
 
-    /** Charged within the month. */
+    /** Counted in the month. */
     public function scopeOnlyIn(Builder $query, Carbon $month): void
     {
-        $query->whereBetween('on', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()]);
+        $query->onlyCountedBetween($month->copy()->startOfMonth(), $month->copy()->startOfMonth()->addMonth());
+    }
+
+    /** Counted in the months from one first of a month up to, not including, another. */
+    public function scopeOnlyCountedBetween(Builder $query, Carbon $from, Carbon $until): void
+    {
+        $isWithin = fn (Builder $query, string $column) => $query->where($column, '>=', $from->toDateString())->where($column, '<', $until->toDateString());
+
+        $query->where(fn (Builder $query) => $query
+            ->where(fn (Builder $query) => $isWithin($query->whereNull('counts_in'), 'on'))
+            ->orWhere(fn (Builder $query) => $isWithin($query, 'counts_in')));
     }
 
     public function scopeInDefaultOrder(Builder $query): void

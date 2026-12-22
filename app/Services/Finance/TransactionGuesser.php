@@ -4,6 +4,7 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Profile;
@@ -37,7 +38,8 @@ use App\Models\User;
  *     exactly one landing that month fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
- * Anything else is left unassigned. A transaction the user has placed
+ * Anything else is left unassigned, and so is every charge at a merchant
+ * the user asked to decide each time (AskedMerchant), but a tax payment. A transaction the user has placed
  * (`is_user_choice`) is never guessed over, and nor is a reviewed one.
  */
 class TransactionGuesser
@@ -60,12 +62,20 @@ class TransactionGuesser
         $leaves = $this->leaves($user);
         $inflationRate = Profile::for($user)->inflation_rate;
         $decisions = $this->decisions($user);
+        $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
 
         foreach ($transactions as $transaction) {
             $payment = $this->taxPaymentFor($transaction);
-            [$as, $flowId, $reason] = $payment === null
-                ? $this->guessOne($transaction, $leaves, $decisions, $inflationRate)
-                : ['tax_payment', null, 'Matches the estimated tax payment you recorded'];
+            [$as, $flowId, $reason] = match (true) {
+                $payment !== null => ['tax_payment', null, 'Matches the estimated tax payment you recorded'],
+                $transaction->is_spending && $asked->contains($transaction->merchant_key) => [null, null, null],
+                default => $this->guessOne($transaction, $leaves, $decisions, $inflationRate),
+            };
+
+            // Counted in another month, it may be for another term.
+            if ($flowId !== null && $transaction->counts_in !== null) {
+                $flowId = $this->termFor($leaves->firstWhere('id', $flowId), $transaction, $leaves)->id;
+            }
 
             $transaction->fill(['guessed_as' => $as, 'flow_id' => $flowId, 'tax_payment_id' => $payment?->id, 'guess_reason' => $reason]);
 
@@ -100,6 +110,21 @@ class TransactionGuesser
         }
 
         return $leaves->first(fn (Flow $term): bool => $term->series_key === $flow->series_key && $this->runsOn($term, $on)) ?? $flow;
+    }
+
+    /**
+     * The term of a flow's history a transaction is for: the one running the
+     * day it was charged, or for one counted in another month, the one that
+     * lands something in that month.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     */
+    public function termFor(Flow $flow, BankTransaction $transaction, Collection $leaves): Flow
+    {
+        $landing = $transaction->counts_in === null ? null
+            : $leaves->first(fn (Flow $term): bool => $term->series_key === $flow->series_key && $term->landedIn($transaction->month) > 0);
+
+        return $landing ?? $this->termOn($flow, $transaction->on, $leaves);
     }
 
     /**
@@ -178,11 +203,12 @@ class TransactionGuesser
         $isExact = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) < 0.005;
         $isClose = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) <= max(1.0, $expected * 0.02);
         $map = config('finance.plaid_categories.map');
-        // A bill's last payment can post days after the bill ended.
+        // A bill's last payment can post days after the bill ended, and its first be paid days before it starts.
         $lately = $transaction->on->copy()->subDays(3);
+        $soon = $transaction->is_spending ? $transaction->on->copy()->addDays(3) : $lately;
 
         $matches = $leaves
-            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && ($this->runsOn($flow, $transaction->on) || $this->runsOn($flow, $lately)))
+            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && ($this->runsOn($flow, $transaction->on) || $this->runsOn($flow, $lately) || $this->runsOn($flow, $soon)))
             ->map(function (Flow $flow) use ($transaction, $inflationRate, $isExact, $isClose, $map): ?array {
                 $fits = ! $flow->is_income && $this->contradicts($flow, $transaction, $map) ? $isExact : $isClose;
                 $share = $flow->is_income ? $flow->take_home_share : 1.0;
@@ -211,22 +237,23 @@ class TransactionGuesser
 
     /**
      * What a flow lands in the transaction's month, with an income's dated
-     * landings just before it: Sunday the 29th's pay, deposited on the 1st.
+     * landings just before it (Sunday the 29th's pay, deposited on the 1st)
+     * or an expense's just before or after it (the 1st's rent, paid on the 31st).
      *
      * @return list<array{on: string|null, amount: float}>
      */
     private function landingsAround(Flow $flow, BankTransaction $transaction, int $daysLate, ?float $inflationRate): array
     {
         $landings = $flow->occurrencesIn($transaction->month, $inflationRate);
-        $from = $transaction->on->copy()->subDays($daysLate);
+        $edges = [$transaction->on->copy()->subDays($daysLate), ...($flow->is_income ? [] : [$transaction->on->copy()->addDays($daysLate)])];
 
-        if (! $flow->is_income || $from->isSameMonth($transaction->on)) {
-            return $landings;
+        foreach ($edges as $edge) {
+            if (! $edge->isSameMonth($transaction->month)) {
+                array_push($landings, ...array_filter($flow->occurrencesIn($edge, $inflationRate), fn (array $landing): bool => $landing['on'] !== null));
+            }
         }
 
-        $before = array_filter($flow->occurrencesIn($from, $inflationRate), fn (array $landing): bool => $landing['on'] !== null);
-
-        return [...array_values($before), ...$landings];
+        return $landings;
     }
 
     /**

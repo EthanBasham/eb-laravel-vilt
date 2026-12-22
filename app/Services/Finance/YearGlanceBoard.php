@@ -78,10 +78,10 @@ class YearGlanceBoard
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
         // Bank charges counted but not yet approved, as Month at a Glance counts them.
         $unreviewed = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->where('status', 'unreviewed')
-            ->whereBetween('on', [Carbon::create($year)->toDateString(), Carbon::create($year)->endOfYear()->toDateString()])
+            ->onlyCountedBetween(Carbon::create($year), Carbon::create($year + 1))
             ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
-            ->get(['on', 'amount'])
-            ->groupBy(fn (BankTransaction $transaction): string => $transaction->on->format('Y-m'))
+            ->get(['on', 'counts_in', 'amount'])
+            ->groupBy(fn (BankTransaction $transaction): string => $transaction->month->format('Y-m'))
             ->map(fn (Collection $inMonth): float => round((float) $inMonth->sum('amount'), 2));
         // The outlooks cover this year on: its totals and each month's net
         // worth, as entered and, if asked, under an outlook to compare.
