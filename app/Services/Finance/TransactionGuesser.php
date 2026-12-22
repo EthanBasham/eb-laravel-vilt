@@ -21,7 +21,8 @@ use App\Models\User;
  *     expense with no day lands in the month; a deposit, of what an income
  *     puts in the bank — its take-home, for a paycheck.
  *  3. Plaid's category (config finance.plaid_categories): a transfer, or
- *     an expense when exactly one running expense fits it.
+ *     an expense when exactly one running expense fits it; a deposit Plaid
+ *     calls wages, when there is exactly one running planned income.
  *
  * Anything else is left unassigned. A transaction the user has placed
  * (`is_user_choice`) is never guessed over, and nor is a reviewed one.
@@ -122,10 +123,10 @@ class TransactionGuesser
             return ['transfer', null, 'Plaid: '.$this->categoryLabel($transaction->category)];
         }
 
-        $fit = $transaction->is_spending ? $this->byCategory($transaction, $leaves, $config['map']) : null;
+        $fit = $transaction->is_spending ? $this->byCategory($transaction, $leaves, $config['map']) : $this->incomeByCategory($transaction, $leaves);
 
         if ($fit !== null) {
-            return ['expense', $fit->id, 'Plaid: '.$this->categoryLabel($transaction->category_detailed ?? $transaction->category)];
+            return [$fit->direction, $fit->id, 'Plaid: '.$this->categoryLabel($transaction->category_detailed ?? $transaction->category)];
         }
 
         return [null, null, null];
@@ -189,6 +190,42 @@ class TransactionGuesser
         }
 
         return $fits->count() === 1 ? $fits->first() : null;
+    }
+
+    /**
+     * The one running planned income a deposit Plaid calls wages can be
+     * (not interest or dividends, which it also calls income).
+     *
+     * @param  Collection<int, Flow>  $leaves
+     */
+    private function incomeByCategory(BankTransaction $transaction, Collection $leaves): ?Flow
+    {
+        if ($transaction->category_detailed !== 'INCOME_WAGES') {
+            return null;
+        }
+
+        $fits = $leaves->filter(fn (Flow $flow): bool => $flow->is_income && ! $flow->is_unplanned && $this->runsOn($flow, $transaction->on))->values();
+
+        return $fits->count() === 1 ? $fits->first() : null;
+    }
+
+    /**
+     * What an income was expected to put in the bank for a deposit: its
+     * landing nearest the deposit's day that month (what it lands in the
+     * month, for one with no day), less its paycheck's taxes and deductions.
+     */
+    public function expectedFor(Flow $income, BankTransaction $deposit, ?float $inflationRate): ?float
+    {
+        $landings = collect($income->occurrencesIn($deposit->month, $inflationRate));
+
+        if ($landings->isEmpty()) {
+            return null;
+        }
+
+        $nearest = $landings->sortBy(fn (array $landing): int => $landing['on'] === null ? 0 : (int) abs(Carbon::parse($landing['on'])->diffInDays($deposit->on, false)))->first();
+        $amount = $nearest['on'] === null ? $landings->whereNull('on')->sum('amount') : $nearest['amount'];
+
+        return round($amount * $income->take_home_share, 2);
     }
 
     /**

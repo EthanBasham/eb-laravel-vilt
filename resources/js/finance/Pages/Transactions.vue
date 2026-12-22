@@ -14,6 +14,10 @@ import { asDate, moneyExact } from '../lib/format';
  * pending charge can be placed but not approved: its amount can still
  * change, and the choice carries over when it posts.
  *
+ * Deposits are only checked: each set against an income shows whether it
+ * brought in what the income was expected to put in the bank (its
+ * take-home, for a paycheck). Confirming one records nothing.
+ *
  * Amounts are Plaid's way round: positive is money out. They are shown the
  * other way, money in with a plus.
  */
@@ -55,6 +59,8 @@ watch(() => props.transactions, (transactions) => {
 }, { immediate: true });
 
 const isReviewing = computed(() => ['review', 'deposits'].includes(props.tab));
+// Still to decide about; a confirmed deposit can only be undone.
+const isOpen = (transaction) => isReviewing.value && transaction.status === 'unreviewed';
 const choicesFor = (transaction) => (transaction.amount < 0 && transaction.guessed_as !== 'expense' ? [...props.incomes, ...props.expenses] : props.expenses);
 const allSelected = computed({
     get: () => props.transactions.length > 0 && selected.value.length === props.transactions.length,
@@ -75,7 +81,7 @@ const approve = (transaction) => send('approve', [transaction.id], picks.value[t
 
 const amountOf = (transaction) => (transaction.amount < 0 ? `+${moneyExact(-transaction.amount)}` : moneyExact(transaction.amount));
 const guessLabel = (transaction) => ({ transfer: 'Transfer', ignored: 'Ignore' })[transaction.guessed_as] ?? null;
-const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the bank' : ({ transfer: 'Transfer', ignored: 'Ignored' })[transaction.status] ?? null);
+const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the bank' : ({ transfer: 'Transfer', ignored: 'Ignored' })[transaction.status] ?? (props.tab === 'deposits' ? 'Confirmed' : null));
 </script>
 
 <template>
@@ -152,7 +158,7 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                             </td>
                             <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ amountOf(transaction) }}</td>
                             <td class="min-w-60 px-3 py-2.5">
-                                <template v-if="isReviewing">
+                                <template v-if="isOpen(transaction)">
                                     <div class="fin-field">
                                         <select v-model="picks[transaction.id]" :aria-label="`What ${transaction.merchant} was for`">
                                             <option :value="null">{{ guessLabel(transaction) ?? 'Not known yet' }}</option>
@@ -160,14 +166,17 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                         </select>
                                     </div>
                                     <span v-if="transaction.guess_reason" class="mt-1 block text-xs text-fin-grey-500">{{ transaction.guess_reason }}</span>
+                                    <span v-if="transaction.differs" class="mt-1 block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
+                                    <span v-else-if="transaction.expected" class="mt-1 block text-xs text-fin-green-700">As expected</span>
                                 </template>
                                 <template v-else>
                                     <span class="text-fin-charcoal">{{ transaction.flow_name ?? '—' }}</span>
+                                    <span v-if="transaction.differs" class="block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
                                     <span v-if="statusLabel(transaction)" class="block text-xs" :class="transaction.is_removed ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ statusLabel(transaction) }}</span>
                                 </template>
                             </td>
                             <td class="whitespace-nowrap px-4 py-2.5 text-right">
-                                <template v-if="isReviewing">
+                                <template v-if="isOpen(transaction)">
                                     <button
                                         type="button"
                                         class="fin-icon-btn"

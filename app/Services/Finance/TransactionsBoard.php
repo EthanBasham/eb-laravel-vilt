@@ -8,6 +8,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\PlaidItem;
+use App\Models\Finance\Profile;
 use App\Models\User;
 
 /**
@@ -15,7 +16,9 @@ use App\Models\User;
  *
  *  - `review`: unreviewed money out, and refunds guessed to an expense;
  *  - `deposits`: money in that is not a refund, unreviewed or confirmed
- *    against an income;
+ *    against an income, each checked against what that income was
+ *    expected to put in the bank (its take-home, for a paycheck). Nothing
+ *    is recorded to incomes;
  *  - `approved`: what counts in an expense's actuals, and any the bank has
  *    since withdrawn;
  *  - `other`: transfers and ignored ones.
@@ -40,6 +43,7 @@ class TransactionsBoard
         $leaves = $this->guesser->leaves($user)->reject(fn (Flow $flow): bool => $flow->ends_on !== null && $flow->ends_on->lt($from));
         $names = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $this->nameOf($flow)]);
 
+        $inflationRate = Profile::for($user)->inflation_rate;
         $transactions = $this->inTab(BankTransaction::query()->onlyOwnedBy($user), $tab)
             ->when($month !== null, fn (Builder $query) => $query->onlyIn($month))
             ->with(['account.item', 'flow.parent'])
@@ -60,10 +64,32 @@ class TransactionsBoard
                 ...$transaction->props,
                 'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
                 'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $this->nameOf($transaction->flow)),
+                ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
             'expenses' => $this->choices($leaves->reject->is_income, $names),
             'incomes' => $this->choices($leaves->filter->is_income, $names),
         ];
+    }
+
+    /**
+     * A deposit set against an income, checked against what the income was
+     * expected to put in the bank: `expected`, and whether it `differs` by
+     * more than a dollar.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @return array{expected?: float|null, differs?: bool}
+     */
+    private function check(BankTransaction $transaction, Collection $leaves, ?float $inflationRate): array
+    {
+        $income = $leaves->firstWhere('id', $transaction->flow_id);
+
+        if ($transaction->amount >= 0 || $income === null || ! $income->is_income) {
+            return [];
+        }
+
+        $expected = $this->guesser->expectedFor($income, $transaction, $inflationRate);
+
+        return ['expected' => $expected, 'differs' => $expected !== null && abs(-$transaction->amount - $expected) > 1.0];
     }
 
     /**
