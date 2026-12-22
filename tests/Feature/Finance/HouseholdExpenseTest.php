@@ -170,8 +170,10 @@ it('lists a household expense\'s items among the month\'s expenses, with their a
     $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))
         ->assertInertia(fn ($page) => $page
             ->has('month_glance.expenses', 3)
-            ->where('month_glance.expenses.0.name', 'Groceries')
-            ->where('month_glance.expenses.0.variance', -100)
+            // Household items come after every other expense.
+            ->where('month_glance.expenses.0.name', 'Netflix')
+            ->where('month_glance.expenses.1.name', 'Groceries')
+            ->where('month_glance.expenses.1.variance', -100)
             // Every dollar once: the two items and the subscription.
             ->where('month_glance.totals.planned_expenses', 1120)
             ->where('month_glance.totals.rows', 3));

@@ -78,6 +78,46 @@ const sections = computed(() => [
     { key: 'expenses', title: 'Expenses', rows: props.expenses, direction: 'expense' },
 ]);
 
+/**
+ * A tile led by what was recorded, with what was planned beneath it; until
+ * anything is recorded, the plan leads. The household share, when there is
+ * one, sits beside each figure in parentheses.
+ */
+const recordedTile = (actual, planned, actualHousehold = null, plannedHousehold = null) => {
+    const household = (amount) => (amount === null ? '' : `(${money(amount)} household)`);
+
+    if (actual === null) {
+        return { value: money(planned), aside: household(plannedHousehold), hint: 'Planned · nothing recorded yet' };
+    }
+
+    return {
+        value: money(actual),
+        aside: household(actualHousehold),
+        hint: [`${money(planned)} planned`, household(plannedHousehold)].filter(Boolean).join(' '),
+    };
+};
+
+// The household expense a row starts, when the row before it was in another.
+const householdStarting = (rows, index) => {
+    const household = rows[index].household;
+
+    return household && household.id !== rows[index - 1]?.household?.id ? household : null;
+};
+
+// What each household's rows come to, planned and recorded, by its id.
+const householdTotals = computed(() => {
+    const totals = {};
+
+    props.expenses.filter((row) => row.household).forEach((row) => {
+        const total = (totals[row.household.id] ??= { planned: 0, actual: null });
+
+        total.planned += row.planned;
+        if (row.actual !== null) total.actual = (total.actual ?? 0) + row.actual;
+    });
+
+    return totals;
+});
+
 const varianceClass = (variance) => (variance === null ? 'text-fin-grey-400' : (variance >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'));
 
 // A day the month's one-off amounts start on: today in this month, else the 1st.
@@ -128,8 +168,8 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
             />
 
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatTile label="Income" :value="money(totals.planned_income)" :hint="totals.actual_income !== null ? `${money(totals.actual_income)} recorded` : 'Planned'" />
-                <StatTile label="Expenses" :value="money(totals.planned_expenses)" :hint="totals.actual_expenses !== null ? `${money(totals.actual_expenses)} recorded` : 'Planned'" />
+                <StatTile label="Income" v-bind="recordedTile(totals.actual_income, totals.planned_income)" />
+                <StatTile label="Expenses" v-bind="recordedTile(totals.actual_expenses, totals.planned_expenses, totals.actual_household, totals.planned_household)" />
                 <StatTile feature label="Planned to keep" :value="moneySigned(totals.planned_net)" />
                 <StatTile label="Recorded so far" :value="`${totals.tracked} of ${totals.rows}`" hint="Lines with an actual figure" />
             </div>
@@ -252,27 +292,35 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="row in section.rows" :key="row.id" class="border-b border-fin-grey-100 last:border-0">
-                                    <td class="px-5 py-2.5">
-                                        <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
-                                        <Link v-if="row.direction === 'expense' && row.flow && !row.flow.is_itemized" :href="`/finance/cashflow/expenses/${row.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
-                                        <span v-else class="font-medium text-fin-black">{{ row.name }}</span>
-                                        <span class="block text-xs text-fin-grey-500">
-                                            {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.is_unplanned"> · unplanned</template><template v-else-if="row.flow?.frequency === 'once'"> · one-off</template>
-                                        </span>
-                                    </td>
-                                    <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
-                                    <td class="px-3 py-2.5">
-                                        <ActualInput v-if="!row.is_loan" :row="row" :month="month" />
-                                        <span v-else-if="row.actual === null" class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
-                                        <span v-else class="block text-right text-fin-charcoal" title="Paid on the loans, as planned">{{ moneyExact(row.actual) }}</span>
-                                    </td>
-                                    <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
-                                    <td class="whitespace-nowrap px-3 py-2.5 text-right">
-                                        <button v-if="row.flow" type="button" class="fin-icon-btn" :aria-label="`Edit ${row.name}`" @click="edit(row.flow)"><IconPencil :size="16" /></button>
-                                        <button v-if="row.flow?.frequency === 'once'" type="button" class="fin-icon-btn" :aria-label="`Remove ${row.name}`" @click="removeOneOff(row.flow)"><IconTrash :size="16" /></button>
-                                    </td>
-                                </tr>
+                                <template v-for="(row, index) in section.rows" :key="row.id">
+                                    <tr v-if="householdStarting(section.rows, index)" class="border-y border-fin-grey-200 bg-fin-cream-50/60 text-xs">
+                                        <td class="px-5 py-2 font-semibold text-fin-charcoal">{{ row.household.name }}</td>
+                                        <td class="px-3 py-2 text-right font-medium text-fin-charcoal">{{ moneyExact(householdTotals[row.household.id].planned) }}</td>
+                                        <td class="px-3 py-2 text-right font-medium text-fin-charcoal">{{ householdTotals[row.household.id].actual === null ? '—' : moneyExact(householdTotals[row.household.id].actual) }}</td>
+                                        <td colspan="2"></td>
+                                    </tr>
+                                    <tr class="border-b border-fin-grey-100 last:border-0">
+                                        <td class="py-2.5" :class="row.household ? 'pl-8 pr-5' : 'px-5'">
+                                            <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
+                                            <Link v-if="row.direction === 'expense' && row.flow && !row.flow.is_itemized" :href="`/finance/cashflow/expenses/${row.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
+                                            <span v-else class="font-medium text-fin-black">{{ row.name }}</span>
+                                            <span class="block text-xs text-fin-grey-500">
+                                                {{ row.category_label }}<template v-if="row.landings.length"> · {{ row.landings.map((landing) => asDate(landing.on, { month: 'short', day: 'numeric' })).join(', ') }}</template><template v-if="row.escrow"> · includes {{ moneyExact(row.escrow) }} escrow</template><template v-if="row.is_unplanned"> · unplanned</template><template v-else-if="row.flow?.frequency === 'once'"> · one-off</template>
+                                            </span>
+                                        </td>
+                                        <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
+                                        <td class="px-3 py-2.5">
+                                            <ActualInput v-if="!row.is_loan" :row="row" :month="month" />
+                                            <span v-else-if="row.actual === null" class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
+                                            <span v-else class="block text-right text-fin-charcoal" title="Paid on the loans, as planned">{{ moneyExact(row.actual) }}</span>
+                                        </td>
+                                        <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
+                                        <td class="whitespace-nowrap px-3 py-2.5 text-right">
+                                            <button v-if="row.flow" type="button" class="fin-icon-btn" :aria-label="`Edit ${row.name}`" @click="edit(row.flow)"><IconPencil :size="16" /></button>
+                                            <button v-if="row.flow?.frequency === 'once'" type="button" class="fin-icon-btn" :aria-label="`Remove ${row.name}`" @click="removeOneOff(row.flow)"><IconTrash :size="16" /></button>
+                                        </td>
+                                    </tr>
+                                </template>
                             </tbody>
                         </table>
                     </div>

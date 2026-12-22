@@ -409,6 +409,21 @@ it('puts each amount on its day in the calendar and spreads the rest', function 
         ->and($page['income'][0]['landings'])->toHaveCount(2);
 });
 
+it('lists household items together after every other expense, and totals what the household comes to', function () {
+    $user = User::factory()->create();
+    $household = Flow::factory()->create(['user_id' => $user->id, 'category' => 'household', 'name' => 'Household expenses', 'amount' => 0, 'is_essential' => true]);
+    $groceries = Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'food', 'name' => 'Groceries', 'amount' => 800, 'frequency' => 'monthly', 'is_essential' => true]);
+    Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'food', 'name' => 'Dining out', 'amount' => 200, 'frequency' => 'monthly', 'is_essential' => false]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'subscriptions', 'name' => 'Streaming', 'amount' => 20, 'frequency' => 'monthly', 'is_essential' => false]);
+    Actual::query()->create(['user_id' => $user->id, 'flow_id' => $groceries->id, 'month' => '2026-10-01', 'amount' => 760]);
+
+    $page = monthPage($user);
+
+    expect(collect($page['expenses'])->pluck('name')->all())->toBe(['Streaming', 'Groceries', 'Dining out'])
+        ->and(collect($page['expenses'])->pluck('household.id')->all())->toBe([null, $household->id, $household->id])
+        ->and($page['totals'])->toMatchArray(['planned_household' => 1000.0, 'actual_household' => 760.0]);
+});
+
 it('lists a flotilla\'s loan payments with the month\'s expenses, paid on the loans rather than recorded', function () {
     $user = User::factory()->create();
     $flotilla = Flotilla::factory()->create(['user_id' => $user->id, 'name' => 'Duplex']);

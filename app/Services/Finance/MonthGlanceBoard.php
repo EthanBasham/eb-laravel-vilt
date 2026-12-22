@@ -91,6 +91,8 @@ class MonthGlanceBoard
             // An unplanned income was never counted on: it is only what came in.
             $planned = $flow->is_unplanned ? 0.0 : $landed;
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
+            // The household expense it is an item of, or that it is when it has no items.
+            $household = collect([$flow->parent, $flow])->filter()->first(fn (Flow $flow): bool => $flow->direction === 'expense' && $flow->is_itemized && ! $flow->is_bucket);
 
             return [
                 'id' => $flow->id,
@@ -99,6 +101,7 @@ class MonthGlanceBoard
                 'category_label' => $flow->category_label,
                 'holding_name' => $flow->holding?->name,
                 'is_essential' => $flow->is_essential,
+                'household' => $household === null ? null : ['id' => $household->id, 'name' => $household->name],
                 'planned' => $planned,
                 'landed' => $landed,
                 'is_unplanned' => $flow->is_unplanned,
@@ -127,6 +130,7 @@ class MonthGlanceBoard
                 'category_label' => 'Loan payments',
                 'holding_name' => null,
                 'is_essential' => true,
+                'household' => null,
                 'planned' => round((float) $loans['landings']->sum('amount'), 2),
                 'escrow' => round((float) $loans['landings']->sum('escrow'), 2),
                 'actual' => $isRecordingExpenses ? round((float) $loans['landings']->sum('amount'), 2) : null,
@@ -148,6 +152,8 @@ class MonthGlanceBoard
         $plannedExpenses = (float) $expenses->sum('planned');
         $recordedIncome = $income->whereNotNull('actual');
         $recordedExpenses = $expenses->whereNotNull('actual');
+        $household = $expenses->whereNotNull('household');
+        $recordedHousehold = $household->whereNotNull('actual');
 
         // Accounts money can land in: not a house, a car or a business.
         $leafAccounts = $this->fleet->leaves($holdings)->where('side', 'asset')
@@ -176,13 +182,20 @@ class MonthGlanceBoard
             'is_current' => $month->isSameMonth(now()),
             'today' => today()->toDateString(),
             'income' => $income->values()->all(),
-            'expenses' => $expenses->sortBy([['is_essential', 'desc'], ['planned', 'desc'], ['name', 'asc']])->values()->all(),
+            // Household items last, together under each household expense.
+            'expenses' => $expenses->sortBy([
+                fn (array $a, array $b): int => ($a['household'] !== null) <=> ($b['household'] !== null),
+                fn (array $a, array $b): int => [$a['household']['name'] ?? '', $a['household']['id'] ?? 0] <=> [$b['household']['name'] ?? '', $b['household']['id'] ?? 0],
+                ['is_essential', 'desc'], ['planned', 'desc'], ['name', 'asc'],
+            ])->values()->all(),
             'totals' => [
                 'planned_income' => round($plannedIncome, 2),
                 'planned_expenses' => round($plannedExpenses, 2),
                 'planned_net' => round($plannedIncome - $plannedExpenses, 2),
                 'actual_income' => $recordedIncome->isEmpty() ? null : round((float) $recordedIncome->sum('actual'), 2),
                 'actual_expenses' => $recordedExpenses->isEmpty() ? null : round((float) $recordedExpenses->sum('actual'), 2),
+                'planned_household' => $household->isEmpty() ? null : round((float) $household->sum('planned'), 2),
+                'actual_household' => $recordedHousehold->isEmpty() ? null : round((float) $recordedHousehold->sum('actual'), 2),
                 'tracked' => $rows->whereNotNull('actual')->count(),
                 'rows' => $rows->count(),
             ],
