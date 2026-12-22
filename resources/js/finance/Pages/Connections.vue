@@ -29,7 +29,8 @@ const props = defineProps({
     // False where the banks are shared from the main site: they can be read
     // and forgotten here, not connected or signed in to.
     manages_connections: Boolean,
-    // Each bank, with its accounts and the holding each is matched to.
+    // Each bank, with its accounts, the holding each is matched to and those
+    // it could be (ranked_holding_ids, best first).
     items: Array,
     // The holdings an account can stand for.
     holdings: Array,
@@ -202,6 +203,11 @@ const takenBy = computed(() => Object.fromEntries(matches.accounts.filter((row) 
 const isTaken = (holding, account) => holding.id in takenBy.value && takenBy.value[holding.id] !== account.id;
 const choiceLabel = (holding, account) => `${holding.name} · ${holding.type_label}${isTaken(holding, account) ? ` (linked to ${accountLabels.value[takenBy.value[holding.id]]})` : ''}`;
 
+// The likeliest holdings still free, best first. The full lists below repeat them.
+const RECOMMENDED = 5;
+const holdingsById = computed(() => Object.fromEntries(props.holdings.map((holding) => [holding.id, holding])));
+const recommendedFor = (account) => account.ranked_holding_ids.map((id) => holdingsById.value[id]).filter((holding) => !isTaken(holding, account)).slice(0, RECOMMENDED);
+
 const unsavedSuggestions = computed(() => props.items.flatMap((item) => item.accounts).filter((account) => account.holding_id === null && account.suggested_holding_id !== null && matchOf(account)?.holding_id === account.suggested_holding_id).length);
 const saveMatches = () => matches.put('/finance/connections/matches', { preserveScroll: true });
 const matchErrors = computed(() => [...new Set(Object.values(matches.errors))]);
@@ -278,6 +284,9 @@ const timeOf = (iso) => (iso ? `${asDate(iso.slice(0, 10), { month: 'short', day
                                         <div class="fin-field">
                                             <select v-model="matchOf(account).holding_id" :aria-label="`What ${account.label} stands for`">
                                                 <option :value="null">Not tracked</option>
+                                                <optgroup v-if="recommendedFor(account).length" label="Recommended">
+                                                    <option v-for="holding in recommendedFor(account)" :key="holding.id" :value="holding.id">{{ choiceLabel(holding, account) }}</option>
+                                                </optgroup>
                                                 <optgroup label="Assets">
                                                     <option v-for="holding in assets" :key="holding.id" :value="holding.id" :disabled="isTaken(holding, account)">{{ choiceLabel(holding, account) }}</option>
                                                 </optgroup>

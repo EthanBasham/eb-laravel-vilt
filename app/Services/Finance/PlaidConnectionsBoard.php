@@ -14,13 +14,15 @@ use App\Models\User;
  * holdings an account can be matched to — those worth a balance of their
  * own (not one valued by the accounts or positions inside it).
  *
- * An account with no match is offered a suggestion: an unmatched holding of
- * the type its Plaid type points to (an account inside another goes by the
- * outer one's type, a 401(k) by its plan), the bank's own first, then one
- * whose name carries the account's last four digits.
+ * Each account comes with the holdings it could stand for, best first
+ * (PlaidHoldingMatcher), for the page to recommend those not taken. One with
+ * no match is offered a suggestion: the best of them still free, if its bank
+ * or last four digits agree too.
  */
 class PlaidConnectionsBoard
 {
+    public function __construct(private PlaidHoldingMatcher $matcher) {}
+
     /**
      * @return array<string, mixed>
      */
@@ -37,10 +39,15 @@ class PlaidConnectionsBoard
             'manages_connections' => (bool) config('services.plaid.manages_connections'),
             'items' => $items->map(fn (PlaidItem $item): array => [
                 ...$item->props,
-                'accounts' => $item->accounts->map(fn (PlaidAccount $account): array => [
-                    ...$account->props,
-                    'suggested_holding_id' => $account->holding_id === null ? $this->suggestion($account, $item, $choices, $taken) : null,
-                ])->values()->all(),
+                'accounts' => $item->accounts->map(function (PlaidAccount $account) use ($item, $choices, $taken): array {
+                    $ranked = $this->matcher->rank($account, $item, $choices);
+
+                    return [
+                        ...$account->props,
+                        'suggested_holding_id' => $account->holding_id === null ? $this->suggestion($ranked, $taken) : null,
+                        'ranked_holding_ids' => $ranked->pluck('holding_id')->all(),
+                    ];
+                })->values()->all(),
             ])->values()->all(),
             'holdings' => $choices->map(fn (Holding $holding): array => [
                 'id' => $holding->id,
@@ -68,32 +75,12 @@ class PlaidConnectionsBoard
     }
 
     /**
-     * @param  Collection<int, Holding>  $choices
+     * @param  Collection<int, array{holding_id: int, is_likely: bool}>  $ranked
      * @param  Collection<int, int>  $taken  Grows by the suggestion made.
      */
-    private function suggestion(PlaidAccount $account, PlaidItem $item, Collection $choices, Collection $taken): ?int
+    private function suggestion(Collection $ranked, Collection $taken): ?int
     {
-        $type = $account->suggested_type;
-
-        if ($type === null) {
-            return null;
-        }
-
-        $candidates = $choices
-            ->reject(fn (Holding $holding): bool => $taken->contains($holding->id))
-            ->filter(fn (Holding $holding): bool => ($holding->parent?->type ?? $holding->type) === $type);
-
-        $bank = str($item->institution_name ?? '')->lower()->squish()->toString();
-        $isAtBank = function (Holding $holding) use ($bank): bool {
-            $institution = str($holding->institution ?? $holding->parent?->institution ?? '')->lower()->squish()->toString();
-
-            return $bank !== '' && $institution !== '' && (str_contains($bank, $institution) || str_contains($institution, $bank));
-        };
-        $carriesMask = fn (Holding $holding): bool => $account->mask !== null && str_contains($holding->full_name, $account->mask);
-
-        $suggested = ($candidates->first(fn (Holding $holding): bool => $isAtBank($holding) && $carriesMask($holding))
-            ?? $candidates->first($isAtBank)
-            ?? $candidates->first($carriesMask))?->id;
+        $suggested = $ranked->first(fn (array $match): bool => $match['is_likely'] && ! $taken->contains($match['holding_id']))['holding_id'] ?? null;
 
         if ($suggested !== null) {
             $taken->push($suggested);

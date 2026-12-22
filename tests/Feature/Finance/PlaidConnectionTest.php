@@ -129,6 +129,29 @@ it('suggests the matching account at the same bank, offering only accounts that 
         ->and(collect($page['holdings'])->pluck('name')->all())->toContain('401(k) › Fund')->not->toContain('401(k)');
 });
 
+it('ranks the holdings an account could stand for by the keywords in its name, whatever Plaid files it as', function (array $account, array $ranked, ?string $suggested) {
+    $user = User::factory()->create();
+    foreach ([['checking', 'Primary Checking', 'Ascend FCU'], ['savings', 'Money Market', 'Ascend FCU'], ['savings', 'House Savings', 'Ascend FCU'], ['hsa', 'Health Fund', 'HealthEquity'], ['real_estate', '12 Auto Lane', null]] as [$type, $name, $institution]) {
+        Holding::factory()->ofType($type)->create(['user_id' => $user->id, 'name' => $name, 'institution' => $institution]);
+    }
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Everyday Card', 'institution' => 'American Century']);
+    $item = PlaidItem::factory()->create(['user_id' => $user->id, 'institution_name' => $account['bank'] ?? 'Ascend Federal Credit Union']);
+    PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'user_id' => $user->id, 'official_name' => null, ...collect($account)->except('bank')->all()]);
+
+    $page = $this->actingAs($user)->get(route('finance.connections'))->assertOk()->inertiaProps();
+    $names = Holding::query()->pluck('name', 'id');
+    $row = $page['items'][0]['accounts'][0];
+
+    expect(collect($row['ranked_holding_ids'])->map(fn (int $id): string => $names[$id])->all())->toBe($ranked)
+        ->and($names[$row['suggested_holding_id']] ?? null)->toBe($suggested);
+})->with([
+    'a money market filed as checking' => [['name' => 'High Yield Money Market', 'type' => 'depository', 'subtype' => 'checking'], ['Money Market', 'House Savings', 'Primary Checking'], 'Money Market'],
+    'savings, by the word in the holding\'s name' => [['name' => 'SAVINGS', 'type' => 'depository', 'subtype' => 'savings'], ['House Savings', 'Money Market'], 'House Savings'],
+    'health savings, which is not savings' => [['name' => 'Health Savings Account', 'type' => 'depository', 'subtype' => 'hsa'], ['Health Fund'], null],
+    'a card on a checking account, never a liability' => [['name' => 'Visa Checking', 'type' => 'depository', 'subtype' => 'checking'], ['Primary Checking'], 'Primary Checking'],
+    'a card at a bank only partly named alike' => [['bank' => 'American Express', 'name' => 'Visa Platinum Rewards', 'type' => 'credit', 'subtype' => 'credit card'], ['Everyday Card'], null],
+]);
+
 it('matches accounts to holdings, and two can swap', function () {
     $user = User::factory()->create();
     [$first, $second] = Holding::factory()->count(2)->ofType('checking')->create(['user_id' => $user->id])->all();

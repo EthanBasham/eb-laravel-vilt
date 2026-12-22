@@ -1124,6 +1124,56 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Bank accounts: what the words in their names say they are
+    |--------------------------------------------------------------------------
+    |
+    | Words in a bank account's name and the holding type each points to, for
+    | recommending what it stands for (PlaidHoldingMatcher). Lower case, with
+    | no punctuation. The first to match uses its words up, so a longer phrase
+    | goes above any shorter one inside it.
+    |
+    */
+
+    'plaid_account_keywords' => [
+        'health savings' => 'hsa',
+        'hsa' => 'hsa',
+        'home equity' => 'heloc',
+        'heloc' => 'heloc',
+        'home loan' => 'mortgage',
+        'mortgage' => 'mortgage',
+        'car loan' => 'auto_loan',
+        'auto' => 'auto_loan',
+        'vehicle' => 'auto_loan',
+        'student' => 'student_loan',
+        'education loan' => 'student_loan',
+        'personal loan' => 'personal_loan',
+        'credit card' => 'credit_card',
+        'visa' => 'credit_card',
+        'mastercard' => 'credit_card',
+        'amex' => 'credit_card',
+        'ira' => 'retirement',
+        'roth' => 'retirement',
+        '401k' => 'retirement',
+        '403b' => 'retirement',
+        '457b' => 'retirement',
+        '457' => 'retirement',
+        'pension' => 'retirement',
+        'retirement' => 'retirement',
+        'brokerage' => 'brokerage',
+        'mutual fund' => 'brokerage',
+        'crypto' => 'crypto',
+        'bitcoin' => 'crypto',
+        'money market' => 'savings',
+        'certificate' => 'savings',
+        'cd' => 'savings',
+        'hysa' => 'savings',
+        'savings' => 'savings',
+        'share draft' => 'checking',
+        'checking' => 'checking',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Bank transactions: what Plaid's categories are taken to be
     |--------------------------------------------------------------------------
     |
