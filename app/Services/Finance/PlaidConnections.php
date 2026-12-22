@@ -156,10 +156,11 @@ class PlaidConnections
     public function match(User $user, array $matches): void
     {
         DB::transaction(function () use ($user, $matches): void {
-            $accounts = PlaidAccount::query()->onlyOwnedBy($user)->whereKey(array_keys($matches))->get();
+            $accounts = PlaidAccount::query()->onlyOwnedBy($user)->whereKey(array_keys($matches));
 
-            PlaidAccount::query()->whereKey($accounts->modelKeys())->update(['holding_id' => null]);
-            $accounts->each(fn (PlaidAccount $account) => $account->update(['holding_id' => $matches[$account->id]]));
+            $accounts->clone()->update(['holding_id' => null]);
+            // Read after clearing: a model still holding its old match would see no change to save.
+            $accounts->get()->each(fn (PlaidAccount $account) => $account->update(['holding_id' => $matches[$account->id]]));
         });
     }
 }

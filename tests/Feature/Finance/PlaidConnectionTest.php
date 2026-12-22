@@ -165,6 +165,19 @@ it('matches accounts to holdings, and two can swap', function () {
     expect($a->fresh()->holding_id)->toBe($second->id)->and($b->fresh()->holding_id)->toBe($first->id);
 });
 
+it('keeps the matches already saved when another account is matched', function () {
+    $user = User::factory()->create();
+    [$first, $second] = Holding::factory()->count(2)->ofType('checking')->create(['user_id' => $user->id])->all();
+    $item = PlaidItem::factory()->create(['user_id' => $user->id]);
+    $saved = PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'user_id' => $user->id, 'holding_id' => $first->id]);
+    $new = PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'user_id' => $user->id]);
+
+    $this->actingAs($user)->put(route('finance.connections.match'), ['accounts' => [['id' => $saved->id, 'holding_id' => $first->id], ['id' => $new->id, 'holding_id' => $second->id]]])
+        ->assertSessionHasNoErrors();
+
+    expect($saved->fresh()->holding_id)->toBe($first->id)->and($new->fresh()->holding_id)->toBe($second->id);
+});
+
 it('refuses a match to a holding valued by what is inside it, or already standing for another account', function () {
     $user = User::factory()->create();
     $outer = Holding::factory()->retirement()->create(['user_id' => $user->id, 'name' => '401(k)']);
