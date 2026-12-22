@@ -6,6 +6,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
@@ -75,6 +76,13 @@ class YearGlanceBoard
         $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
         $actuals = $this->actuals($leaves, $recorded, $planned);
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
+        // Bank charges counted but not yet approved, as Month at a Glance counts them.
+        $unreviewed = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->where('status', 'unreviewed')
+            ->whereBetween('on', [Carbon::create($year)->toDateString(), Carbon::create($year)->endOfYear()->toDateString()])
+            ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
+            ->get(['on', 'amount'])
+            ->groupBy(fn (BankTransaction $transaction): string => $transaction->on->format('Y-m'))
+            ->map(fn (Collection $inMonth): float => round((float) $inMonth->sum('amount'), 2));
         // The outlooks cover this year on: its totals and each month's net
         // worth, as entered and, if asked, under an outlook to compare.
         $outlookYear = fn (?Outlook $outlook): array => $year >= now()->year
@@ -94,7 +102,7 @@ class YearGlanceBoard
         $projected = $asEnteredPlan['net_worth'];
         $comparedNetWorth = $comparedPlan['net_worth'] ?? [];
 
-        $rows = $months->map(function (Carbon $month) use ($planned, $actuals, $recordedIds, $compared, $actualNetWorth, $baseline, $projected, $comparedNetWorth): array {
+        $rows = $months->map(function (Carbon $month) use ($planned, $actuals, $unreviewed, $recordedIds, $compared, $actualNetWorth, $baseline, $projected, $comparedNetWorth): array {
             $key = $month->format('Y-m');
             $isOver = $month->copy()->endOfMonth()->isPast();
 
@@ -104,7 +112,11 @@ class YearGlanceBoard
                 'income' => round($planned[$key]['income'], 2),
                 'expenses' => round($planned[$key]['expenses'], 2),
                 'actual_income' => $actuals[$key]['income'] ?? null,
-                'actual_expenses' => $actuals[$key]['expenses'] ?? null,
+                // Recorded, with unreviewed bank charges counted on top; loan payments count once either is there.
+                'actual_expenses' => isset($unreviewed[$key])
+                    ? round(($actuals[$key]['expenses'] ?? $planned[$key]['loan_payments']) + $unreviewed[$key], 2)
+                    : $actuals[$key]['expenses'] ?? null,
+                'unreviewed_expenses' => $unreviewed[$key] ?? null,
                 // Lines that landed with no actual, once the month is over; null until it is.
                 'unrecorded' => $isOver ? $planned[$key]['landed_ids']->diff($recordedIds[$key] ?? [])->count() : null,
                 'compare_income' => $compared ? round($compared['income'] / 12, 2) : null,
@@ -139,7 +151,8 @@ class YearGlanceBoard
                 'net' => round($net, 2),
                 'savings_rate' => $income > 0 ? round($net / $income * 100, 1) : 0.0,
                 'actual_income' => $actuals->whereNotNull('income')->isEmpty() ? null : round((float) $actuals->sum('income'), 2),
-                'actual_expenses' => $actuals->whereNotNull('expenses')->isEmpty() ? null : round((float) $actuals->sum('expenses'), 2),
+                'actual_expenses' => $rows->whereNotNull('actual_expenses')->isEmpty() ? null : round((float) $rows->sum('actual_expenses'), 2),
+                'unreviewed_expenses' => $unreviewed->isEmpty() ? null : round((float) $unreviewed->sum(), 2),
                 'tracked_months' => $actuals->count(),
                 'net_worth_start' => $before?->net_worth ?? $updates->first()?->net_worth,
                 'net_worth_now' => $year === now()->year ? $current : null,

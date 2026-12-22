@@ -82,7 +82,7 @@ const netWorthChange = computed(() => (props.summary.net_worth_start !== null &&
             />
             <StatTile
                 label="Expenses" :value="money(summary.expenses)"
-                :hint="[summary.actual_expenses !== null ? `${money(summary.actual_expenses)} recorded` : '', summary.compare ? `Outlook ${money(summary.compare.expenses)}` : ''].filter(Boolean).join(' · ')"
+                :hint="[summary.actual_expenses !== null ? `${money(summary.actual_expenses)} recorded` : '', summary.unreviewed_expenses ? `${money(summary.unreviewed_expenses)} of it unreviewed` : '', summary.compare ? `Outlook ${money(summary.compare.expenses)}` : ''].filter(Boolean).join(' · ')"
             />
             <StatTile label="Income tax" :value="summary.taxes === null ? '—' : money(summary.taxes)" :hint="summary.taxes === null ? 'Not estimated for past years' : (summary.compare ? `Outlook ${money(summary.compare.taxes)}` : 'Estimated')" />
             <StatTile feature label="Left over" :value="moneySigned(summary.net)" :hint="`${percent(summary.savings_rate, 1)} of income`" />

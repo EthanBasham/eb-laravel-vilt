@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Flotilla;
@@ -84,13 +85,17 @@ class MonthGlanceBoard
 
         $actuals = Actual::query()->onlyOwnedBy($user)->whereDate('month', $month)->pluck('amount', 'flow_id');
         $landings = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $flow->occurrencesIn($month, $inflationRate, $retirementYear)]);
+        $bank = $this->bankTransactions($user, $month);
 
         // An escrow is in its loan's row.
-        $rows = $leaves->reject->is_escrow->map(function (Flow $flow) use ($landings, $actuals): array {
+        $rows = $leaves->reject->is_escrow->map(function (Flow $flow) use ($landings, $actuals, $bank): array {
             $landed = round(array_sum(array_column($landings[$flow->id], 'amount')), 2);
             // An unplanned income was never counted on: it is only what came in.
             $planned = $flow->is_unplanned ? 0.0 : $landed;
             $actual = $actuals->has($flow->id) ? (float) $actuals[$flow->id] : null;
+            // Bank charges guessed to it and not yet approved: counted, but marked apart.
+            $unreviewed = $flow->is_income ? null : $bank['unreviewed'][$flow->id] ?? null;
+            $counted = $actual === null && $unreviewed === null ? null : ($actual ?? 0.0) + ($unreviewed ?? 0.0);
             // The household expense it is an item of, or that it is when it has no items.
             $household = collect([$flow->parent, $flow])->filter()->first(fn (Flow $flow): bool => $flow->direction === 'expense' && $flow->is_itemized && ! $flow->is_bucket);
 
@@ -106,20 +111,47 @@ class MonthGlanceBoard
                 'landed' => $landed,
                 'is_unplanned' => $flow->is_unplanned,
                 'actual' => $actual,
+                'unreviewed' => $unreviewed,
+                // How many approved bank transactions make up the actual, which can then only change on Transactions.
+                'transaction_count' => $bank['approved'][$flow->id] ?? 0,
                 // Positive is good news either way: more in, or less out.
-                'variance' => $actual === null ? null : round($flow->is_income ? $actual - $planned : $planned - $actual, 2),
+                'variance' => $counted === null ? null : round($flow->is_income ? $counted - $planned : $planned - $counted, 2),
                 'landings' => array_values(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] !== null)),
                 // What lands on no day of its own, spread over the month.
                 'spread' => round(array_sum(array_column(array_filter($landings[$flow->id], fn (array $landing): bool => $landing['on'] === null), 'amount')), 2),
                 'flow' => $flow->props,
             ];
-        })->filter(fn (array $row): bool => $row['landed'] != 0.0 || $row['actual'] !== null)->values();
+        })->filter(fn (array $row): bool => $row['landed'] != 0.0 || $row['actual'] !== null || $row['unreviewed'] !== null)->values();
+
+        // Charges nobody has placed yet still count against the month.
+        if ($bank['unassigned'] !== null) {
+            $rows->push([
+                'id' => 'unassigned',
+                'name' => 'Not placed yet',
+                'direction' => 'expense',
+                'category_label' => 'Bank charges to review',
+                'holding_name' => null,
+                'is_essential' => false,
+                'household' => null,
+                'planned' => 0.0,
+                'landed' => 0.0,
+                'is_unplanned' => false,
+                'actual' => null,
+                'unreviewed' => $bank['unassigned'],
+                'transaction_count' => 0,
+                'variance' => round(-$bank['unassigned'], 2),
+                'landings' => [],
+                'spread' => 0.0,
+                'flow' => null,
+                'is_unassigned' => true,
+            ]);
+        }
 
         // A flotilla's loans are one row, and every other loan one of its own.
         // Paid on the loans, so nothing is recorded against them: once the
         // month's spending is being recorded they count as paid as planned.
         $loans = $holdings->where('side', 'liability');
-        $isRecordingExpenses = $rows->where('direction', 'expense')->whereNotNull('actual')->isNotEmpty();
+        $isRecordingExpenses = $rows->where('direction', 'expense')->contains(fn (array $row): bool => $row['actual'] !== null || $row['unreviewed'] !== null);
         $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['id' => "loans-{$flotilla->id}", 'name' => "{$flotilla->name} loan payments", 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
             ->concat($loans->whereNull('flotilla_id')->map(fn (Holding $loan): array => ['id' => "loan-{$loan->id}", 'name' => "{$loan->name} payment", 'landings' => collect([$loan->landingIn($month, $inflationRate)])->where('amount', '>', 0)]))
             ->filter(fn (array $row): bool => $row['landings']->isNotEmpty())
@@ -134,6 +166,8 @@ class MonthGlanceBoard
                 'planned' => round((float) $loans['landings']->sum('amount'), 2),
                 'escrow' => round((float) $loans['landings']->sum('escrow'), 2),
                 'actual' => $isRecordingExpenses ? round((float) $loans['landings']->sum('amount'), 2) : null,
+                'unreviewed' => null,
+                'transaction_count' => 0,
                 'variance' => $isRecordingExpenses ? 0.0 : null,
                 'landings' => $loans['landings']->whereNotNull('on')->values()->all(),
                 // A loan with no payment day is spread over the month.
@@ -196,6 +230,8 @@ class MonthGlanceBoard
                 'actual_expenses' => $recordedExpenses->isEmpty() ? null : round((float) $recordedExpenses->sum('actual'), 2),
                 'planned_household' => $household->isEmpty() ? null : round((float) $household->sum('planned'), 2),
                 'actual_household' => $recordedHousehold->isEmpty() ? null : round((float) $recordedHousehold->sum('actual'), 2),
+                // Bank charges counted but not yet approved, on top of actual_expenses.
+                'unreviewed_expenses' => $expenses->whereNotNull('unreviewed')->isEmpty() ? null : round((float) $expenses->sum('unreviewed'), 2),
                 'tracked' => $rows->whereNotNull('actual')->count(),
                 'rows' => $rows->count(),
             ],
@@ -227,6 +263,30 @@ class MonthGlanceBoard
                 ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map($asItStood)->values()]),
             // What the flow form offers as "belongs to".
             'holdings' => $this->fleet->flowOwners($user),
+        ];
+    }
+
+    /**
+     * The month's bank charges as they bear on its expenses: unreviewed ones
+     * guessed to an expense, by flow id; unreviewed ones not placed at all
+     * (money out only, as money in with no guess is a deposit); and how many
+     * approved ones make up each expense's actual.
+     *
+     * @return array{unreviewed: array<int, float>, unassigned: float|null, approved: array<int, int>}
+     */
+    private function bankTransactions(User $user, Carbon $month): array
+    {
+        $transactions = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->onlyIn($month)
+            ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
+            ->get(['flow_id', 'status', 'amount', 'guessed_as']);
+
+        $unreviewed = $transactions->where('status', 'unreviewed');
+        $unassigned = $unreviewed->whereNull('flow_id');
+
+        return [
+            'unreviewed' => $unreviewed->whereNotNull('flow_id')->groupBy('flow_id')->map(fn (Collection $group): float => round((float) $group->sum('amount'), 2))->all(),
+            'unassigned' => $unassigned->isEmpty() ? null : round((float) $unassigned->sum('amount'), 2),
+            'approved' => $transactions->where('status', 'approved')->countBy('flow_id')->all(),
         ];
     }
 

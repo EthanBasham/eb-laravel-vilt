@@ -85,17 +85,18 @@ const sections = computed(() => [
  * anything is recorded, the plan leads. The household share, when there is
  * one, sits beside each figure in parentheses.
  */
-const recordedTile = (actual, planned, actualHousehold = null, plannedHousehold = null) => {
+const recordedTile = (actual, planned, actualHousehold = null, plannedHousehold = null, unreviewed = null) => {
     const household = (amount) => (amount === null ? '' : `(${money(amount)} household)`);
+    const pending = unreviewed ? `· ${money(unreviewed)} unreviewed` : '';
 
-    if (actual === null) {
+    if (actual === null && !unreviewed) {
         return { value: money(planned), aside: household(plannedHousehold), hint: 'Planned · nothing recorded yet' };
     }
 
     return {
-        value: money(actual),
+        value: money((actual ?? 0) + (unreviewed ?? 0)),
         aside: household(actualHousehold),
-        hint: [`${money(planned)} planned`, household(plannedHousehold)].filter(Boolean).join(' '),
+        hint: [`${money(planned)} planned`, household(plannedHousehold), pending].filter(Boolean).join(' '),
     };
 };
 
@@ -111,14 +112,18 @@ const householdTotals = computed(() => {
     const totals = {};
 
     props.expenses.filter((row) => row.household).forEach((row) => {
-        const total = (totals[row.household.id] ??= { planned: 0, actual: null });
+        const total = (totals[row.household.id] ??= { planned: 0, actual: null, unreviewed: 0 });
 
         total.planned += row.planned;
         if (row.actual !== null) total.actual = (total.actual ?? 0) + row.actual;
+        total.unreviewed += row.unreviewed ?? 0;
     });
 
     return totals;
 });
+
+// The Transactions page, on one tab, for this month.
+const reviewHref = (tab) => `/finance/transactions?tab=${tab}&month=${props.month}`;
 
 const varianceClass = (variance) => (variance === null ? 'text-fin-grey-400' : (variance >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'));
 
@@ -171,7 +176,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
 
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile label="Income" v-bind="recordedTile(totals.actual_income, totals.planned_income)" />
-                <StatTile label="Expenses" v-bind="recordedTile(totals.actual_expenses, totals.planned_expenses, totals.actual_household, totals.planned_household)" />
+                <StatTile label="Expenses" v-bind="recordedTile(totals.actual_expenses, totals.planned_expenses, totals.actual_household, totals.planned_household, totals.unreviewed_expenses)" />
                 <StatTile feature label="Planned to keep" :value="moneySigned(totals.planned_net)" />
                 <StatTile label="Recorded so far" :value="`${totals.tracked} of ${totals.rows}`" hint="Lines with an actual figure" />
             </div>
@@ -298,7 +303,10 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                     <tr v-if="householdStarting(section.rows, index)" class="border-y border-fin-grey-200 bg-fin-cream-50/60 text-xs">
                                         <td class="px-5 py-2 font-semibold text-fin-charcoal">{{ row.household.name }}</td>
                                         <td class="px-3 py-2 text-right font-medium text-fin-charcoal">{{ moneyExact(householdTotals[row.household.id].planned) }}</td>
-                                        <td class="px-3 py-2 text-right font-medium text-fin-charcoal">{{ householdTotals[row.household.id].actual === null ? '—' : moneyExact(householdTotals[row.household.id].actual) }}</td>
+                                        <td class="px-3 py-2 text-right font-medium text-fin-charcoal">
+                                            {{ householdTotals[row.household.id].actual === null ? '—' : moneyExact(householdTotals[row.household.id].actual) }}
+                                            <span v-if="householdTotals[row.household.id].unreviewed" class="block font-normal text-fin-gold-600">+ {{ moneyExact(householdTotals[row.household.id].unreviewed) }} unreviewed</span>
+                                        </td>
                                         <td colspan="2"></td>
                                     </tr>
                                     <tr class="border-b border-fin-grey-100 last:border-0">
@@ -312,9 +320,15 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         </td>
                                         <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
                                         <td class="px-3 py-2.5">
-                                            <ActualInput v-if="!row.is_loan" :row="row" :month="month" />
+                                            <Link v-if="row.is_unassigned" :href="reviewHref('review')" class="block text-right text-fin-gold-600 hover:underline" title="Charges with nothing guessed for them yet">{{ moneyExact(row.unreviewed) }} to place</Link>
+                                            <Link v-else-if="row.transaction_count" :href="reviewHref('approved')" class="block text-right text-fin-charcoal hover:underline" title="The total of its approved bank transactions; change them on Transactions">
+                                                {{ moneyExact(row.actual) }}
+                                                <span class="block text-xs text-fin-grey-500">{{ row.transaction_count }} {{ row.transaction_count === 1 ? 'transaction' : 'transactions' }}</span>
+                                            </Link>
+                                            <ActualInput v-else-if="!row.is_loan" :row="row" :month="month" />
                                             <span v-else-if="row.actual === null" class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
                                             <span v-else class="block text-right text-fin-charcoal" title="Paid on the loans, as planned">{{ moneyExact(row.actual) }}</span>
+                                            <Link v-if="row.unreviewed && !row.is_unassigned" :href="reviewHref('review')" class="mt-0.5 block text-right text-xs text-fin-gold-600 hover:underline" title="Bank charges guessed to this and not yet approved: counted in the difference">+ {{ moneyExact(row.unreviewed) }} unreviewed</Link>
                                         </td>
                                         <td class="px-3 py-2.5 text-right font-medium" :class="varianceClass(row.variance)">{{ row.variance === null ? '—' : moneySigned(row.variance) }}</td>
                                         <td class="whitespace-nowrap px-3 py-2.5 text-right">
