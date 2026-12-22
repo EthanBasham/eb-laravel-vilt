@@ -33,9 +33,10 @@ use App\Models\User;
  * refinanced in the month is listed with what it did. It lands on the loan's
  * payment day, or is spread over the month when it has none.
  *
- * Cash on hand walks an account a day at a time from a known balance — today's
- * for this month and later, the nearest balance update for a month gone by —
- * through what lands in it:
+ * Cash on hand walks an account a day at a time from a known balance — the
+ * latest dated one by the month's end (a balance update's, or the account's
+ * own balance_on), so the current month starts from the newest — through what
+ * lands in it:
  *
  *  - flows paid into or out of it, an income with a paycheck by what is
  *    left after its taxes and deductions; money with no day is spread over
@@ -61,6 +62,7 @@ class MonthGlanceBoard
         private Fleet $fleet,
         private TaxBoard $taxes,
         private CardStatements $statements,
+        private BalanceRecorder $recorder,
     ) {}
 
     /**
@@ -154,6 +156,15 @@ class MonthGlanceBoard
         $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $loans, $profile))->values();
 
         $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereBetween('taken_at', [$month, $end])->inDefaultOrder()->with('lines')->get();
+        // The update today's balances came from: correcting it sets them too.
+        $live = $this->recorder->liveUpdate($user);
+
+        // A month gone by is updated as it stood at its end, so its form
+        // starts from the balances recorded by then rather than today's.
+        $asOf = $end->isPast() ? $this->recorder->balancesAsOf($user, $end) : [];
+        $asItStood = fn (Holding $holding): array => array_key_exists($holding->id, $asOf)
+            ? [...$holding->props, 'balance' => $asOf[$holding->id], 'value' => $asOf[$holding->id]]
+            : $holding->props;
 
         return [
             'month' => $month->format('Y-m'),
@@ -190,11 +201,12 @@ class MonthGlanceBoard
             'balance_updates' => $updates->map(fn (BalanceUpdate $update): array => [
                 ...$update->props,
                 'is_used' => $update->is($updates->last()),
-                'lines' => $update->lines->map(fn (BalanceUpdateLine $line): array => $line->only(['name', 'side', 'balance', 'is_changed']))->values()->all(),
+                'is_live' => $update->is($live),
+                'lines' => $update->lines->map(fn (BalanceUpdateLine $line): array => $line->only(['id', 'name', 'side', 'balance', 'is_changed']))->values()->all(),
             ])->reverse()->values()->all(),
-            'balance_sides' => $this->balanceSides($holdings),
+            'balance_sides' => $this->balanceSides($holdings, $asItStood),
             'accounts_inside' => $holdings->filter->is_compound
-                ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map->props->values()]),
+                ->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->children->sortByDesc->value->map($asItStood)->values()]),
             // What the flow form offers as "belongs to".
             'holdings' => $this->fleet->flowOwners($user),
         ];
@@ -298,36 +310,39 @@ class MonthGlanceBoard
     }
 
     /**
-     * The balance a walk starts from, as [day, balance at its start, words]:
-     * today's for this month or a later one, otherwise the balance update
-     * nearest the month (the last before its end, or failing that the first
-     * after), and today's when there is none.
+     * The balance a walk starts from, as [day, balance at its start, words].
+     * Each balance update and the account's own dated balance is the balance
+     * at the end of its day, whatever time it was taken: what landed that day
+     * is already in it, so the walk starts from the next. The latest known by
+     * the month's end is taken (the account's own on a tie: it is the one
+     * kept up to date), failing that the first after; and with no date known
+     * at all, the account's balance as today's.
      *
      * @return array{0: Carbon, 1: float, 2: string}
      */
     private function anchor(User $user, Holding $account, Carbon $month): array
     {
-        $today = today();
-
-        if ($month->copy()->endOfMonth()->gte($today)) {
-            return [$today, $account->value, 'today\'s balance'];
-        }
-
-        $lines = BalanceUpdateLine::query()->where('holding_id', $account->id)
+        $known = BalanceUpdateLine::query()->where('holding_id', $account->id)
             ->whereHas('balanceUpdate', fn ($query) => $query->onlyOwnedBy($user))
             ->with('balanceUpdate')->get()
-            ->sortBy(fn (BalanceUpdateLine $line): string => $line->balanceUpdate->taken_at->toDateTimeString());
+            ->map(fn (BalanceUpdateLine $line): array => [$line->balanceUpdate->taken_at->copy()->startOfDay(), $line->balance, 'the balance update of']);
 
-        $line = $lines->filter(fn (BalanceUpdateLine $line): bool => $line->balanceUpdate->taken_at->lte($month->copy()->endOfMonth()))->last()
-            ?? $lines->first();
-
-        if ($line === null) {
-            return [$today, $account->value, 'today\'s balance'];
+        if ($account->balance_on !== null) {
+            $known->push([$account->balance_on->copy()->startOfDay(), $account->value, 'the balance as of']);
         }
 
-        $on = $line->balanceUpdate->taken_at->copy()->startOfDay();
+        // Sorting is stable, so the account's own stays after an update on its day.
+        $known = $known->sortBy(fn (array $balance): string => $balance[0]->toDateString())->values();
+        $byEnd = $month->copy()->endOfMonth()->startOfDay();
+        $chosen = $known->filter(fn (array $balance): bool => $balance[0]->lte($byEnd))->last() ?? $known->first();
 
-        return [$on, $line->balance, 'the balance update of '.$on->format('M j, Y')];
+        if ($chosen === null) {
+            return [today(), $account->value, 'today\'s balance'];
+        }
+
+        [$on, $balance, $words] = $chosen;
+
+        return [$on->copy()->addDay(), $balance, $words.' '.$on->format('M j, Y')];
     }
 
     /**
@@ -490,16 +505,17 @@ class MonthGlanceBoard
      * flotilla's included, grouped as the Fleet page groups them.
      *
      * @param  Collection<int, Holding>  $holdings
+     * @param  callable(Holding): array<string, mixed>  $propsOf  Each holding's props as the form starts from them.
      * @return list<array<string, mixed>>
      */
-    private function balanceSides(Collection $holdings): array
+    private function balanceSides(Collection $holdings, callable $propsOf): array
     {
         return collect(['asset' => 'Assets', 'liability' => 'Liabilities'])->map(fn (string $title, string $side): array => [
             'key' => $side,
             'title' => $title,
             'empty' => $side === 'asset' ? 'No assets yet.' : 'No debts recorded.',
             'groups' => $holdings->where('side', $side)->groupBy(fn (Holding $holding): string => $holding->group)
-                ->map(fn (Collection $group): array => $group->map->props->values()->all())->all(),
+                ->map(fn (Collection $group): array => $group->map($propsOf)->values()->all())->all(),
         ])->values()->all();
     }
 }

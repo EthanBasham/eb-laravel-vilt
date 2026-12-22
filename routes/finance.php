@@ -152,6 +152,7 @@ Route::get('/glance/{year}/{month}', [GlanceController::class, 'month'])->whereN
 Route::put('/glance/actuals/{flow}', [ActualController::class, 'update'])->name('glance.actual');
 // Every quick balance update is kept, so saving one creates one.
 Route::post('/glance/balance-updates', [BalanceUpdateController::class, 'store'])->name('balance-updates.store');
+Route::put('/glance/balance-updates/{balanceUpdate}', [BalanceUpdateController::class, 'update'])->name('balance-updates.update');
 Route::delete('/glance/balance-updates/{balanceUpdate}', [BalanceUpdateController::class, 'destroy'])->name('balance-updates.destroy');
 Route::put('/glance/settings', [GlanceSettingsController::class, 'update'])->name('glance.settings.update');
 

@@ -99,3 +99,12 @@ Since 2026-12-18 /finance/real-estate is the strategizer (the comparator is gone
 
 ## Unplanned one-time incomes land but plan nothing on the glance pages
 Since 2026-12-21 fin_flows.is_unplanned (only a one-time, non-bucket income; SaveFlowRequest forces false otherwise) keeps an income out of Month/Year at a Glance's planned totals. MonthGlanceBoard rows carry planned 0, `landed` (what it came to) and is_unplanned, and are kept by landed, not planned. YearGlanceBoard's planned income rejects it but landed_ids still counts it as unrecorded. FlowController records its month's actual on store/update (Flow::recordUnplannedActual) unless one exists. Projections, taxes and cash on hand still count it like any income.
+
+## Backdated balance updates never touch today's balances
+The quick balance update takes an optional `month` (Y-m, not after this one). For a past month BalanceRecorder::record(takenAt:) writes the update at that month's endOfMonth() and does NOT call Holding::recordBalances: unsent accounts take BalanceRecorder::balancesAsOf() (latest line by then, else today's value), and the projection is copied from the last update at or before it ([] if none), since one can't be computed after the fact. Month at a Glance prefills a past month's form from balancesAsOf(month end); future months get no button.
+
+## Correcting a balance update: only the live one touches today's balances
+Since 2026-12-21 a kept update can be corrected (PUT finance.balance-updates.update, BalanceRecorder::correct), line by line by line id, so a deleted account's line can be fixed too. Totals are re-summed from the lines; a changed line becomes is_changed. Only BalanceRecorder::liveUpdate() — the user's latest update, if taken this month — passes corrections to Holding::recordBalances (skipping holdings valued by children/positions) and recomputes its projection. Any other update, backdated ones included, is a record: its projection and today's balances stay. record() and correct() are the only writers that set holding balances.
+
+## A balance update is the balance at the end of its day
+Since 2026-12-21 MonthGlanceBoard::anchor() starts a past month's cash-on-hand walk from the day after a balance update's taken_at, whatever its time (backfilled month updates are stamped 23:59:59, live ones now()). That day's landings and a month-end update's transfers are already in it. Starting the walk on the update's own day counts them twice (a month-end update closed the month a paycheck too high).

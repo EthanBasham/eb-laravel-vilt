@@ -42,6 +42,10 @@ use Database\Factories\Finance\HoldingFactory;
  * interest, and its `monthly_contribution` is nothing, the spending being
  * the charged expenses themselves. See CardRewards and CardStatements.
  *
+ * `balance_on` is the day the balance was true, as at the end of that day.
+ * Whatever changes the balance dates it today unless it gives a day of its
+ * own; a balance from before the column has none. Cash on hand walks from it.
+ *
  * @property-read bool $has_own_name
  * @property-read bool $is_compound
  * @property-read float $contribution
@@ -73,7 +77,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'credit_limit', 'cashback_rate', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'statement_day', 'pays_in_full', 'payment_account_id', 'rewards_account_id', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'balance_on', 'credit_limit', 'cashback_rate', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'statement_day', 'pays_in_full', 'payment_account_id', 'rewards_account_id', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -101,6 +105,7 @@ class Holding extends OwnedModel
     {
         return [
             'balance' => 'float',
+            'balance_on' => 'date',
             'credit_limit' => 'float',
             'cashback_rate' => 'float',
             'is_liquid' => 'boolean',
@@ -111,6 +116,18 @@ class Holding extends OwnedModel
             'statement_day' => 'integer',
             'pays_in_full' => 'boolean',
         ];
+    }
+
+    /**
+     * Dates a changed balance today, unless the change gave it a day.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (self $holding): void {
+            if ($holding->isDirty('balance') && ! $holding->isDirty('balance_on')) {
+                $holding->balance_on = today();
+            }
+        });
     }
 
     /**
@@ -271,17 +288,19 @@ class Holding extends OwnedModel
      * Returns how many changed.
      *
      * @param  array<int, float>  $balances  New balance by holding id.
+     * @param  Carbon|null  $on  The day they were true; today when null.
      */
-    public static function recordBalances(User $user, array $balances): int
+    public static function recordBalances(User $user, array $balances, ?Carbon $on = null): int
     {
-        return DB::transaction(function () use ($user, $balances): int {
+        return DB::transaction(function () use ($user, $balances, $on): int {
             $changed = 0;
 
             static::query()->onlyOwnedBy($user)->whereKey(array_keys($balances))->get()
-                ->each(function (self $holding) use ($balances, &$changed): void {
+                ->each(function (self $holding) use ($balances, $on, &$changed): void {
                     $holding->balance = $balances[$holding->id];
 
                     if ($holding->isDirty('balance')) {
+                        $holding->balance_on = $on ?? today();
                         $holding->save();
                         $changed++;
                     }

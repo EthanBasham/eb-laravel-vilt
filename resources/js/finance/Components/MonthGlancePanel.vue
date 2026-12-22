@@ -3,6 +3,7 @@ import { Link, router } from '@inertiajs/vue3';
 import { IconChevronDown, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import ActualInput from './ActualInput.vue';
+import BalanceUpdateCorrection from './BalanceUpdateCorrection.vue';
 import BalanceUpdateForm from './BalanceUpdateForm.vue';
 import Card from './Card.vue';
 import FlowForm from './FlowForm.vue';
@@ -87,7 +88,13 @@ const addOneOff = (direction) => { form.value = { open: true, flow: null, direct
 const edit = (flow) => { form.value = { open: true, flow, direction: flow.direction }; };
 
 const updating = ref(false);
+
+// Balances can be updated for this month or one gone by, not one to come.
+const isPast = computed(() => !props.is_current && props.month < props.today.slice(0, 7));
+const canUpdateBalances = computed(() => props.is_current || isPast.value);
 const opened = ref(null);
+// The update whose figures are being corrected, in place of its list.
+const correcting = ref(null);
 
 // Only a one-off is removed from here: a recurring flow would go from every
 // month, so that is done on Income & expenses.
@@ -110,11 +117,15 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
     <section class="flex flex-col gap-5" :aria-label="label">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="text-lg font-semibold text-fin-black">{{ label }}</h2>
-            <button type="button" class="fin-btn fin-btn-primary" @click="updating = !updating"><IconRefresh :size="16" /> Quick balance update</button>
+            <button v-if="canUpdateBalances" type="button" class="fin-btn fin-btn-primary" @click="updating = !updating"><IconRefresh :size="16" /> Quick balance update</button>
         </div>
 
         <div class="flex flex-col gap-5">
-            <BalanceUpdateForm v-if="updating" :sides="balance_sides" :accounts-inside="accounts_inside" @close="updating = false" />
+            <BalanceUpdateForm
+                v-if="updating && canUpdateBalances" :key="month"
+                :sides="balance_sides" :accounts-inside="accounts_inside" :month="isPast ? month : null" :label="label"
+                @close="updating = false"
+            />
 
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile label="Income" :value="money(totals.planned_income)" :hint="totals.actual_income !== null ? `${money(totals.actual_income)} recorded` : 'Planned'" />
@@ -281,9 +292,11 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                             </span>
                             <span class="tabular-nums text-fin-grey-600">{{ money(update.assets) }} − {{ money(update.liabilities) }} =</span>
                             <span class="w-28 text-right font-semibold tabular-nums text-fin-black">{{ money(update.net_worth) }}</span>
+                            <button type="button" class="fin-icon-btn" :aria-label="`Correct the balance update of ${asDate(update.taken_at)}`" :aria-pressed="correcting === update.id" @click="correcting = correcting === update.id ? null : update.id"><IconPencil :size="16" /></button>
                             <button type="button" class="fin-icon-btn" :aria-label="`Remove the balance update of ${asDate(update.taken_at)}`" @click="removeUpdate(update)"><IconTrash :size="16" /></button>
                         </div>
-                        <div v-if="opened === update.id" class="grid gap-x-8 gap-y-1 bg-fin-cream-50/60 px-14 py-3 text-xs sm:grid-cols-2">
+                        <BalanceUpdateCorrection v-if="correcting === update.id" :key="update.id" :update="update" @close="correcting = null" />
+                        <div v-else-if="opened === update.id" class="grid gap-x-8 gap-y-1 bg-fin-cream-50/60 px-14 py-3 text-xs sm:grid-cols-2">
                             <p v-for="(line, index) in update.lines" :key="index" class="flex justify-between gap-3">
                                 <span class="flex items-center gap-1.5 text-fin-charcoal">
                                     {{ line.name }}

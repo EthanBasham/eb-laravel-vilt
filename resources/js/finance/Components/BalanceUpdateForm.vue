@@ -15,13 +15,24 @@ import { money } from '../lib/format';
  * stands as a pair of its own ("401(k) › Fidelity") and the outer one gets
  * none. An account itemised by positions shows its value with no input: its
  * positions set it.
+ *
+ * Given a month gone by, it records how things stood at that month's end:
+ * it starts from the balances recorded by then and leaves today's alone.
  */
 const props = defineProps({
     // The page's sides, as [{ key, title, groups: { group: [holding] } }].
     sides: { type: Array, required: true },
     // The accounts inside each compound holding, by its id.
     accountsInside: { type: [Object, Array], default: () => ({}) },
+    // A month gone by ("Y-m") to record for; null for now.
+    month: { type: String, default: null },
+    // The month's name, for the heading.
+    label: { type: String, default: '' },
 });
+
+const subtitle = computed(() => (props.month
+    ? `Type in each figure as it stood at the end of ${props.label}. Today's balances stay as they are.`
+    : "Type in each figure from this month's statements, then save them all at once."));
 
 const emit = defineEmits(['close']);
 
@@ -67,7 +78,7 @@ const totalOf = (side) => Object.values(side.groups).flat().reduce((sum, holding
 
 const save = () => {
     form
-        .transform((data) => ({ balances: Object.entries(data.balances).map(([id, balance]) => ({ id: Number(id), balance })) }))
+        .transform((data) => ({ month: props.month, balances: Object.entries(data.balances).map(([id, balance]) => ({ id: Number(id), balance })) }))
         .post('/finance/glance/balance-updates', { preserveScroll: true, onSuccess: () => emit('close') });
 };
 
@@ -77,7 +88,7 @@ const errorMessages = computed(() => [...new Set(Object.values(form.errors))]);
 </script>
 
 <template>
-    <Card title="Quick balance update" subtitle="Type in each figure from this month's statements, then save them all at once.">
+    <Card :title="month ? `Balance update for ${label}` : 'Quick balance update'" :subtitle="subtitle">
         <template #actions>
             <button type="button" class="fin-btn fin-btn-quiet" @click="emit('close')">Cancel</button>
             <button type="button" class="fin-btn fin-btn-primary" :disabled="form.processing" @click="save">Save balances</button>
