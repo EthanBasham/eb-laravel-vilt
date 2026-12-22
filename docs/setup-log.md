@@ -6369,3 +6369,30 @@ Replaces the storage described in the entry above.
 - Verified with a scripted sandbox run (`/sandbox/public_token/create` → connect → refresh →
   remove, database writes rolled back), and with 14 feature tests that fake Plaid with
   `Http::preventStrayRequests()`.
+
+### Phase 2: transactions, reviewed into actuals (2026-12-21)
+
+- The user decided how it works:
+  - Transactions sync in **unreviewed** and are guessed right away.
+  - Guesses **count on At a Glance at once**, marked apart from approved spending.
+  - **Approving** one makes it official: an expense's actual for a month becomes the total of
+    its approved transactions, replacing a typed or auto-filled figure.
+  - Card charges count on the **day charged**. Card payments are transfers, kept for when
+    transfers are tracked properly.
+  - Deposits are **checked, not recorded**, against what the income should put in the bank.
+  - Only transactions from the month the first bank was connected are reviewed. Older ones
+    aren't stored.
+- `fin_bank_transactions`, plus:
+  - `TransactionSync`: `/transactions/sync` with a cursor, restarting on a mid-way mutation;
+    PRODUCT_NOT_READY waits for the next refresh.
+  - `TransactionGuesser`: past decision → transfer category → amount and day → Plaid category,
+    using the `finance.plaid_categories` config.
+  - `TransactionReview`: approve, transfer, ignore, undo; rewrites actuals.
+  - `TransactionsBoard` and the `/finance/transactions` page.
+- Checked against the sandbox with the real expenses (writes rolled back). That run found two
+  wrong guesses, now fixed: a $25 card payment taken for the $25 phone bill, and a ride share
+  taken for Gas. A transfer category now wins over an amount, and a category's name words are
+  required.
+- Not built yet: splitting a charge, cash entries, recording deposits to incomes, real transfer
+  tracking. A Plaid account the bank stops listing is deleted with its transactions; approved
+  ones keep their figure in fin_actuals.
