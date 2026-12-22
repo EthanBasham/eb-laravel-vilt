@@ -16,12 +16,14 @@ use App\Models\User;
  *  1. What the user decided for the same merchant before: the expense or
  *     income it was approved against (followed to the term of its history
  *     running that day, so a price change is kept up with), or a transfer.
- *  2. Its amount and day: a charge within 2% (at least $1) of what an
+ *  2. Plaid's category, when it is one that moves money between accounts
+ *     (a card or loan payment): a transfer.
+ *  3. Its amount and day: a charge within 2% (at least $1) of what an
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
  *     puts in the bank — its take-home, for a paycheck.
- *  3. Plaid's category (config finance.plaid_categories): a transfer, or
- *     an expense when exactly one running expense fits it; a deposit Plaid
+ *  4. Plaid's category (config finance.plaid_categories): an expense when
+ *     exactly one running expense fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
  * Anything else is left unassigned. A transaction the user has placed
@@ -111,16 +113,17 @@ class TransactionGuesser
             return [$term->direction, $term->id, "You approved {$before->merchant} as {$term->name} before"];
         }
 
+        $config = config('finance.plaid_categories');
+
+        // Before amounts: a $25 card payment is not the $25 phone bill due that week.
+        if (in_array($transaction->category, $config['transfers'], true)) {
+            return ['transfer', null, 'Plaid: '.$this->categoryLabel($transaction->category)];
+        }
+
         $byAmount = $this->byAmount($transaction, $leaves, $inflationRate);
 
         if ($byAmount !== null) {
             return [$byAmount[0]->direction, $byAmount[0]->id, $byAmount[1]];
-        }
-
-        $config = config('finance.plaid_categories');
-
-        if (in_array($transaction->category, $config['transfers'], true)) {
-            return ['transfer', null, 'Plaid: '.$this->categoryLabel($transaction->category)];
         }
 
         $fit = $transaction->is_spending ? $this->byCategory($transaction, $leaves, $config['map']) : $this->incomeByCategory($transaction, $leaves);
@@ -169,8 +172,9 @@ class TransactionGuesser
     }
 
     /**
-     * The one running expense Plaid's category fits, narrowed by the words
-     * its name might hold when more than one does.
+     * The one running expense Plaid's category fits, and whose name holds
+     * one of its words when it has any: a ride share is not the Gas budget
+     * just because Gas is the only travel expense.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  array<string, array{categories: list<string>, words?: list<string>}>  $map
@@ -185,7 +189,7 @@ class TransactionGuesser
 
         $fits = $leaves->filter(fn (Flow $flow): bool => ! $flow->is_income && in_array($flow->category, $rule['categories'], true) && $this->runsOn($flow, $transaction->on))->values();
 
-        if ($fits->count() > 1 && ! empty($rule['words'])) {
+        if (! empty($rule['words'])) {
             $fits = $fits->filter(fn (Flow $flow): bool => str($flow->name)->lower()->contains($rule['words']))->values();
         }
 

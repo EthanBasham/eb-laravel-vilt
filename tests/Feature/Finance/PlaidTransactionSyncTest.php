@@ -70,6 +70,7 @@ it('stores the transactions from the month the first bank was connected, guessin
     $groceries = Flow::factory()->for($this->user)->create(['name' => 'Groceries', 'category' => 'food', 'amount' => 600]);
     Flow::factory()->for($this->user)->create(['name' => 'Eat out', 'category' => 'food', 'amount' => 300]);
     $dining = Flow::factory()->for($this->user)->create(['name' => 'Coffee', 'category' => 'dining', 'amount' => 40]);
+    Flow::factory()->for($this->user)->create(['name' => 'Gas', 'category' => 'travel', 'amount' => 200]);
     BankTransaction::factory()->approved($dining->id)->create(['plaid_account_id' => $this->account->id, 'name' => 'STARBUCKS 123', 'merchant_name' => 'Starbucks', 'on' => '2026-10-01']);
 
     fakeSync([['added' => [
@@ -77,8 +78,9 @@ it('stores the transactions from the month the first bank was connected, guessin
         plaidTransaction('t-netflix', ['name' => 'NETFLIX.COM', 'amount' => 15.49, 'authorized_date' => '2026-10-11']),
         plaidTransaction('t-tj', ['name' => "TRADER JOE'S #552", 'amount' => 86.20, 'personal_finance_category' => ['primary' => 'FOOD_AND_DRINK', 'detailed' => 'FOOD_AND_DRINK_GROCERIES']]),
         plaidTransaction('t-coffee', ['name' => 'Starbucks 0931', 'merchant_name' => 'Starbucks', 'amount' => 4.33]),
-        plaidTransaction('t-card', ['name' => 'CREDIT CARD 3333 PAYMENT', 'amount' => 25, 'personal_finance_category' => ['primary' => 'LOAN_PAYMENTS', 'detailed' => 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT']]),
+        plaidTransaction('t-card', ['name' => 'CREDIT CARD 3333 PAYMENT', 'amount' => 15.49, 'authorized_date' => '2026-10-12', 'personal_finance_category' => ['primary' => 'LOAN_PAYMENTS', 'detailed' => 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT']]),
         plaidTransaction('t-shop'),
+        plaidTransaction('t-ride', ['name' => 'Bolt ride', 'amount' => 18, 'personal_finance_category' => ['primary' => 'TRANSPORTATION', 'detailed' => 'TRANSPORTATION_TAXIS_AND_RIDE_SHARES']]),
     ]]]);
 
     expect(app(PlaidConnections::class)->refresh($this->item))->toBeTrue();
@@ -90,6 +92,7 @@ it('stores the transactions from the month the first bank was connected, guessin
         ->and($guesses['t-tj'])->flow_id->toBe($groceries->id)->guess_reason->toBe('Plaid: Food and drink groceries')
         ->and($guesses['t-coffee'])->flow_id->toBe($dining->id)->guess_reason->toBe('You approved Starbucks as Coffee before')
         ->and($guesses['t-card'])->guessed_as->toBe('transfer')->flow_id->toBeNull()
+        ->and($guesses['t-ride']->flow_id)->toBeNull()
         ->and($guesses['t-shop'])->guessed_as->toBeNull()->flow_id->toBeNull()->merchant_key->toBe('corner shop')
         ->and($guesses['t-tj']->on->toDateString())->toBe('2026-10-07')
         ->and($this->item->refresh()->transactions_cursor)->toBe('cursor-next');

@@ -1129,9 +1129,9 @@ return [
     |
     | TransactionGuesser's last resort for a charge nobody has placed yet:
     | Plaid's personal finance category, detailed first and then primary,
-    | names the expense categories it could be, and optionally words one of
-    | those expenses' names might hold (Groceries against Eat out, both
-    | `food`). A charge is guessed only when exactly one running expense fits.
+    | names the expense categories it could be, and optionally words the
+    | expense's name has to hold (Groceries against Eat out, both `food`).
+    | A charge is guessed only when exactly one running expense fits.
     |
     | `transfers` are primaries that move money between accounts rather than
     | spend it — a card payment, a loan payment, a move to savings — guessed
@@ -1151,7 +1151,7 @@ return [
             'RENT_AND_UTILITIES_TELEPHONE' => ['categories' => ['utilities'], 'words' => ['phone', 'mobile', 'wireless']],
             'RENT_AND_UTILITIES' => ['categories' => ['utilities']],
             'TRANSPORTATION_GAS' => ['categories' => ['travel', 'transport'], 'words' => ['gas', 'fuel']],
-            'TRANSPORTATION' => ['categories' => ['transport', 'travel']],
+            'TRANSPORTATION' => ['categories' => ['transport', 'travel'], 'words' => ['transit', 'ride', 'taxi', 'uber', 'lyft', 'parking', 'toll']],
             'TRAVEL' => ['categories' => ['travel']],
             'MEDICAL' => ['categories' => ['healthcare']],
             'ENTERTAINMENT_TV_AND_MOVIES' => ['categories' => ['subscriptions', 'entertainment']],
