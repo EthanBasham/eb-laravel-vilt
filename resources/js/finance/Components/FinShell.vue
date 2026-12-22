@@ -2,7 +2,7 @@
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
     IconArrowsExchange, IconBeach, IconCalendarStats, IconBuildingEstate, IconCalculator, IconLayoutDashboard, IconLeaf,
-    IconLogout, IconReceiptTax, IconSailboat, IconSettings, IconShip, IconTelescope, IconTrendingUp,
+    IconLogout, IconReceipt, IconReceiptTax, IconSailboat, IconSettings, IconShip, IconTelescope, IconTrendingUp,
 } from '@tabler/icons-vue';
 import { computed } from 'vue';
 
@@ -37,6 +37,8 @@ const groups = [
         { href: '/finance/cashflow', label: 'Income & expenses', icon: IconArrowsExchange },
         { href: '/finance/outlooks', label: 'Outlooks', icon: IconTelescope },
         { href: '/finance/glance', label: 'At a glance', icon: IconCalendarStats },
+        // Bank transactions reach outside the app (Plaid), so not for the shared guest sign-in.
+        { href: '/finance/transactions', label: 'Transactions', icon: IconReceipt, notForGuest: true, count: 'unreviewed_transactions' },
     ],
     [
         { href: '/finance/projectors', label: 'Projectors', icon: IconTrendingUp },
@@ -47,6 +49,8 @@ const groups = [
     ],
 ];
 
+const shown = computed(() => groups.map((group) => group.filter((item) => !(item.notForGuest && user.value?.is_guest))));
+const countOf = (item) => (item.count ? page.props[item.count] ?? 0 : 0);
 const path = computed(() => page.url.split('?')[0]);
 const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.startsWith(item.href));
 </script>
@@ -60,7 +64,7 @@ const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.
                 <IconLeaf :size="22" stroke-width="2" />
             </Link>
 
-            <template v-for="(group, index) in groups" :key="index">
+            <template v-for="(group, index) in shown" :key="index">
                 <span v-if="index > 0" class="my-2 h-px w-8 bg-fin-charcoal-soft" aria-hidden="true" />
 
                 <Link
@@ -69,10 +73,11 @@ const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.
                     :href="item.href"
                     class="fin-rail-link"
                     :class="{ 'is-current': isCurrent(item) }"
-                    :aria-label="item.label"
+                    :aria-label="countOf(item) ? `${item.label}, ${countOf(item)} to review` : item.label"
                     :aria-current="isCurrent(item) ? 'page' : undefined"
                 >
                     <component :is="item.icon" :size="21" stroke-width="1.7" />
+                    <span v-if="countOf(item)" class="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-fin-gold-400 px-1 text-center text-[10px] font-semibold leading-4 text-fin-charcoal" aria-hidden="true">{{ countOf(item) > 99 ? '99+' : countOf(item) }}</span>
                     <span class="fin-rail-tip" aria-hidden="true">{{ item.label }}</span>
                 </Link>
             </template>

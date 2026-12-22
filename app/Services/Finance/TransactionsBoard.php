@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Services\Finance;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use App\Models\Finance\BankTransaction;
+use App\Models\Finance\Flow;
+use App\Models\Finance\PlaidItem;
+use App\Models\User;
+
+/**
+ * The Transactions page: the user's bank transactions in four tabs.
+ *
+ *  - `review`: unreviewed money out, and refunds guessed to an expense;
+ *  - `deposits`: money in that is not a refund, unreviewed or confirmed
+ *    against an income;
+ *  - `approved`: what counts in an expense's actuals, and any the bank has
+ *    since withdrawn;
+ *  - `other`: transfers and ignored ones.
+ *
+ * Each lists the newest first, optionally one month's, with the expenses and
+ * incomes a transaction can be put against.
+ */
+class TransactionsBoard
+{
+    public const TABS = ['review', 'deposits', 'approved', 'other'];
+
+    private const LIMIT = 500;
+
+    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync) {}
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function for(User $user, string $tab, ?Carbon $month): array
+    {
+        $from = $this->sync->reviewFrom($user->id);
+        $leaves = $this->guesser->leaves($user)->reject(fn (Flow $flow): bool => $flow->ends_on !== null && $flow->ends_on->lt($from));
+        $names = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => $this->nameOf($flow)]);
+
+        $transactions = $this->inTab(BankTransaction::query()->onlyOwnedBy($user), $tab)
+            ->when($month !== null, fn (Builder $query) => $query->onlyIn($month))
+            ->with(['account.item', 'flow.parent'])
+            ->inDefaultOrder()->limit(self::LIMIT)->get();
+
+        $months = BankTransaction::query()->onlyOwnedBy($user)->pluck('on')
+            ->map(fn (Carbon $on): string => $on->format('Y-m'))->unique()->sortDesc()->values();
+
+        return [
+            'tab' => $tab,
+            'month' => $month?->format('Y-m'),
+            'months' => $months->map(fn (string $key): array => ['value' => $key, 'label' => Carbon::createFromFormat('!Y-m', $key)->format('F Y')])->all(),
+            'counts' => collect(self::TABS)->mapWithKeys(fn (string $tab): array => [$tab => $this->inTab(BankTransaction::query()->onlyOwnedBy($user), $tab)->count()])->all(),
+            'removed' => BankTransaction::query()->onlyOwnedBy($user)->whereNotNull('removed_at')->count(),
+            'has_banks' => PlaidItem::query()->onlyOwnedBy($user)->exists(),
+            'review_from' => $from->toDateString(),
+            'transactions' => $transactions->map(fn (BankTransaction $transaction): array => [
+                ...$transaction->props,
+                'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
+                'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $this->nameOf($transaction->flow)),
+            ])->all(),
+            'expenses' => $this->choices($leaves->reject->is_income, $names),
+            'incomes' => $this->choices($leaves->filter->is_income, $names),
+        ];
+    }
+
+    /**
+     * Narrows a query to one tab's transactions.
+     *
+     * @param  Builder<BankTransaction>  $query
+     * @return Builder<BankTransaction>
+     */
+    private function inTab(Builder $query, string $tab): Builder
+    {
+        $isDeposit = fn (Builder $query) => $query->where('amount', '<', 0)->where(fn (Builder $query) => $query->whereNull('guessed_as')->orWhere('guessed_as', 'income'));
+
+        return match ($tab) {
+            'review' => $query->where('status', 'unreviewed')->whereNull('removed_at')->whereNot($isDeposit),
+            'deposits' => $query->whereIn('status', ['unreviewed', 'approved'])->whereNull('removed_at')->where($isDeposit),
+            'approved' => $query->where('status', 'approved')->where('guessed_as', 'expense'),
+            'other' => $query->whereIn('status', ['transfer', 'ignored']),
+        };
+    }
+
+    /**
+     * What a flow is called in a list: an item with its household expense.
+     */
+    private function nameOf(Flow $flow): string
+    {
+        return $flow->parent === null ? $flow->name : "{$flow->parent->name} › {$flow->name}";
+    }
+
+    /**
+     * @param  Collection<int, Flow>  $flows
+     * @param  Collection<int, string>  $names
+     * @return list<array{id: int, name: string, category_label: string}>
+     */
+    private function choices(Collection $flows, Collection $names): array
+    {
+        return $flows->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $names[$flow->id], 'category_label' => $flow->category_label])
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+    }
+}

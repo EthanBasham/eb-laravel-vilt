@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use Illuminate\Http\Request;
 use App\Models\Finance\Armada;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
@@ -100,6 +101,9 @@ class HandleFinanceInertiaRequests extends Middleware
             // The profile's market return: what the holding form shows an
             // account that follows the market growing at.
             'market_return_rate' => fn () => $user ? $profileOf()->market_return_rate : null,
+            // Bank transactions still to review, counted on the side menu.
+            'unreviewed_transactions' => fn () => $user && $user->email !== config('guest.username')
+                ? BankTransaction::query()->onlyOwnedBy($user)->where('status', 'unreviewed')->whereNull('removed_at')->count() : 0,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

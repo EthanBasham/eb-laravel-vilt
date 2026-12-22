@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Finance\ActualController;
 use App\Http\Controllers\Finance\ArmadaController;
 use App\Http\Controllers\Finance\BalanceUpdateController;
+use App\Http\Controllers\Finance\BankTransactionController;
 use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
@@ -233,6 +234,10 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     Route::post('/connections/{item}/link-token', [PlaidConnectionController::class, 'linkToken'])->name('connections.relink-token');
     Route::post('/connections/{item}/refresh', [PlaidConnectionController::class, 'refresh'])->name('connections.refresh');
     Route::delete('/connections/{item}', [PlaidConnectionController::class, 'destroy'])->name('connections.destroy');
+
+    // Their transactions, reviewed into the expenses' actuals.
+    Route::get('/transactions', [BankTransactionController::class, 'index'])->name('transactions');
+    Route::post('/transactions/review', [BankTransactionController::class, 'review'])->name('transactions.review');
 });
 
 Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');

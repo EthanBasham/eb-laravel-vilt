@@ -95,11 +95,11 @@ class TransactionGuesser
         $before = $decisions->get($transaction->merchant_key);
 
         if ($before !== null && $before->status === 'transfer') {
-            return ['transfer', null, "You marked {$transaction->merchant} as a transfer before"];
+            return ['transfer', null, "You marked {$before->merchant} as a transfer before"];
         }
 
         if ($before !== null && $before->status === 'ignored') {
-            return ['ignored', null, "You ignored {$transaction->merchant} before"];
+            return ['ignored', null, "You ignored {$before->merchant} before"];
         }
 
         $previous = $before === null ? null : $leaves->firstWhere('id', $before->flow_id);
@@ -107,7 +107,7 @@ class TransactionGuesser
         if ($previous !== null) {
             $term = $this->termOn($previous, $transaction->on, $leaves);
 
-            return [$term->direction, $term->id, "You approved {$transaction->merchant} as {$term->name} before"];
+            return [$term->direction, $term->id, "You approved {$before->merchant} as {$term->name} before"];
         }
 
         $byAmount = $this->byAmount($transaction, $leaves, $inflationRate);
@@ -201,7 +201,7 @@ class TransactionGuesser
         return BankTransaction::query()->onlyOwnedBy($user)
             ->whereIn('status', ['approved', 'transfer', 'ignored'])
             ->orderByDesc('reviewed_at')->orderByDesc('id')
-            ->get(['id', 'merchant_key', 'status', 'flow_id'])
+            ->get(['id', 'merchant_key', 'name', 'merchant_name', 'status', 'flow_id'])
             ->unique('merchant_key')
             ->keyBy('merchant_key');
     }

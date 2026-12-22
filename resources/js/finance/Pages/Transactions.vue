@@ -1,0 +1,192 @@
+<script setup>
+import { Link, router } from '@inertiajs/vue3';
+import { IconArrowBackUp, IconArrowsExchange, IconCheck, IconEyeOff, IconReceipt } from '@tabler/icons-vue';
+import { computed, ref, watch } from 'vue';
+import FinShell from '../Components/FinShell.vue';
+import { asDate, moneyExact } from '../lib/format';
+
+/**
+ * Bank transactions brought in through Plaid. Each arrives unreviewed with a
+ * guess at what it was for, and already counts on At a Glance; approving it
+ * makes it part of its expense's actual for the month it was charged.
+ *
+ * Picking another expense on a row and approving it moves it there. A
+ * pending charge can be placed but not approved: its amount can still
+ * change, and the choice carries over when it posts.
+ *
+ * Amounts are Plaid's way round: positive is money out. They are shown the
+ * other way, money in with a plus.
+ */
+const props = defineProps({
+    tab: String,
+    month: String,
+    // The months with transactions, newest first: { value: 'Y-m', label }.
+    months: Array,
+    // How many are in each tab, whatever the month.
+    counts: Object,
+    // Approved ones the bank has since withdrawn.
+    removed: Number,
+    has_banks: Boolean,
+    // The first day transactions are brought in from.
+    review_from: String,
+    transactions: Array,
+    // What a transaction can be put against: { id, name, category_label }.
+    expenses: Array,
+    incomes: Array,
+});
+
+const tabs = [
+    { key: 'review', label: 'To review' },
+    { key: 'deposits', label: 'Deposits' },
+    { key: 'approved', label: 'Approved' },
+    { key: 'other', label: 'Transfers & ignored' },
+];
+
+const hrefOf = (tab, month = props.month) => `/finance/transactions?${new URLSearchParams({ tab, ...(month ? { month } : {}) })}`;
+const pickMonth = (event) => router.get(hrefOf(props.tab, event.target.value || null), {}, { preserveScroll: true });
+
+// What each row is set against, starting from its guess; and which are ticked.
+const picks = ref({});
+const selected = ref([]);
+
+watch(() => props.transactions, (transactions) => {
+    picks.value = Object.fromEntries(transactions.map((transaction) => [transaction.id, transaction.flow_id]));
+    selected.value = selected.value.filter((id) => transactions.some((transaction) => transaction.id === id));
+}, { immediate: true });
+
+const isReviewing = computed(() => ['review', 'deposits'].includes(props.tab));
+const choicesFor = (transaction) => (transaction.amount < 0 && transaction.guessed_as !== 'expense' ? [...props.incomes, ...props.expenses] : props.expenses);
+const allSelected = computed({
+    get: () => props.transactions.length > 0 && selected.value.length === props.transactions.length,
+    set: (on) => { selected.value = on ? props.transactions.map((transaction) => transaction.id) : []; },
+});
+
+const busy = ref(false);
+const send = (action, ids, flowId = null) => {
+    router.post('/finance/transactions/review', { action, ids, ...(flowId ? { flow_id: flowId } : {}) }, {
+        preserveScroll: true,
+        onStart: () => { busy.value = true; },
+        onFinish: () => { busy.value = false; },
+    });
+};
+
+// Approves one row: as guessed, or moved to what was picked on it.
+const approve = (transaction) => send('approve', [transaction.id], picks.value[transaction.id] !== transaction.flow_id ? picks.value[transaction.id] : null);
+
+const amountOf = (transaction) => (transaction.amount < 0 ? `+${moneyExact(-transaction.amount)}` : moneyExact(transaction.amount));
+const guessLabel = (transaction) => ({ transfer: 'Transfer', ignored: 'Ignore' })[transaction.guessed_as] ?? null;
+const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the bank' : ({ transfer: 'Transfer', ignored: 'Ignored' })[transaction.status] ?? null);
+</script>
+
+<template>
+    <FinShell title="Transactions" subtitle="What your banks report, guessed and counted as it comes in, made official as you approve it">
+        <template #actions>
+            <Link href="/finance/connections" class="fin-btn fin-btn-quiet">Bank connections</Link>
+        </template>
+
+        <div class="flex flex-col gap-4">
+            <div v-if="!has_banks" class="rounded-2xl border border-fin-grey-200 bg-fin-white px-5 py-8 text-center text-sm text-fin-grey-500">
+                <IconReceipt :size="28" class="mx-auto mb-2 text-fin-grey-400" />
+                No banks connected yet. <Link href="/finance/connections" class="font-medium text-fin-green-700 underline">Connect one</Link> and its transactions will appear here.
+            </div>
+
+            <p v-if="removed" class="rounded-2xl border border-fin-gold-300 bg-fin-gold-100 px-5 py-3 text-sm text-fin-charcoal">
+                Your bank withdrew {{ removed }} approved {{ removed === 1 ? 'transaction' : 'transactions' }}; {{ removed === 1 ? 'it no longer counts' : 'they no longer count' }}. See Approved.
+            </p>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <nav class="flex flex-wrap gap-1 rounded-xl bg-fin-cream-100 p-1" aria-label="Transactions">
+                    <Link
+                        v-for="item in tabs"
+                        :key="item.key"
+                        :href="hrefOf(item.key)"
+                        preserve-scroll
+                        class="rounded-lg px-3 py-1.5 text-sm font-medium"
+                        :class="item.key === tab ? 'bg-fin-white text-fin-black shadow-sm' : 'text-fin-grey-600 hover:text-fin-black'"
+                        :aria-current="item.key === tab ? 'page' : undefined"
+                    >
+                        {{ item.label }} <span class="ml-1 text-xs tabular-nums text-fin-grey-500">{{ counts[item.key] }}</span>
+                    </Link>
+                </nav>
+
+                <div class="fin-field">
+                    <select :value="month ?? ''" aria-label="Month" @change="pickMonth">
+                        <option value="">Every month</option>
+                        <option v-for="option in months" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                </div>
+            </div>
+
+            <div v-if="isReviewing && selected.length" class="flex flex-wrap items-center gap-2 rounded-xl bg-fin-green-50 px-4 py-2 text-sm">
+                <span class="font-medium text-fin-black">{{ selected.length }} selected</span>
+                <button type="button" class="fin-btn fin-btn-primary" :disabled="busy" @click="send('approve', selected)"><IconCheck :size="16" /> Approve as guessed</button>
+                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('transfer', selected)"><IconArrowsExchange :size="16" /> Transfers</button>
+                <button type="button" class="fin-btn fin-btn-quiet" :disabled="busy" @click="send('ignore', selected)"><IconEyeOff :size="16" /> Ignore</button>
+            </div>
+
+            <div class="overflow-x-auto rounded-2xl border border-fin-grey-200 bg-fin-white">
+                <table class="w-full text-sm">
+                    <thead>
+                        <tr class="border-b border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
+                            <th v-if="isReviewing" class="w-10 px-4 py-2"><input v-model="allSelected" type="checkbox" aria-label="Select all"></th>
+                            <th class="px-4 py-2 font-medium">Date</th>
+                            <th class="px-3 py-2 font-medium">Transaction</th>
+                            <th class="px-3 py-2 text-right font-medium">Amount</th>
+                            <th class="px-3 py-2 font-medium">For</th>
+                            <th class="px-4 py-2"><span class="sr-only">Actions</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="!transactions.length">
+                            <td colspan="6" class="px-5 py-8 text-center text-fin-grey-500">
+                                {{ tab === 'review' ? 'Nothing to review. New transactions arrive with each refresh.' : 'Nothing here.' }}
+                            </td>
+                        </tr>
+                        <tr v-for="transaction in transactions" :key="transaction.id" class="border-b border-fin-grey-100 align-top last:border-0" :class="{ 'text-fin-grey-500': transaction.is_pending || transaction.is_removed }">
+                            <td v-if="isReviewing" class="px-4 py-2.5"><input v-model="selected" type="checkbox" :value="transaction.id" :aria-label="`Select ${transaction.merchant}`"></td>
+                            <td class="whitespace-nowrap px-4 py-2.5 text-fin-charcoal">{{ asDate(transaction.on, { month: 'short', day: 'numeric' }) }}</td>
+                            <td class="px-3 py-2.5">
+                                <span class="font-medium text-fin-black">{{ transaction.merchant }}</span>
+                                <span v-if="transaction.is_pending" class="ml-1.5 rounded-full bg-fin-grey-100 px-2 py-0.5 text-xs text-fin-grey-600">Pending</span>
+                                <span class="block text-xs text-fin-grey-500">{{ transaction.account }}<template v-if="transaction.name !== transaction.merchant"> · {{ transaction.name }}</template></span>
+                            </td>
+                            <td class="whitespace-nowrap px-3 py-2.5 text-right tabular-nums" :class="transaction.amount < 0 ? 'text-fin-green-700' : 'text-fin-charcoal'">{{ amountOf(transaction) }}</td>
+                            <td class="min-w-60 px-3 py-2.5">
+                                <template v-if="isReviewing">
+                                    <div class="fin-field">
+                                        <select v-model="picks[transaction.id]" :aria-label="`What ${transaction.merchant} was for`">
+                                            <option :value="null">{{ guessLabel(transaction) ?? 'Not known yet' }}</option>
+                                            <option v-for="flow in choicesFor(transaction)" :key="flow.id" :value="flow.id">{{ flow.name }}</option>
+                                        </select>
+                                    </div>
+                                    <span v-if="transaction.guess_reason" class="mt-1 block text-xs text-fin-grey-500">{{ transaction.guess_reason }}</span>
+                                </template>
+                                <template v-else>
+                                    <span class="text-fin-charcoal">{{ transaction.flow_name ?? '—' }}</span>
+                                    <span v-if="statusLabel(transaction)" class="block text-xs" :class="transaction.is_removed ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ statusLabel(transaction) }}</span>
+                                </template>
+                            </td>
+                            <td class="whitespace-nowrap px-4 py-2.5 text-right">
+                                <template v-if="isReviewing">
+                                    <button
+                                        type="button"
+                                        class="fin-icon-btn"
+                                        :disabled="busy || !picks[transaction.id]"
+                                        :aria-label="transaction.is_pending ? `Keep this choice for ${transaction.merchant}` : `Approve ${transaction.merchant}`"
+                                        :title="transaction.is_pending ? 'Keep this choice for when it posts' : 'Approve'"
+                                        @click="approve(transaction)"
+                                    ><IconCheck :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', [transaction.id])"><IconArrowsExchange :size="16" /></button>
+                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Ignore ${transaction.merchant}`" title="Ignore" @click="send('ignore', [transaction.id])"><IconEyeOff :size="16" /></button>
+                                </template>
+                                <button v-else-if="!transaction.is_removed" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Put ${transaction.merchant} back up for review`" title="Undo" @click="send('undo', [transaction.id])"><IconArrowBackUp :size="16" /></button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <p v-if="has_banks" class="text-xs text-fin-grey-500">Transactions from {{ asDate(review_from) }} on are brought in.</p>
+        </div>
+    </FinShell>
+</template>

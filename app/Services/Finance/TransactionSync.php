@@ -42,7 +42,7 @@ class TransactionSync
     public function sync(PlaidItem $item): int
     {
         $changes = $this->fetch($item);
-        $from = $this->reviewFrom($item);
+        $from = $this->reviewFrom($item->user_id);
         $accounts = $item->accounts()->get()->keyBy('account_id');
         $touched = collect();
 
@@ -69,9 +69,9 @@ class TransactionSync
      * The first day transactions are stored and asked about: the first of
      * the month the user's earliest bank still connected was connected.
      */
-    public function reviewFrom(PlaidItem $item): Carbon
+    public function reviewFrom(int $userId): Carbon
     {
-        $first = PlaidItem::query()->where('user_id', $item->user_id)->min('created_at');
+        $first = PlaidItem::query()->where('user_id', $userId)->min('created_at');
 
         return Carbon::parse($first ?? now())->startOfMonth();
     }
