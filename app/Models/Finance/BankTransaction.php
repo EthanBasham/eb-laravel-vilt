@@ -1,0 +1,151 @@
+<?php
+
+namespace App\Models\Finance;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
+use Database\Factories\Finance\BankTransactionFactory;
+
+/**
+ * A transaction at a connected bank, as Plaid reports it (TransactionSync).
+ *
+ * It arrives `unreviewed`, with a guess at what it was for
+ * (TransactionGuesser): `flow_id` and `guessed_as` (expense, income,
+ * transfer, or null for not known), and the reason why. An unreviewed one
+ * counts provisionally on At a Glance; approving it (TransactionReview)
+ * makes it part of its expense's actual for the month of `on`, the day the
+ * card was charged. A deposit approved against an income is only checked
+ * against it: nothing is recorded to incomes. `transfer` and `ignored` count
+ * nowhere.
+ *
+ * `amount` is Plaid's: positive is money out, negative money in, so a
+ * refund at a shop is negative and takes from its expense.
+ *
+ * @property-read bool $is_spending
+ * @property-read bool $is_counted
+ * @property-read Carbon $month
+ * @property-read string $merchant
+ * @property-read array<string, mixed> $props
+ */
+#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
+class BankTransaction extends OwnedModel
+{
+    /** @use HasFactory<BankTransactionFactory> */
+    use HasFactory;
+
+    public const STATUSES = ['unreviewed', 'approved', 'transfer', 'ignored'];
+
+    protected $table = 'fin_bank_transactions';
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'on' => 'date',
+            'posted_on' => 'date',
+            'amount' => 'float',
+            'is_pending' => 'boolean',
+            'is_user_choice' => 'boolean',
+            'reviewed_at' => 'datetime',
+            'removed_at' => 'datetime',
+        ];
+    }
+
+    /**
+     * The merchant as matched on: Plaid's merchant name where it has one,
+     * else the description with numbers, punctuation and card noise taken
+     * out, so "Uber 063015 SF**POOL**" and "Uber 072515 SF**POOL**" agree.
+     */
+    public static function keyFor(?string $merchantName, string $name): string
+    {
+        $text = strtolower($merchantName ?: $name);
+        $text = preg_replace('/[^a-z& ]+/', ' ', $text);
+
+        return trim(preg_replace('/\s+/', ' ', $text)) ?: strtolower(trim($name));
+    }
+
+    /** Money out: a charge rather than a deposit or a refund. */
+    protected function isSpending(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->amount > 0);
+    }
+
+    /** Counted on At a Glance: unreviewed or approved, and still at the bank. */
+    protected function isCounted(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->removed_at === null && in_array($this->status, ['unreviewed', 'approved'], true));
+    }
+
+    /** The month it counts in: the month of the day it was charged. */
+    protected function month(): Attribute
+    {
+        return Attribute::get(fn (): Carbon => $this->on->copy()->startOfMonth());
+    }
+
+    /** The name it goes by on a page. */
+    protected function merchant(): Attribute
+    {
+        return Attribute::get(fn (): string => $this->merchant_name ?: $this->name);
+    }
+
+    /** @return array<string, mixed> */
+    protected function props(): Attribute
+    {
+        return Attribute::get(fn (): array => [
+            'id' => $this->id,
+            'on' => $this->on->toDateString(),
+            'amount' => $this->amount,
+            'name' => $this->name,
+            'merchant' => $this->merchant,
+            'category' => $this->category,
+            'is_pending' => $this->is_pending,
+            'status' => $this->status,
+            'flow_id' => $this->flow_id,
+            'guessed_as' => $this->guessed_as,
+            'guess_reason' => $this->guess_reason,
+            'is_user_choice' => $this->is_user_choice,
+            'is_removed' => $this->removed_at !== null,
+        ]);
+    }
+
+    // Scopes
+
+    /** Unreviewed or approved and still at the bank: what At a Glance counts. */
+    public function scopeOnlyCounted(Builder $query): void
+    {
+        $query->whereNull('removed_at')->whereIn('status', ['unreviewed', 'approved']);
+    }
+
+    /** Charged within the month. */
+    public function scopeOnlyIn(Builder $query, Carbon $month): void
+    {
+        $query->whereBetween('on', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()]);
+    }
+
+    public function scopeInDefaultOrder(Builder $query): void
+    {
+        $query->orderByDesc('on')->orderByDesc('id');
+    }
+
+    // Relationships
+
+    /** @return BelongsTo<PlaidAccount, $this> */
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(PlaidAccount::class, 'plaid_account_id');
+    }
+
+    /** @return BelongsTo<Flow, $this> */
+    public function flow(): BelongsTo
+    {
+        return $this->belongsTo(Flow::class);
+    }
+}

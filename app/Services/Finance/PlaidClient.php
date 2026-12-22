@@ -61,6 +61,32 @@ class PlaidClient
     }
 
     /**
+     * One page of a bank's transaction changes since `$cursor` (from the
+     * start without one): added, modified and removed, the cursor to carry
+     * on from, whether more pages follow, and whether Plaid has its history
+     * ready yet (`transactions_update_status`).
+     *
+     * @return array{added: list<array<string, mixed>>, modified: list<array<string, mixed>>, removed: list<array{transaction_id: string}>, next_cursor: string, has_more: bool, status: string|null}
+     */
+    public function transactionsSync(string $accessToken, ?string $cursor): array
+    {
+        $body = $this->post('/transactions/sync', [
+            'access_token' => $accessToken,
+            'count' => 500,
+            ...($cursor === null ? [] : ['cursor' => $cursor]),
+        ]);
+
+        return [
+            'added' => $body['added'] ?? [],
+            'modified' => $body['modified'] ?? [],
+            'removed' => $body['removed'] ?? [],
+            'next_cursor' => $body['next_cursor'] ?? $cursor ?? '',
+            'has_more' => (bool) ($body['has_more'] ?? false),
+            'status' => $body['transactions_update_status'] ?? null,
+        ];
+    }
+
+    /**
      * Ends the item at Plaid, so it is no longer read or billed.
      */
     public function removeItem(string $accessToken): void

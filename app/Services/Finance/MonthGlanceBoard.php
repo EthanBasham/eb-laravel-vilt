@@ -11,7 +11,6 @@ use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\LoanRecord;
-use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TaxPayment;
@@ -423,7 +422,7 @@ class MonthGlanceBoard
 
         for ($month = $from->copy()->startOfMonth(); $month->lte($to); $month->addMonth()) {
             foreach ($routed as $flow) {
-                $sign = $flow->is_income ? $this->landsShare($flow) : -1.0;
+                $sign = $flow->is_income ? $flow->take_home_share : -1.0;
 
                 foreach ($flow->occurrencesIn($month, $profile->inflation_rate, $profile->retirement_year) as $landing) {
                     $land($month, $landing['on'], $sign * $landing['amount']);
@@ -465,23 +464,6 @@ class MonthGlanceBoard
         }
 
         return $changes;
-    }
-
-    /**
-     * The share of an income that reaches the bank: what its paycheck leaves
-     * after taxes and deductions, or all of it without one.
-     */
-    private function landsShare(Flow $flow): float
-    {
-        if (! $flow->has_paycheck || $flow->paycheckLines->isEmpty() || $flow->annual_amount <= 0) {
-            return 1.0;
-        }
-
-        $withheld = (float) $flow->paycheckLines->whereIn('section', ['deduction', 'tax'])
-            ->each(fn (PaycheckLine $line) => $line->setRelation('flow', $flow))
-            ->sum(fn (PaycheckLine $line): float => $line->annual_amount);
-
-        return max(0.0, 1 - $withheld / $flow->annual_amount);
     }
 
     /**

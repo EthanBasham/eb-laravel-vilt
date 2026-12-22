@@ -80,6 +80,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read float $cashback_percent
  * @property-read ?string $cashback_source
  * @property-read bool $is_income
+ * @property-read float $take_home_share
  * @property-read bool $is_share
  * @property-read bool $is_value_share
  * @property-read bool $has_paycheck
@@ -975,6 +976,25 @@ class Flow extends OwnedModel
     protected function isIncome(): Attribute
     {
         return Attribute::get(fn (): bool => $this->direction === 'income');
+    }
+
+    /**
+     * The share of an income that reaches the bank: what its paycheck leaves
+     * after taxes and deductions, or all of it without one.
+     */
+    protected function takeHomeShare(): Attribute
+    {
+        return Attribute::get(function (): float {
+            if (! $this->has_paycheck || $this->paycheckLines->isEmpty() || $this->annual_amount <= 0) {
+                return 1.0;
+            }
+
+            $withheld = (float) $this->paycheckLines->whereIn('section', ['deduction', 'tax'])
+                ->each(fn (PaycheckLine $line) => $line->setRelation('flow', $this))
+                ->sum(fn (PaycheckLine $line): float => $line->annual_amount);
+
+            return max(0.0, 1 - $withheld / $this->annual_amount);
+        });
     }
 
     /**

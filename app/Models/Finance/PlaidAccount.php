@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Database\Factories\Finance\PlaidAccountFactory;
 
 /**
@@ -137,5 +138,11 @@ class PlaidAccount extends OwnedModel
     public function holding(): BelongsTo
     {
         return $this->belongsTo(Holding::class);
+    }
+
+    /** @return HasMany<BankTransaction, $this> */
+    public function transactions(): HasMany
+    {
+        return $this->hasMany(BankTransaction::class, 'plaid_account_id');
     }
 }

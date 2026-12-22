@@ -1122,4 +1122,46 @@ return [
         'withdrawal_percent' => 4.0,
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Bank transactions: what Plaid's categories are taken to be
+    |--------------------------------------------------------------------------
+    |
+    | TransactionGuesser's last resort for a charge nobody has placed yet:
+    | Plaid's personal finance category, detailed first and then primary,
+    | names the expense categories it could be, and optionally words one of
+    | those expenses' names might hold (Groceries against Eat out, both
+    | `food`). A charge is guessed only when exactly one running expense fits.
+    |
+    | `transfers` are primaries that move money between accounts rather than
+    | spend it — a card payment, a loan payment, a move to savings — guessed
+    | as transfers, never counted as spending.
+    |
+    */
+
+    'plaid_categories' => [
+        'transfers' => ['TRANSFER_IN', 'TRANSFER_OUT', 'LOAN_PAYMENTS', 'LOAN_DISBURSEMENTS', 'BANK_FEES_OVERDRAFT_FEES'],
+        'map' => [
+            'FOOD_AND_DRINK_GROCERIES' => ['categories' => ['food', 'household'], 'words' => ['grocer', 'food']],
+            'FOOD_AND_DRINK' => ['categories' => ['dining', 'food'], 'words' => ['eat', 'dining', 'restaurant', 'take', 'coffee']],
+            'RENT_AND_UTILITIES_RENT' => ['categories' => ['housing']],
+            'RENT_AND_UTILITIES_GAS_AND_ELECTRICITY' => ['categories' => ['utilities'], 'words' => ['electric', 'power', 'gas']],
+            'RENT_AND_UTILITIES_WATER' => ['categories' => ['utilities'], 'words' => ['water']],
+            'RENT_AND_UTILITIES_INTERNET_AND_CABLE' => ['categories' => ['utilities'], 'words' => ['internet', 'cable']],
+            'RENT_AND_UTILITIES_TELEPHONE' => ['categories' => ['utilities'], 'words' => ['phone', 'mobile', 'wireless']],
+            'RENT_AND_UTILITIES' => ['categories' => ['utilities']],
+            'TRANSPORTATION_GAS' => ['categories' => ['travel', 'transport'], 'words' => ['gas', 'fuel']],
+            'TRANSPORTATION' => ['categories' => ['transport', 'travel']],
+            'TRAVEL' => ['categories' => ['travel']],
+            'MEDICAL' => ['categories' => ['healthcare']],
+            'ENTERTAINMENT_TV_AND_MOVIES' => ['categories' => ['subscriptions', 'entertainment']],
+            'ENTERTAINMENT' => ['categories' => ['entertainment']],
+            'PERSONAL_CARE_GYMS_AND_FITNESS_CENTERS' => ['categories' => ['other_expense', 'entertainment'], 'words' => ['climb', 'gym', 'fitness']],
+            'GENERAL_SERVICES_INSURANCE' => ['categories' => ['insurance']],
+            'GENERAL_SERVICES_AUTOMOTIVE' => ['categories' => ['maintenance', 'transport']],
+            'GOVERNMENT_AND_NON_PROFIT_DONATIONS' => ['categories' => ['charity']],
+            'HOME_IMPROVEMENT' => ['categories' => ['maintenance']],
+        ],
+    ],
+
 ];

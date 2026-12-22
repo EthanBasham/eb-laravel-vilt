@@ -12,6 +12,8 @@ beforeEach(function () {
     test()->travelTo('2026-10-15 09:00:00');
     config(['services.plaid.env' => 'sandbox', 'services.plaid.client_id' => 'test-client', 'services.plaid.secret' => 'test-secret']);
     Http::preventStrayRequests();
+    // A refresh syncs transactions too; PlaidTransactionTest covers that.
+    Http::fake(['sandbox.plaid.com/transactions/sync' => Http::response(['added' => [], 'modified' => [], 'removed' => [], 'next_cursor' => 'cursor-1', 'has_more' => false, 'transactions_update_status' => 'HISTORICAL_UPDATE_COMPLETE'])]);
 });
 
 /**
@@ -242,6 +244,6 @@ it('refreshes every connected bank each day but one waiting for its user to sign
 
     $this->artisan('finance:plaid-refresh')->expectsOutput('Refreshed 1, failed 0.')->assertSuccessful();
 
-    Http::assertSentCount(1);
+    Http::assertSentCount(2);
     expect($account->fresh()->current_balance)->toBe(75.0)->and($waiting->fresh()->status)->toBe('login_required');
 });

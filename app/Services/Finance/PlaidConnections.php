@@ -10,15 +10,18 @@ use App\Models\User;
 
 /**
  * The user's banks connected through Plaid: connecting one, refreshing what
- * it holds, and removing it. The only caller of PlaidClient.
+ * it holds, and removing it. With TransactionSync, which it drives, the
+ * only caller of PlaidClient.
  *
  * A refresh stores each account's balance as Plaid last fetched it. It never
  * touches a holding: those balances only fill in the quick balance update,
- * which the user saves (BalanceRecorder::record) as with any other.
+ * which the user saves (BalanceRecorder::record) as with any other. Then it
+ * syncs the bank's transactions; one whose transactions Plaid has not got
+ * ready yet (PRODUCT_NOT_READY, just after connecting) waits for the next.
  */
 class PlaidConnections
 {
-    public function __construct(private PlaidClient $client) {}
+    public function __construct(private PlaidClient $client, private TransactionSync $transactions) {}
 
     /**
      * A token opening Link: to connect a bank, or for an item, to sign in to
@@ -48,8 +51,9 @@ class PlaidConnections
     }
 
     /**
-     * Fetches the item's accounts and balances. An account the bank no
-     * longer lists goes, with its match. Returns whether it worked; when it
+     * Fetches the item's accounts and balances, then its transactions. An
+     * account the bank no longer lists goes, with its match and its
+     * transactions. Returns whether it worked; when it
      * didn't, the item's status says why — a bank that wants the user to
      * sign in again is `login_required`.
      */
@@ -97,6 +101,18 @@ class PlaidConnections
                 'refreshed_at' => $now,
             ]);
         });
+
+        try {
+            $this->transactions->sync($item);
+        } catch (PlaidException $e) {
+            if ($e->errorCode === 'PRODUCT_NOT_READY') {
+                return true;
+            }
+
+            $item->update(['status' => $e->needsLogin() ? 'login_required' : 'error', 'error_code' => $e->errorCode]);
+
+            return false;
+        }
 
         return true;
     }
