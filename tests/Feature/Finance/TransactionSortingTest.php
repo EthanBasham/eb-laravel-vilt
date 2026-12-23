@@ -185,6 +185,18 @@ it('pairs a transfer\'s two sides, each side once and never within one account',
         ->and($rows->firstWhere('id', $second->id)['pair_id'])->toBeNull();
 });
 
+it('counts on the menu only what can be approved now, a transfer between two accounts once', function () {
+    $savings = PlaidAccount::factory()->create(['plaid_item_id' => $this->item->id]);
+    charge('Publix', 80, '2026-12-21', 'FOOD_AND_DRINK__GROCERIES', ['is_pending' => true]);
+    charge('Publix', 60, '2026-12-20', 'FOOD_AND_DRINK__GROCERIES');
+    charge('Deposit', -190, '2026-12-16', 'TRANSFER_IN__DEPOSIT');
+    charge('Transfer', 500, '2026-12-14', 'TRANSFER_OUT__SAVINGS', ['guessed_as' => 'transfer']);
+    charge('Transfer', -500, '2026-12-14', 'TRANSFER_IN__SAVINGS', ['guessed_as' => 'transfer', 'plaid_account_id' => $savings->id]);
+    charge('Gone', 5, '2026-12-14', 'FOOD_AND_DRINK__GROCERIES', ['removed_at' => now()]);
+
+    $this->actingAs($this->user)->get(route('finance.transactions'))->assertInertia(fn (Assert $page) => $page->where('unreviewed_transactions', 3));
+});
+
 it('makes a one-time expense of a charge, on its card, and approves it', function () {
     $card = Holding::factory()->for($this->user)->create(['type' => 'credit_card']);
     $this->account->update(['holding_id' => $card->id]);

@@ -154,6 +154,12 @@ class BankTransaction extends OwnedModel
         $query->whereNull('removed_at')->whereIn('status', ['unreviewed', 'approved']);
     }
 
+    /** Up for review and posted: a pending one can't be approved yet. */
+    public function scopeOnlyReviewable(Builder $query): void
+    {
+        $query->where('status', 'unreviewed')->where('is_pending', false)->whereNull('removed_at');
+    }
+
     /** Counted in the month. */
     public function scopeOnlyIn(Builder $query, Carbon $month): void
     {

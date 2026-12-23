@@ -4,6 +4,7 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
+use App\Models\User;
 
 /**
  * Finds the two sides of one transfer: money out of one of the user's
@@ -24,6 +25,17 @@ class TransferPairs
     public function in(Collection $transactions): array
     {
         return $this->match($transactions->filter(fn (BankTransaction $transaction): bool => $transaction->status === 'unreviewed' && $transaction->guessed_as === 'transfer' && ! $transaction->is_pending));
+    }
+
+    /**
+     * How many rows the user has left to review, whichever tab they are in: a
+     * transfer seen from both accounts is one. Pending ones aren't counted.
+     */
+    public function countToReview(User $user): int
+    {
+        $transactions = BankTransaction::query()->onlyOwnedBy($user)->onlyReviewable()->get(['id', 'plaid_account_id', 'on', 'amount', 'status', 'guessed_as', 'is_pending']);
+
+        return $transactions->count() - count($this->in($transactions));
     }
 
     /**
