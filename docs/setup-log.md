@@ -6460,3 +6460,30 @@ with local user 1's `fin_*` rows.
   Dashboard's Allowed redirect URIs. Without it Plaid refuses every link token from production.
 - Plaid's OAuth guide says the Trial plan needs no registration for banks that sign in this way
   until upgrading to a paid plan.
+
+## 2026-12-22 — A browser for Claude Code, and a local user for it to sign in as
+
+- **Why:** Claude Code could only read code and responses, never see a page. It now drives headless
+  Chromium through the Playwright MCP server.
+- **Nothing in the repo depends on it.** The server is in the owner's Claude Code config for this
+  project (`claude mcp add`, local scope), not `.mcp.json` or `package.json`:
+
+  ```
+  claude mcp add playwright -- npx -y @playwright/mcp@0.0.88 --headless --isolated --browser chromium --output-dir ~/.cache/playwright-mcp-output
+  ```
+
+  - Pinned, because each version expects one exact Chromium build. To upgrade, change the version
+    and run `npx @playwright/mcp@<version> install-browser chrome-for-testing`. That also deletes
+    older builds from `~/.cache/ms-playwright`.
+  - `--output-dir` keeps its snapshots and logs out of the repo.
+- **System packages (apt):** `libnss3`, `libnspr4`, `libasound2t64`; Chromium won't start without them.
+  `fonts-noto-color-emoji` too, or emoji icons show as empty boxes in screenshots.
+- **Local sign-in:** `browser@eb-laravel-vilt.test`, user 8, local database only. Password at
+  `~/secrets/eb-laravel-vilt-local-browser-test-password`. All its data is made up, so real figures
+  stay out of screenshots:
+  - Finance is `SampleFleet`, the same as Settings' sample data. No bank is connected.
+  - WoT is a few tanks, crews, recruits, books and blueprints. The account id is 4294967295, which
+    Wargaming answers `null` for, with no token: a plausible made-up id could be a real player's.
+    So the dashboard's statistics are zeros, and `wot:snapshot` skips it with a warning.
+- Made by a one-off script, not a seeder. Every existing `users`, `fin_*` and `wot_*` row was
+  checked to be unchanged by it.
