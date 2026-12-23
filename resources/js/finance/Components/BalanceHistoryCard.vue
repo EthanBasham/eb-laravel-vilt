@@ -64,13 +64,13 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                     </tr>
                     <template v-if="opened === row.month">
                         <tr v-for="update in row.updates" :key="update.id" class="bg-fin-cream-50 text-xs">
-                            <td class="whitespace-nowrap py-2 pl-11 pr-3 text-fin-charcoal">{{ asDate(update.taken_at, { month: 'short', day: 'numeric' }) }} <span class="text-fin-grey-500">{{ timeOf(update.taken_at) }}</span></td>
+                            <td class="whitespace-nowrap py-2 pl-11 pr-3 text-fin-charcoal">
+                                {{ asDate(update.taken_at, { month: 'short', day: 'numeric' }) }} <span class="text-fin-grey-500">{{ timeOf(update.taken_at) }}</span>
+                                <Link :href="`/finance/fleet/history?month=${row.month}`" class="ml-2 font-medium text-fin-green-700 hover:underline" :aria-label="`Edit the update of ${asDate(update.taken_at)}`">Edit</Link>
+                            </td>
                             <td class="px-3 py-2 text-fin-grey-500">{{ update.is_typed ? 'Entered' : 'Carried over' }}</td>
                             <td class="px-3 py-2 text-right tabular-nums text-fin-charcoal">{{ moneyExact(update.balance) }}</td>
                             <td class="px-5 py-2 text-right tabular-nums" :class="toneOf(update.change)">{{ signed(update.change) }}</td>
-                        </tr>
-                        <tr class="bg-fin-cream-50 text-xs">
-                            <td colspan="4" class="pb-3 pl-11 pr-5 pt-1"><Link :href="`/finance/fleet/history?month=${row.month}`" class="font-medium text-fin-green-700 hover:underline">See or correct every account in {{ row.updates.length === 1 ? 'this update' : 'these updates' }}</Link></td>
                         </tr>
                     </template>
                 </tbody>
