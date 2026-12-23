@@ -14,6 +14,7 @@ import StatTile from '../Components/StatTile.vue';
 import StrategyLibrary from '../Components/StrategyLibrary.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import ThresholdChart from '../Components/ThresholdChart.vue';
+import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
 import { age, bucketLines, useStrategyBoard } from '../composables/useStrategyBoard';
 import { colorOf, money, moneyBrief } from '../lib/format';
 
@@ -28,6 +29,8 @@ import { colorOf, money, moneyBrief } from '../lib/format';
  * to show and which column to look at closely.
  */
 const props = defineProps({
+    // Names of Roth accounts whose contributions are not recorded.
+    unknown_roth: Array,
     profile: Object,
     balances: Object,
     growth_rate: Number,
@@ -336,6 +339,8 @@ const convertsWhen = (strategy) => {
             </EmptyState>
 
             <template v-else>
+                <UnknownRothNotice :accounts="unknown_roth" :runs="report" />
+
                 <StrategyLibrary class="printing:hidden" :strategies="strategies" :kinds="kinds" :outlooks="outlooks" :comparison="comparison" @edit="edit" />
 
                 <p v-if="!report.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
@@ -531,10 +536,10 @@ const convertsWhen = (strategy) => {
 
                 <p class="fin-keep text-xs text-fin-grey-500">
                     A planning model, not tax advice. It uses the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the report's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
-                    IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Money taken from traditional before 59½ pays the 10% penalty. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. Neither part includes state tax. Est. Inheritable is shown both ways, because only the second part depends on what you do: held until death, taxable savings pass with their basis stepped up and their gain is never taxed; drawn on first — a longer life, an emergency — you pay it. Whatever the plan itself sells along the way is already taxed in its year. An inherited traditional balance gets no step-up, so the heir's tax comes off both.
+                    IRMAA is charged from 65 for {{ profile.persons === 1 ? 'one person' : 'two people' }}. Before 59½ money that owes no penalty is used first, whatever the order: what you paid into a Roth, conversions over five years old, and once retired a 457(b) or the 401(k) or 403(b) of a job left at 55 or later. The rest of traditional pays 10%, Roth growth is taxed and pays 10%, and an HSA, kept for medical costs, is touched last before 65 and pays 20%. Est. Leftover Taxes is what is still owed on what is left, in two parts. One is the income tax an heir pays drawing the traditional balance in ten equal parts as a single filer. The other is long-term capital gains tax on the growth in taxable savings, worked on your own filing status and brackets, realised in ten equal parts on top of the income you have in the plan's last year. Neither part includes state tax. Est. Inheritable is shown both ways, because only the second part depends on what you do: held until death, taxable savings pass with their basis stepped up and their gain is never taxed; drawn on first — a longer life, an emergency — you pay it. Whatever the plan itself sells along the way is already taxed in its year. An inherited traditional balance gets no step-up, so the heir's tax comes off both.
                     Taxable savings are taxed as they go: their interest and dividends each year, and the gain on whatever is sold from them, with what you hold today counted as all cost basis.
                     Social Security is taxed by the IRS's provisional-income test each year, so a conversion, an RMD or a withdrawal can make more of it taxable — up to 85 cents for each dollar — and the bracket-filling strategies count that.
-                    It leaves out the net investment income tax, the temporary senior deduction, a survivor moving to single brackets and the Roth five-year rules. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.
+                    It leaves out the net investment income tax, the temporary senior deduction, a survivor moving to single brackets and the age of the Roth itself. Most of those bear on every strategy alike, so the comparison holds up better than any single figure does.
                 </p>
             </template>
         </div>

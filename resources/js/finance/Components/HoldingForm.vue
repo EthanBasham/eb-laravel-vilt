@@ -54,6 +54,8 @@ const form = useForm({
     name: '',
     institution: '',
     balance: 0,
+    // How much of a Roth account was paid in; blank is not known.
+    contributed: null,
     credit_limit: null,
     is_liquid: true,
     annual_rate: 0,
@@ -136,6 +138,7 @@ watch(() => props.open, (open) => {
         form.name = props.holding.has_own_name ? props.holding.name : '';
         form.institution = props.holding.institution ?? '';
         form.balance = props.holding.balance;
+        form.contributed = props.holding.contributed ?? null;
         form.credit_limit = props.holding.credit_limit;
         form.is_liquid = props.holding.is_liquid;
         form.annual_rate = props.holding.annual_rate;
@@ -196,6 +199,9 @@ const totalPayment = computed(() => (Number(form.monthly_contribution) || 0) + (
 // A change to an escrow already recorded leaves what was paid before it alone.
 const escrowChanges = computed(() => (props.holding?.escrow_entries?.length ?? 0) > 0 && Number(form.escrow) !== props.holding.escrow);
 
+// A Roth account's own contributions, kept on it rather than on what is inside it.
+const isRoth = computed(() => form.type === 'retirement' && form.tax_type === 'roth' && !form.parent_id);
+
 const hasLiquidityChoice = computed(() => Boolean(types.value[form.type]?.has_liquidity_choice));
 const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit_limit));
 // A credit card: cashback, statements and autopay.
@@ -222,7 +228,7 @@ const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
     // An emptied escrow is none, not one left as it was.
-    form.transform((data) => ({ ...data, monthly_contribution: isAutopay.value ? 0 : data.monthly_contribution, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
+    form.transform((data) => ({ ...data, monthly_contribution: isAutopay.value ? 0 : data.monthly_contribution, contributed: data.contributed === '' ? null : data.contributed, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
 
     if (props.holding) {
         form.patch(`/finance/fleet/${props.holding.id}`, options);
@@ -312,6 +318,10 @@ const save = () => {
                     <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" :required="!isLiability" :disabled="holding?.set_by_payroll">
                 </Field>
             </div>
+
+            <Field v-if="isRoth" label="Your contributions so far" prefix="$" hint="What you paid in, not what it earned, plus anything converted over five years ago. It can be taken out at any age, so early plans depend on it. Blank is not known." :error="form.errors.contributed">
+                <input v-model.number="form.contributed" type="number" min="0" step="0.01">
+            </Field>
 
             <div v-if="hasEscrow" class="grid gap-4 sm:grid-cols-3">
                 <Field label="Escrow" prefix="$" hint="Property tax and insurance." :error="form.errors.escrow">

@@ -37,7 +37,7 @@ use App\Models\User;
 class ConversionBoard
 {
     /** What the engine says of drawing the accounts down, which this tab does not show. */
-    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet', 'reserve', 'from_reserve'];
+    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet', 'reserve', 'from_reserve', 'early_roth'];
 
     public function __construct(
         private Fleet $fleet,
@@ -56,6 +56,8 @@ class ConversionBoard
         $plans = OperationPlan::namesBy($user, 'conversion_strategy_id');
 
         return [
+            // Roth accounts whose contributions are not known, for early draws.
+            'unknown_roth' => $world['access']['unknown'],
             'profile' => [
                 'age' => $profile->age,
                 'has_birth_date' => $profile->birth_date !== null,

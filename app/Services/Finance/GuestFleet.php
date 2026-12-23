@@ -184,6 +184,7 @@ class GuestFleet
                 'institution' => null,
                 'notes' => null,
                 'balance' => $this->money($row['balance']),
+                'contributed' => $this->money($row['contributed']),
                 'credit_limit' => $this->money($row['credit_limit']),
                 'monthly_contribution' => $this->money($row['monthly_contribution']),
             ]);

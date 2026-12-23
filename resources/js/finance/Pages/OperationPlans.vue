@@ -9,6 +9,7 @@ import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
 import ScenarioGrid from '../Components/ScenarioGrid.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
+import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
 import { age, useStrategyBoard } from '../composables/useStrategyBoard';
 import { chartColors, colorOf, money, moneyBrief, moneyBriefSigned, moneySigned } from '../lib/format';
 
@@ -22,6 +23,8 @@ import { chartColors, colorOf, money, moneyBrief, moneyBriefSigned, moneySigned 
 const props = defineProps({
     profile: Object,
     has_traditional: Boolean,
+    // Names of Roth accounts whose contributions are not recorded.
+    unknown_roth: Array,
     // { count, yearly }: expenses that never rise, whatever prices do.
     flat_expenses: Object,
     max: Number,
@@ -68,14 +71,17 @@ const madeOf = (plan) => [
  * one to want, and marks whichever plans reach it. Tax has none: a plan that
  * earns more pays more of it.
  */
-const figures = [
+const hasPenalties = computed(() => props.plans.some((plan) => plan.summary.penalties > 0));
+
+const figures = computed(() => [
     { key: 'yearly_spending', label: 'To spend, an average retired year', best: 'high', retiredOnly: true },
     { key: 'leanest_year', label: 'To spend, the leanest retired year', best: 'high' },
     { key: 'tax_and_irmaa', label: 'Tax and Medicare surcharges, lifetime' },
+    ...(hasPenalties.value ? [{ key: 'penalties', label: 'Of that, early-withdrawal penalties' }] : []),
     { key: 'net_worth_at_retirement', label: 'Net worth at retirement' },
     { key: 'net_worth_at_end', label: 'Net worth at the end', best: 'high' },
     { key: 'heirs_keep', label: 'What heirs keep', best: 'high', strong: true },
-];
+]);
 
 // Whether every plan retires at the same age. If not, their average retired
 // years are of different years, and the dearer is not the better.
@@ -127,6 +133,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                 As entered, {{ flat_expenses.count === 1 ? 'one expense never rises' : `${flat_expenses.count} expenses never rise` }} ({{ money(flat_expenses.yearly) }} a year), so {{ flat_expenses.count === 1 ? 'it shrinks' : 'they shrink' }} against prices and plans look better than they should.
                 Set {{ flat_expenses.count === 1 ? 'it' : 'any that will rise' }} to follow inflation on <Link href="/finance/cashflow" class="underline">Income &amp; expenses</Link>.
             </p>
+
+            <UnknownRothNotice :accounts="unknown_roth" :runs="plans" />
 
             <EmptyState v-if="!plans.length" title="No plans yet" body="Start with your plan as it stands, then copy it and change one thing: retire earlier, claim later, or run it on a gloomier outlook.">
                 <button type="button" class="fin-btn fin-btn-primary" @click="build"><IconPlus :size="16" /> Build a plan</button>
@@ -225,7 +233,10 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.income) }}</td>
                                         <td class="px-3 py-2 text-right" :class="row.withdrawn ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.withdrawn ? money(row.withdrawn) : '—' }}</td>
                                         <td v-if="converts" class="px-3 py-2 text-right" :class="row.conversion ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.conversion ? money(row.conversion) : '—' }}</td>
-                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.tax + row.irmaa) }}</td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">
+                                            {{ money(row.tax + row.irmaa) }}
+                                            <span v-if="row.penalty" class="block text-[11px] text-fin-red-600">incl. {{ money(row.penalty) }} penalty</span>
+                                        </td>
                                         <td class="px-3 py-2 text-right font-medium text-fin-black">
                                             {{ money(row.spent) }}
                                             <span v-if="row.unmet" class="block text-[11px] text-fin-red-600">{{ money(row.unmet) }} short</span>
@@ -246,7 +257,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                 <p class="text-xs leading-relaxed text-fin-grey-500">
                     Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
-                    <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending. Roth money drawn early for one is taken as free of tax and penalty, which its growth may not be.</template>
+                    <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending.</template>
+                    Before 59½, what you paid into a Roth comes out free and its growth is taxed with a 10% penalty, as traditional money is, but for a 457(b) or the 401(k) or 403(b) of a job you leave at 55 or later. Money that owes a penalty is used only when the rest is gone, and an HSA last of all.
                 </p>
             </template>
         </div>

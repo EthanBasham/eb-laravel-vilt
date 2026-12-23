@@ -63,7 +63,7 @@ function ownerFleet(User $owner): array
 {
     Profile::query()->create(['user_id' => $owner->id, 'ss_monthly_benefit' => 2000]);
 
-    $roth = Holding::factory()->for($owner)->retirement('roth', 'ira')->create(['name' => 'My Roth', 'balance' => 0]);
+    $roth = Holding::factory()->for($owner)->retirement('roth', 'ira')->create(['name' => 'My Roth', 'balance' => 0, 'contributed' => 800]);
     $inside = Holding::factory()->inside($roth)->create(['name' => 'Real Bank brokerage', 'institution' => 'Real Bank', 'notes' => 'Account 1234', 'balance' => 1000, 'monthly_contribution' => 100]);
     Position::query()->create(['holding_id' => $inside->id, 'name' => 'Fidelity 500', 'symbol' => 'FXAIX', 'asset_class' => 'index_fund', 'value' => 400]);
 
@@ -211,6 +211,7 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(RealEstatePlan::query()->onlyOwnedBy($guest)->sole()->outlook_id)->toBe($outlook->id)
+        ->and(Holding::query()->onlyOwnedBy($guest)->where('type', 'retirement')->sole()->contributed)->toEqual(round(800 * config('guest.finance.scale'), 2))
         ->and($scenario = OperationPlan::query()->onlyOwnedBy($guest)->sole()->scenarios->sole())->name->toBe('Scenario 1')
         ->and($scenario->user_id)->toBe($guest->id)
         ->and($scenario->replacesFlow->user_id)->toBe($guest->id)

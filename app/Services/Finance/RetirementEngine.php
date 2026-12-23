@@ -64,9 +64,17 @@ use Closure;
  *    it leaves out is counted as saved. The part of a contribution an
  *    employer pays costs income nothing, and paycheck deductions that reach
  *    no account (premiums, an FSA) are expenses (since 2026-12-23).
- *  - Money taken from traditional before 59½ — a withdrawal, or conversion
- *    tax withheld from the converted money — owes the 10% early-withdrawal
- *    penalty, counted until the year of turning 60.
+ *  - Before 59½, counted until the year of turning 60, what owes a penalty
+ *    is taken only once what does not is gone, whatever the strategy's
+ *    order (since 2026-12-23). Money from traditional, and conversion tax
+ *    withheld from the converted money, owes 10%, but for a 457(b) and the
+ *    plan of a job left at 55 or later. A Roth gives back what was
+ *    paid in, then conversions, each free of the 10% after five years, then
+ *    growth, taxed and penalised. HSA money comes last before 65, taxed and
+ *    at 20%, since spending on medical costs is not told apart; from 65 it
+ *    is taken as spent on them, tax-free. Left out: 72(t) payments, the
+ *    age of the Roth itself, and that a plan is often closed to someone
+ *    still in the job. See earlyAccess() and rothLayers().
  *  - IRMAA is charged from 65 (from the birthday month in that year), per
  *    person (two on a joint return), on the income of two years before
  *    against that year's tiers, which rise with inflation. Income
@@ -98,7 +106,7 @@ use Closure;
  *    and spent or saved back with the rest. What is sold from it realises
  *    its share of gain, taxed that year as a capital gain. Only the gain
  *    still unsold at the end is left, taxed once with the heirs' tax
- *    (`leftover_tax`). The Roth five-year rules are ignored.
+ *    (`leftover_tax`).
  *
  * Every figure returned is in the dollars of the year it belongs to, as the
  * projection it builds on is — so the brackets and IRMAA tiers a year is
@@ -132,6 +140,15 @@ class RetirementEngine
 
     /** The additional tax on an early withdrawal from a traditional account. */
     private const EARLY_PENALTY = 0.10;
+
+    /** The additional tax on HSA money spent on anything but medical costs before 65. */
+    private const HSA_PENALTY = 0.20;
+
+    /** How long money converted to Roth waits before it can be taken early without a penalty. */
+    private const CONVERSION_YEARS = 5;
+
+    /** Leaving a job in the year of turning this or later opens its plan without a penalty. */
+    private const SEPARATION_AGE = 55;
 
     /** No year loses more than this, however unlucky a market. */
     public const WORST_RETURN = -95.0;
@@ -237,7 +254,173 @@ class RetirementEngine
             // Security is taxed. Never indexed: read in each year's dollars.
             'social_security_thresholds' => config("finance.social_security.taxation.{$status}") ?? config('finance.social_security.taxation.single'),
             'persons' => $status === 'married_joint' ? 2 : 1,
+            'access' => $this->earlyAccess($investable, $contributionOf, $profile),
         ];
+    }
+
+    /**
+     * What part of the accounts can be taken before 59½ without a penalty,
+     * and what a year's contributions add to each part.
+     *
+     *  - Roth: what was paid in, once it can be reached. A Roth 401(k)'s is
+     *    counted from retirement, taken to be rolled into an IRA then. Where
+     *    what was paid in is not known, none of it is, and the account is
+     *    named in `unknown`.
+     *  - Traditional, from retirement on: a 457(b), at any age; and, for
+     *    someone who retires in the year of turning 55 or later, the 401(k)
+     *    or 403(b) of the job they leave. That is taken to be the ones being
+     *    paid into or, for someone retired already, all of them.
+     *  - An HSA is neither: it is kept for medical costs until 65.
+     *
+     * @param  Collection<int, Holding>  $accounts  The investable leaves.
+     * @param  Closure(Holding): float  $contributionOf  A month's contribution to one.
+     * @return array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float, yearly: array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float}, unknown: list<string>}
+     */
+    private function earlyAccess(Collection $accounts, Closure $contributionOf, Profile $profile): array
+    {
+        $none = ['roth_basis' => 0.0, 'roth_plan_basis' => 0.0, 'hsa' => 0.0, 'traditional_open' => 0.0];
+        $access = [...$none, 'yearly' => $none, 'unknown' => []];
+        $isRetired = $profile->age >= $profile->retirement_age;
+
+        foreach ($accounts->groupBy(fn (Holding $account): int => $account->parent_id ?? $account->id) as $parts) {
+            $account = $parts->first()->parent ?? $parts->first();
+            $value = (float) $parts->sum->value;
+            $yearly = 12 * (float) $parts->sum($contributionOf);
+            $isWorkPlan = in_array($account->plan_type, ['401k', '403b'], true);
+
+            $part = match (true) {
+                $account->type === 'hsa' => 'hsa',
+                $account->tax_treatment === 'free' => $isWorkPlan || $account->plan_type === '457b' ? 'roth_plan_basis' : 'roth_basis',
+                $account->tax_treatment !== 'deferred' => null,
+                $account->plan_type === '457b' => 'traditional_open',
+                $isWorkPlan && $profile->retirement_age >= self::SEPARATION_AGE && ($isRetired || $yearly > 0) => 'traditional_open',
+                default => null,
+            };
+
+            if ($part === null) {
+                continue;
+            }
+
+            $isRoth = in_array($part, ['roth_basis', 'roth_plan_basis'], true);
+
+            if ($isRoth && $account->contributed === null && $value > 0) {
+                $access['unknown'][] = $account->name;
+            }
+
+            $access[$part] += $isRoth ? min($value, $account->contributed ?? 0.0) : $value;
+            $access['yearly'][$part] += $yearly;
+        }
+
+        return $access;
+    }
+
+    /**
+     * A Roth bucket's money in the order it comes out, with whether each part
+     * is taxed as income and the penalty it owes at this age: what was paid
+     * in, then conversions, oldest first, each clear of its penalty after
+     * five years, then growth. An HSA comes last until 65, when the
+     * bucket is all one and free. Whatever a year's draw takes beyond these
+     * is that year's own conversion.
+     *
+     * @param  array<string, mixed>  $access
+     * @return array<string, array{amount: float, is_taxed: bool, penalty: float, locked: bool}>
+     */
+    private function rothLayers(array $access, float $roth, int $year, int $age): array
+    {
+        if ($age >= self::MEDICARE_AGE) {
+            return ['all' => ['amount' => $roth, 'is_taxed' => false, 'penalty' => 0.0, 'locked' => false]];
+        }
+
+        $hsa = min($roth, $access['hsa']);
+        $left = $roth - $hsa;
+        $layers = [];
+
+        $add = function (string $key, float $amount, bool $isTaxed = false, float $penalty = 0.0, bool $isLocked = false) use (&$layers, &$left): void {
+            $amount = max(0.0, min($left, $amount));
+            $left -= $amount;
+            $layers[$key] = ['amount' => $amount, 'is_taxed' => $isTaxed, 'penalty' => $penalty, 'locked' => $isLocked];
+        };
+
+        if ($age >= self::PENALTY_FREE_AGE) {
+            $add('all', $left);
+        } else {
+            $add('roth_basis', $access['roth_basis']);
+
+            foreach ($access['conversions'] as $converted => $amount) {
+                $add("conversion-{$converted}", $amount, penalty: $converted <= $year - self::CONVERSION_YEARS ? 0.0 : self::EARLY_PENALTY);
+            }
+
+            $add('growth', $left - $access['roth_plan_basis'], isTaxed: true, penalty: self::EARLY_PENALTY);
+            // Still in the job's plan: not taxed, but out of reach until all else is gone.
+            $add('roth_plan_basis', $left, isLocked: true);
+        }
+
+        $layers['hsa'] = ['amount' => $hsa, 'is_taxed' => true, 'penalty' => self::HSA_PENALTY, 'locked' => true];
+
+        return $layers;
+    }
+
+    /**
+     * What taking an amount from a Roth bucket's layers adds to income and
+     * owes in penalties, and what it takes from each.
+     *
+     * @param  array<string, array{amount: float, is_taxed: bool, penalty: float, locked: bool}>  $layers
+     * @return array{taxed: float, penalty: float, used: array<string, float>}
+     */
+    private function fromLayers(float $amount, array $layers): array
+    {
+        $taxed = 0.0;
+        $penalty = 0.0;
+        $used = [];
+
+        foreach ($layers as $key => $layer) {
+            $taken = min($amount, $layer['amount']);
+            $amount -= $taken;
+            $used[$key] = $taken;
+            $taxed += $layer['is_taxed'] ? $taken : 0.0;
+            $penalty += $taken * $layer['penalty'];
+        }
+
+        // Beyond them all: money converted this same year.
+        if (isset($layers['growth'])) {
+            $penalty += $amount * self::EARLY_PENALTY;
+        }
+
+        return ['taxed' => $taxed, 'penalty' => $penalty, 'used' => $used];
+    }
+
+    /**
+     * What can be taken early once a year is done. What was paid in or
+     * converted stays the dollars it was; an HSA and penalty-free
+     * traditional money grow with the bucket each is part of.
+     *
+     * @param  array<string, mixed>  $access
+     * @param  array<string, float>  $used  From fromLayers().
+     * @param  array{year: int, converted: float, from_open: float, traditional: float, contributed: float, growth: array<string, float>, half_growth: array<string, float>}  $moved
+     * @return array<string, mixed>
+     */
+    private function accessAfter(array $access, array $used, array $moved): array
+    {
+        $paidIn = array_map(fn (float $yearly): float => $yearly * $moved['contributed'], $access['yearly']);
+
+        foreach (['roth_basis', 'roth_plan_basis'] as $part) {
+            $access[$part] += $paidIn[$part] - ($used[$part] ?? 0.0);
+        }
+
+        foreach (array_keys($access['conversions']) as $year) {
+            $access['conversions'][$year] -= $used["conversion-{$year}"] ?? 0.0;
+        }
+
+        if ($moved['converted'] > 0) {
+            $access['conversions'][$moved['year']] = $moved['converted'];
+        }
+
+        $access['hsa'] = max(0.0, $access['hsa'] * $moved['growth']['free'] + ($paidIn['hsa'] - ($used['hsa'] ?? 0.0)) * $moved['half_growth']['free']);
+        // A conversion takes what owes a penalty first.
+        $open = min($access['traditional_open'], $moved['traditional']);
+        $access['traditional_open'] = max(0.0, $open * $moved['growth']['deferred'] + ($paidIn['traditional_open'] - $moved['from_open']) * $moved['half_growth']['deferred']);
+
+        return $access;
     }
 
     /**
@@ -300,6 +483,10 @@ class RetirementEngine
         // each year out of the year's money, and spent only when every
         // account is empty.
         $reserve = $world['reserve'] ?? 0.0;
+
+        // What can be taken from the accounts early, kept up as they are
+        // paid into, drawn on and converted.
+        $access = [...$world['access'], 'conversions' => []];
 
         // What was paid into the taxable bucket, as against what it has
         // grown to: the difference is the gain a sale would be taxed on.
@@ -452,6 +639,22 @@ class RetirementEngine
                 ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
             };
 
+            // What can be taken without a penalty: at 59½, everything but an
+            // HSA before 65. Until then see earlyAccess().
+            if ($isRetired) {
+                $access['roth_basis'] += $access['roth_plan_basis'];
+                $access['roth_plan_basis'] = 0.0;
+            }
+
+            $layers = $this->rothLayers($access, $roth, $year, $age);
+            $openRoth = array_sum(array_map(fn (array $layer): float => $layer['penalty'] > 0 || $layer['locked'] ? 0.0 : $layer['amount'], $layers));
+            $lockedHsa = $layers['hsa']['amount'] ?? 0.0;
+            $openTraditional = match (true) {
+                ! $isPenalised => INF,
+                $isRetired => $access['traditional_open'],
+                default => 0.0,
+            };
+
             // The 10% additional tax on money taken out of a traditional
             // account before 59½ — counted from the year of turning 60, to
             // be safe. RMDs and conversions themselves are exempt.
@@ -519,7 +722,14 @@ class RetirementEngine
             $pinnedConversion = isset($pinned['conversion']) ? (float) $pinned['conversion'] * $index : null;
             $pinnedWithheld = isset($pinned['withheld']) ? (float) $pinned['withheld'] * $index : null;
 
-            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $benefit, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome, $target, $topUp): array {
+            $evaluate = function (float $fromTraditional, float $fromTaxable, float $fromRoth, bool $converting) use ($layers, $openTraditional, $pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $benefit, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome, $target, $topUp): array {
+                // What the draws add to ordinary income — all of one from
+                // traditional, and any Roth growth taken early — and the
+                // penalty the two owe.
+                ['taxed' => $rothTaxed, 'penalty' => $rothPenalty] = $this->fromLayers($fromRoth, $layers);
+                $drawn = $fromTraditional + $rothTaxed;
+                $drawPenalty = $penaltyOn(max(0.0, $fromTraditional - $openTraditional)) + $rothPenalty;
+
                 // The gain realised by what is sold from taxable savings.
                 $realised = $fromTaxable * $gainShare;
                 $taxWith = fn (float $extra): float => $taxOnYear($extra, $realised);
@@ -529,7 +739,7 @@ class RetirementEngine
                     // Whatever the window or the kind: as much of what was
                     // asked for as there is.
                     $pinnedConversion !== null => min(max(0.0, $traditional - $fromTraditional), $pinnedConversion),
-                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $fromTraditional, $gains + $realised, $benefit, $world, $index, $irmaaIndex),
+                    default => $this->conversion($strategy, $window, $age, $traditional - $fromTraditional, $ordinary + $rmd + $drawn, $gains + $realised, $benefit, $world, $index, $irmaaIndex),
                 };
 
                 /*
@@ -556,26 +766,26 @@ class RetirementEngine
                  */
                 $capped = in_array($strategy->tax_payment, ['outside', 'savings'], true) && $pinnedConversion === null;
                 $spare = $conversion > 0
-                    ? $cashIncome + $rmd + $fromTraditional - $expenses - $taxWith($rmd + $fromTraditional) - $penaltyOn($fromTraditional) - $irmaa - $saving
+                    ? $cashIncome + $rmd + $fromTraditional - $expenses - $taxWith($rmd + $drawn) - $drawPenalty - $irmaa - $saving
                     : 0.0;
 
                 if ($conversion > 0 && $capped) {
                     $savings = $strategy->tax_payment === 'savings' ? $taxable : 0.0;
-                    $conversion = $this->affordable($conversion, $spare + $savings + ($pinnedWithheld ?? 0.0), fn (float $amount): float => $taxWith($rmd + $fromTraditional + $amount) - $taxWith($rmd + $fromTraditional));
+                    $conversion = $this->affordable($conversion, $spare + $savings + ($pinnedWithheld ?? 0.0), fn (float $amount): float => $taxWith($rmd + $drawn + $amount) - $taxWith($rmd + $drawn));
                 }
 
                 // The tax the conversion adds on top of everything else the
                 // year owes, and the part taken out of the converted money
                 // before it reaches the Roth. The whole conversion is income
                 // either way; withholding only changes where the tax is found.
-                $conversionTax = $conversion > 0 ? $taxWith($rmd + $fromTraditional + $conversion) - $taxWith($rmd + $fromTraditional) : 0.0;
+                $conversionTax = $conversion > 0 ? $taxWith($rmd + $drawn + $conversion) - $taxWith($rmd + $drawn) : 0.0;
                 // No more is withheld by hand than the tax comes to.
                 $withheld = min($conversion, $pinnedWithheld === null ? $this->withheld($strategy, $conversionTax, $index) : min($conversionTax, $pinnedWithheld));
 
                 // Withheld money never reaches the Roth, so before 59½ it is
                 // an early withdrawal like any other.
-                $penalty = $penaltyOn($fromTraditional + $withheld);
-                $tax = $taxWith($rmd + $conversion + $fromTraditional) + $penalty;
+                $penalty = $drawPenalty + $penaltyOn($withheld);
+                $tax = $taxWith($rmd + $conversion + $drawn) + $penalty;
 
                 // What was withheld has already paid that much of the tax.
                 $shortfall = $expenses + $tax + $irmaa + $saving - $cashIncome - $rmd - $withheld;
@@ -588,7 +798,7 @@ class RetirementEngine
                     ? max(0.0, $shortfall)
                     : $topUp + max(0.0, $target - $rmd) + max(0.0, $conversionTax - $withheld - max(0.0, $spare));
 
-                return compact('conversion', 'conversionTax', 'withheld', 'penalty', 'tax', 'shortfall', 'realised', 'wanted');
+                return compact('conversion', 'conversionTax', 'withheld', 'penalty', 'tax', 'shortfall', 'realised', 'wanted', 'rothTaxed');
             };
 
             /*
@@ -599,35 +809,35 @@ class RetirementEngine
              * moving; it converges quickly because each extra dollar withdrawn
              * adds less than a dollar of tax.
              */
-            $settle = function (bool $converting) use ($evaluate, $traditional, $roth, $taxable, $order, $room): array {
-                $draw = ['taxable' => 0.0, 'deferred' => 0.0];
-                $next = fn (array $year): array => $this->allocate($year['wanted'], [
+            $settle = function (bool $converting) use ($evaluate, $traditional, $roth, $taxable, $order, $room, $openTraditional, $openRoth, $lockedHsa): array {
+                $draw = ['taxable' => 0.0, 'deferred' => 0.0, 'free' => 0.0];
+                $next = fn (array $year): array => $this->allocateEarly($year['wanted'], [
                     'taxable' => $taxable,
                     'deferred' => $traditional - $year['conversion'],
                     'free' => $roth + $year['conversion'] - $year['withheld'],
-                ], $order, $room);
+                ], ['deferred' => $openTraditional, 'free' => $openRoth], $lockedHsa, $order, $room);
 
                 for ($pass = 0; $pass < 25; $pass++) {
-                    $found = $next($evaluate($draw['deferred'], $draw['taxable'], $converting));
+                    $found = $next($evaluate($draw['deferred'], $draw['taxable'], $draw['free'], $converting));
 
-                    if (abs($found['deferred'] - $draw['deferred']) < 0.5 && abs($found['taxable'] - $draw['taxable']) < 0.5) {
+                    if (abs($found['deferred'] - $draw['deferred']) < 0.5 && abs($found['taxable'] - $draw['taxable']) < 0.5 && abs($found['free'] - $draw['free']) < 0.5) {
                         break;
                     }
 
                     $draw = $found;
                 }
 
-                $year = $evaluate($draw['deferred'], $draw['taxable'], $converting);
+                $year = $evaluate($draw['deferred'], $draw['taxable'], $draw['free'], $converting);
 
                 return [$draw['deferred'], $year, $next($year)];
             };
 
-            [$fromTraditional, ['conversion' => $conversion, 'conversionTax' => $conversionTax, 'withheld' => $withheld, 'penalty' => $penalty, 'tax' => $tax, 'shortfall' => $shortfall, 'realised' => $realised, 'wanted' => $wanted], $found] = $settle(true);
+            [$fromTraditional, ['conversion' => $conversion, 'conversionTax' => $conversionTax, 'withheld' => $withheld, 'penalty' => $penalty, 'tax' => $tax, 'shortfall' => $shortfall, 'realised' => $realised, 'wanted' => $wanted, 'rothTaxed' => $rothTaxed], $found] = $settle(true);
 
             // The same year had it not converted, for the charts' dashed line:
             // without the conversion there may be less to withdraw, and less
             // savings to sell, too.
-            [$withdrawalWithout, ['realised' => $realisedWithout]] = $conversion > 0 ? $settle(false) : [$fromTraditional, ['realised' => $realised]];
+            [$withdrawalWithout, ['realised' => $realisedWithout, 'rothTaxed' => $rothTaxedWithout]] = $conversion > 0 ? $settle(false) : [$fromTraditional, ['realised' => $realised, 'rothTaxed' => $rothTaxed]];
 
             $fromTaxable = $found['taxable'];
             $fromRoth = min($roth + $conversion - $withheld, max(0.0, $wanted - $fromTaxable - $fromTraditional));
@@ -674,6 +884,16 @@ class RetirementEngine
                 $basis += $contributions['taxable'];
             }
 
+            $access = $this->accessAfter($access, $this->fromLayers($fromRoth, $layers)['used'], [
+                'year' => $year,
+                'converted' => $conversion - $withheld,
+                'from_open' => $isRetired ? min($access['traditional_open'], $fromTraditional) : 0.0,
+                'traditional' => $traditional - $conversion,
+                'contributed' => $isRetired ? 0.0 : $contributionShare,
+                'growth' => $growth,
+                'half_growth' => $halfGrowth,
+            ]);
+
             // The conversion is made at the start of the year, so what
             // reaches the Roth grows the whole year there.
             $traditional = max(0.0, ($traditional - $conversion + $withheld) * $growth['deferred'] + $moved['deferred'] * $halfGrowth['deferred']);
@@ -683,16 +903,16 @@ class RetirementEngine
             $taxable = max(0.0, $taxable * $priceGrowth + $moved['taxable'] * $halfGrowth['taxable']);
 
             // The part of the benefit taxed, with the conversion and without.
-            $benefitTaxed = $taxedBenefit($rmd + $conversion + $fromTraditional, $realised);
-            $benefitTaxedWithout = $taxedBenefit($rmd + $withdrawalWithout, $realisedWithout);
+            $benefitTaxed = $taxedBenefit($rmd + $conversion + $fromTraditional + $rothTaxed, $realised);
+            $benefitTaxedWithout = $taxedBenefit($rmd + $withdrawalWithout + $rothTaxedWithout, $realisedWithout);
 
-            $bracketIncome = $ordinary + $rmd + $conversion + $fromTraditional + $benefitTaxed;
+            $bracketIncome = $ordinary + $rmd + $conversion + $fromTraditional + $rothTaxed + $benefitTaxed;
 
             // The owner's income in the plan's last year, apart from any
             // conversion, in today's dollars: what the gains left in the
             // taxable bucket are taken to be realised on top of.
-            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional + $taxedBenefit($rmd + $fromTraditional, $realised)) / $index, 'gains' => ($gains + $realised) / $index, 'age' => $age];
-            $incomeBefore = $ordinary + $rmd + $withdrawalWithout + $benefitTaxedWithout;
+            $finalIncome = ['ordinary' => ($ordinary + $rmd + $fromTraditional + $rothTaxed + $taxedBenefit($rmd + $fromTraditional + $rothTaxed, $realised)) / $index, 'gains' => ($gains + $realised) / $index, 'age' => $age];
+            $incomeBefore = $ordinary + $rmd + $withdrawalWithout + $rothTaxedWithout + $benefitTaxedWithout;
             $deduction = $federal->deduction($status, $index, $age);
             $magi[$year] = $bracketIncome + $gains + $realised;
 
@@ -730,6 +950,9 @@ class RetirementEngine
                 'from_taxable' => round($fromTaxable / $level),
                 'from_roth' => round($fromRoth / $level),
                 'from_reserve' => round($fromReserve / $level),
+                // Of what was taken from the Roth, the growth or HSA money
+                // taxed as income for being taken early.
+                'early_roth' => round($rothTaxed / $level),
                 'withdrawn' => round(($rmd + $fromTaxable + $fromTraditional + $fromRoth) / $level),
                 'spendable' => round($spendable / $level),
                 'unmet' => $target === null ? round($unmet / $level) : 0.0,
@@ -862,6 +1085,46 @@ class RetirementEngine
                 'short_at_age' => $shortAtAge,
             ],
         ];
+    }
+
+    /**
+     * Where a year's need is drawn from when some of the accounts would owe a
+     * penalty for it: what owes none first, in the strategy's order, then
+     * what does, and an HSA only when nothing else is left. From 65 that is
+     * the strategy's order and no more.
+     *
+     * @param  array{taxable: float, deferred: float, free: float}  $balances
+     * @param  array{deferred: float, free: float}  $open  How much of each owes no penalty.
+     * @param  float  $lockedHsa  How much of the free bucket is an HSA's.
+     * @param  array<string, mixed>  $kind  Its entry in `finance.withdrawal_strategies`.
+     * @param  float  $room  See allocate().
+     * @return array{taxable: float, deferred: float, free: float, unmet: float}
+     */
+    private function allocateEarly(float $need, array $balances, array $open, float $lockedHsa, array $kind, float $room): array
+    {
+        $tiers = [
+            [...$balances, 'deferred' => min($balances['deferred'], $open['deferred']), 'free' => min($balances['free'], $open['free'])],
+            [...$balances, 'free' => max(0.0, $balances['free'] - $lockedHsa)],
+            $balances,
+        ];
+        $draw = ['taxable' => 0.0, 'deferred' => 0.0, 'free' => 0.0, 'unmet' => $need];
+
+        foreach ($tiers as $tier) {
+            $left = array_map(fn (string $bucket): float => $tier[$bucket] - $draw[$bucket], ['taxable' => 'taxable', 'deferred' => 'deferred', 'free' => 'free']);
+            $more = $this->allocate($draw['unmet'], $left, $kind, max(0.0, $room - $draw['deferred']));
+
+            foreach (['taxable', 'deferred', 'free'] as $bucket) {
+                $draw[$bucket] += $more[$bucket];
+            }
+
+            $draw['unmet'] = $more['unmet'];
+
+            if ($draw['unmet'] <= 0) {
+                break;
+            }
+        }
+
+        return $draw;
     }
 
     /**

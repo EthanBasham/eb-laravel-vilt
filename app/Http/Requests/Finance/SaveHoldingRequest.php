@@ -46,6 +46,9 @@ class SaveHoldingRequest extends FinanceRequest
             'name' => [Rule::requiredIf(! $buildsName), 'nullable', 'string', 'max:80'],
             'institution' => ['nullable', 'string', 'max:80'],
             'balance' => ['required', 'numeric', 'min:0', 'max:999999999999'],
+            // How much of a Roth account was paid in rather than earned, kept
+            // only on one. Left out, it stays as it was.
+            'contributed' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:999999999999'],
             // Kept only on a type that has one — see holdingAttributes().
             'credit_limit' => ['nullable', 'numeric', 'min:0', 'max:999999999999'],
             // A credit card's rewards and statements, kept only on a type
@@ -297,6 +300,10 @@ class SaveHoldingRequest extends FinanceRequest
             'side' => config("finance.holding_types.{$validated['type']}.side"),
             'plan_type' => $isRetirement ? $validated['plan_type'] : null,
             'tax_type' => $isRetirement ? $validated['tax_type'] : null,
+            // On the account itself, never on one inside it.
+            'contributed' => $isRetirement && $validated['tax_type'] === 'roth' && ($validated['parent_id'] ?? null) === null
+                ? (array_key_exists('contributed', $validated) ? $validated['contributed'] : $editing?->contributed)
+                : null,
             'annual_rate' => $validated['annual_rate'] ?? 0,
             'monthly_contribution' => $validated['monthly_contribution'] ?? 0,
             'payment_day' => config("finance.holding_types.{$validated['type']}.side") === 'liability' ? ($validated['payment_day'] ?? null) : null,
