@@ -6,7 +6,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BankTransaction;
-use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
@@ -66,6 +65,7 @@ class MonthGlanceBoard
         private CardStatements $statements,
         private BalanceRecorder $recorder,
         private LoanPayments $loanPayments,
+        private BalanceHistoryBoard $history,
     ) {}
 
     /**
@@ -205,10 +205,6 @@ class MonthGlanceBoard
 
         $cash = $leafAccounts->whereIn('id', $selected)->map(fn (Holding $account): array => $this->cashOnHand($user, $account, $month, $leaves, $loans, $profile))->values();
 
-        $updates = BalanceUpdate::query()->onlyOwnedBy($user)->whereBetween('taken_at', [$month, $end])->inDefaultOrder()->with('lines')->get();
-        // The update today's balances came from: correcting it sets them too.
-        $live = $this->recorder->liveUpdate($user);
-
         // A month gone by is updated as it stood at its end, so its form
         // starts from the balances recorded by then rather than today's.
         $asOf = $end->isPast() ? $this->recorder->balancesAsOf($user, $end) : [];
@@ -257,12 +253,7 @@ class MonthGlanceBoard
                 'tax_payment_account_id' => $profile->tax_payment_account_id,
             ],
             // The month's updates, latest last: the latest is the month's net worth.
-            'balance_updates' => $updates->map(fn (BalanceUpdate $update): array => [
-                ...$update->props,
-                'is_used' => $update->is($updates->last()),
-                'is_live' => $update->is($live),
-                'lines' => $update->lines->map(fn (BalanceUpdateLine $line): array => $line->only(['id', 'name', 'side', 'balance', 'is_changed']))->values()->all(),
-            ])->reverse()->values()->all(),
+            'balance_updates' => $this->history->updatesIn($user, $month),
             'balance_sides' => $this->balanceSides($holdings, $asItStood),
             // What Plaid has for this month's form, by holding id.
             'plaid_fills' => $month->isSameMonth(now()) ? $this->plaidFills($user, $holdings) : [],

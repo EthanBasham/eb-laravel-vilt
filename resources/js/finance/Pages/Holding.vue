@@ -2,6 +2,7 @@
 import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { IconArrowLeft, IconHistory, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
+import BalanceHistoryCard from '../Components/BalanceHistoryCard.vue';
 import Card from '../Components/Card.vue';
 import CardPanel from '../Components/CardPanel.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
@@ -26,6 +27,8 @@ const props = defineProps({
     flows: Array,
     // A loan back to its closing, newest first.
     history: Array,
+    // Its balance at each balance update, by month, newest first.
+    balance_history: Array,
     secured_by: Object,
     secured_debts: Array,
     // A credit card's rewards, charges and statements (CardBoard); null otherwise.
@@ -314,6 +317,8 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             <CardPanel v-if="card" :holding="holding" :card="card" @edit-flow="editFlow" />
 
             <LoanHistory v-if="history.length" :history="history" @edit-record="(entry) => recordForm = { open: true, record: entry }" @edit-escrow="editingEscrow = true" />
+
+            <BalanceHistoryCard :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
 
             <div class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>

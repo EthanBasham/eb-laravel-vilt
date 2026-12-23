@@ -1,6 +1,6 @@
 <script setup>
 import { Link, usePage } from '@inertiajs/vue3';
-import { IconPencil, IconPlugConnected, IconPlus } from '@tabler/icons-vue';
+import { IconHistory, IconPencil, IconPlugConnected, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import BankLinkMark from '../Components/BankLinkMark.vue';
 import Card from '../Components/Card.vue';
@@ -176,8 +176,9 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
 
 <template>
     <FinShell title="Fleet" subtitle="Everything you own and owe, each with its balance, rate and what goes in or out a month — the facts every other tool works from. Keep the balances current and the rest stays honest.">
-        <template v-if="!usePage().props.auth.user?.is_guest" #actions>
-            <Link href="/finance/connections" class="fin-btn fin-btn-quiet"><IconPlugConnected :size="16" /> Bank connections</Link>
+        <template #actions>
+            <Link href="/finance/fleet/history" class="fin-btn fin-btn-quiet"><IconHistory :size="16" /> Balance history</Link>
+            <Link v-if="!usePage().props.auth.user?.is_guest" href="/finance/connections" class="fin-btn fin-btn-quiet"><IconPlugConnected :size="16" /> Bank connections</Link>
         </template>
 
         <EmptyState v-if="isEmpty" title="Nothing in the fleet yet" body="Start with whatever is easiest — a savings account is a name, a balance and a rate.">

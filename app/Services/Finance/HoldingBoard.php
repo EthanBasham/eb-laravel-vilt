@@ -15,6 +15,7 @@ class HoldingBoard
     public function __construct(
         private LoanHistory $history,
         private CardBoard $cards,
+        private BalanceHistoryBoard $balances,
     ) {}
 
     /**
@@ -52,6 +53,8 @@ class HoldingBoard
                 ->map(fn (PaycheckLine $line): array => [...$line->props, 'job' => $line->flow->name])->values(),
             // What has changed about a loan, newest first.
             'history' => $holding->is_asset ? [] : $this->history->for($holding),
+            // Its balance at each balance update, by month.
+            'balance_history' => $this->balances->forHolding($holding),
             // A credit card's rewards, charges and statements.
             'card' => $holding->has_rewards ? $this->cards->for($user, $holding) : null,
             'secured_by' => $holding->securedBy?->only(['id', 'name']),

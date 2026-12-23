@@ -63,6 +63,8 @@ Route::get('/', [OverviewController::class, 'index'])->name('overview');
 // The fleet: assets and liabilities, and what sits inside an account.
 Route::get('/fleet', [FleetController::class, 'index'])->name('fleet');
 Route::post('/fleet', [FleetController::class, 'store'])->name('fleet.store');
+// Before the holding's own page, which would take "history" for one.
+Route::get('/fleet/history', [BalanceUpdateController::class, 'index'])->name('balance-updates');
 Route::get('/fleet/{holding}', [FleetController::class, 'show'])->name('fleet.show');
 Route::patch('/fleet/{holding}', [FleetController::class, 'update'])->name('fleet.update');
 Route::delete('/fleet/{holding}', [FleetController::class, 'destroy'])->name('fleet.destroy');

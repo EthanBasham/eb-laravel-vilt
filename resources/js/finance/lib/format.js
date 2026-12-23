@@ -84,16 +84,17 @@ export const rateTextTone = (kind, rate) => {
 export const number = (value) => (missing(value) ? '—' : plain.format(value));
 
 /**
- * A stored date (YYYY-MM-DD), written for the viewer.
+ * A stored date (YYYY-MM-DD), or the day of a moment (an ISO timestamp),
+ * written for the viewer.
  *
- * Parsed as local noon rather than handed to `new Date()` bare: a date-only
+ * A date alone is parsed as local noon rather than handed to `new Date()` bare: a date-only
  * string is read as UTC midnight, which is the previous evening anywhere west
  * of Greenwich, and the page would print the day before the one saved.
  */
 export const asDate = (value, options = { month: 'short', day: 'numeric', year: 'numeric' }) => {
     if (!value) return '—';
 
-    return new Date(`${value}T12:00:00`).toLocaleDateString(undefined, options);
+    return new Date(value.includes('T') ? value : `${value}T12:00:00`).toLocaleDateString(undefined, options);
 };
 
 export const asMonth = (value) => asDate(value, { month: 'short', year: 'numeric' });

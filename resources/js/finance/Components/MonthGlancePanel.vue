@@ -1,10 +1,10 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconChevronDown, IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
+import { IconPencil, IconPlus, IconRefresh, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import ActualInput from './ActualInput.vue';
-import BalanceUpdateCorrection from './BalanceUpdateCorrection.vue';
 import BalanceUpdateForm from './BalanceUpdateForm.vue';
+import BalanceUpdateList from './BalanceUpdateList.vue';
 import Card from './Card.vue';
 import FlowForm from './FlowForm.vue';
 import LineChart from './LineChart.vue';
@@ -139,9 +139,6 @@ const updating = ref(false);
 // Balances can be updated for this month or one gone by, not one to come.
 const isPast = computed(() => !props.is_current && props.month < props.today.slice(0, 7));
 const canUpdateBalances = computed(() => props.is_current || isPast.value);
-const opened = ref(null);
-// The update whose figures are being corrected, in place of its list.
-const correcting = ref(null);
 
 // Only a one-off is removed from here: a recurring flow would go from every
 // month, so that is done on Income & expenses.
@@ -150,14 +147,6 @@ const removeOneOff = (flow) => {
         router.delete(`/finance/flows/${flow.id}`, { preserveScroll: true });
     }
 };
-
-const removeUpdate = (update) => {
-    if (window.confirm(`Remove the balance update of ${asDate(update.taken_at)}? The balances themselves stay as they are.`)) {
-        router.delete(`/finance/glance/balance-updates/${update.id}`, { preserveScroll: true });
-    }
-};
-
-const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 </script>
 
 <template>
@@ -348,34 +337,10 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
             </div>
 
             <Card title="Balance updates" :subtitle="balance_updates.length ? 'The latest is this month\'s net worth; the earlier ones are kept to look back on.' : 'None this month. A quick balance update saves one.'" flush>
-                <ul v-if="balance_updates.length">
-                    <li v-for="update in balance_updates" :key="update.id" class="border-t border-fin-grey-100">
-                        <div class="flex items-center gap-3 px-5 py-2.5 text-sm">
-                            <button type="button" class="fin-icon-btn" :aria-label="`Show the balances of ${asDate(update.taken_at)}`" :aria-expanded="opened === update.id" @click="opened = opened === update.id ? null : update.id">
-                                <IconChevronDown :size="16" class="transition-transform" :class="{ '-rotate-90': opened !== update.id }" />
-                            </button>
-                            <span class="flex-1">
-                                <span class="font-medium text-fin-black">{{ asDate(update.taken_at, { month: 'short', day: 'numeric' }) }}</span>
-                                <span class="ml-1 text-xs text-fin-grey-500">{{ timeOf(update.taken_at) }}</span>
-                                <span v-if="update.is_used" class="ml-2 rounded-full bg-fin-green-100 px-2 py-0.5 text-[11px] text-fin-green-700">In use</span>
-                            </span>
-                            <span class="tabular-nums text-fin-grey-600">{{ money(update.assets) }} − {{ money(update.liabilities) }} =</span>
-                            <span class="w-28 text-right font-semibold tabular-nums text-fin-black">{{ money(update.net_worth) }}</span>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Correct the balance update of ${asDate(update.taken_at)}`" :aria-pressed="correcting === update.id" @click="correcting = correcting === update.id ? null : update.id"><IconPencil :size="16" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove the balance update of ${asDate(update.taken_at)}`" @click="removeUpdate(update)"><IconTrash :size="16" /></button>
-                        </div>
-                        <BalanceUpdateCorrection v-if="correcting === update.id" :key="update.id" :update="update" @close="correcting = null" />
-                        <div v-else-if="opened === update.id" class="grid gap-x-8 gap-y-1 bg-fin-cream-50/60 px-14 py-3 text-xs sm:grid-cols-2">
-                            <p v-for="(line, index) in update.lines" :key="index" class="flex justify-between gap-3">
-                                <span class="flex items-center gap-1.5 text-fin-charcoal">
-                                    {{ line.name }}
-                                    <span v-if="line.is_changed" class="text-fin-green-600" title="Typed in this update">•</span>
-                                </span>
-                                <span class="tabular-nums" :class="line.side === 'liability' ? 'text-fin-red-600' : 'text-fin-grey-600'">{{ line.side === 'liability' ? '−' : '' }}{{ moneyExact(line.balance) }}</span>
-                            </p>
-                        </div>
-                    </li>
-                </ul>
+                <template #actions>
+                    <Link :href="`/finance/fleet/history${balance_updates.length ? `?month=${month}` : ''}`" class="text-xs font-medium text-fin-green-700 hover:underline">All months</Link>
+                </template>
+                <BalanceUpdateList v-if="balance_updates.length" :updates="balance_updates" />
             </Card>
         </div>
 
