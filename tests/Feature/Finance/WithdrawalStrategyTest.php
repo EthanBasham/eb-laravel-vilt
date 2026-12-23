@@ -3,9 +3,12 @@
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\Profile;
+use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
+use App\Services\Finance\SocialSecurityFlows;
 use App\Services\Finance\WithdrawalBoard;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
@@ -245,6 +248,104 @@ it('taxes the gain in what is sold from taxable savings, and what they pay out',
 
     expect($withInterest['savings_income'])->toBeGreaterThan(0)
         ->and($withInterest['tax'])->toBeGreaterThan($first['tax']);
+});
+
+// Trying a retirement age and a claim
+
+/** Someone of 60, planning to 75, paid until they retire, with a benefit to claim. */
+function worker(): User
+{
+    $user = retiree();
+
+    Profile::query()->onlyOwnedBy($user)->update(['birth_date' => '1966-01-15', 'retirement_age' => 67, 'life_expectancy' => 75, 'inflation_rate' => 2, 'ss_monthly_benefit' => 2000]);
+    Flow::factory()->income('salary')->create(['user_id' => $user->id, 'amount' => 5000, 'annual_growth_rate' => 0]);
+
+    return $user;
+}
+
+it('tries a retirement age in the strategy alone, exactly as the profile\'s would run', function () {
+    $user = worker();
+    $asEntered = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+    $early = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'retirement_age' => 62]);
+    $before = withdrawn($user, $asEntered);
+    $tried = withdrawn($user, $early);
+
+    expect(collect($before['rows'])->firstWhere('is_retired', true)['age'])->toBe(67)
+        ->and(collect($tried['rows'])->firstWhere('is_retired', true)['age'])->toBe(62)
+        ->and($tried['rows'][1]['income'])->toBeGreaterThan(0)
+        ->and($tried['rows'][2]['income'])->toBeLessThan($before['rows'][2]['income'])
+        ->and(Profile::for($user)->retirement_age)->toBe(67);
+
+    Profile::query()->onlyOwnedBy($user)->update(['retirement_age' => 62]);
+
+    expect(withdrawn($user, $asEntered)['rows'])->toEqual($tried['rows']);
+});
+
+it('tries a claiming strategy without touching the income entered, exactly as applying it would run', function (bool $hasEarlier, bool $isInBucket) {
+    $user = worker();
+    Profile::query()->onlyOwnedBy($user)->update(['spouse_birth_date' => '1968-06-01', 'spouse_life_expectancy' => 75, 'spouse_ss_monthly_benefit' => 300, 'filing_status' => 'married_joint']);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 4]);
+
+    if ($hasEarlier) {
+        app(SocialSecurityFlows::class)->write($user, SocialSecurityStrategy::factory()->claimingAt(62)->create(['user_id' => $user->id]));
+        $applied = Flow::query()->onlyOwnedBy($user)->where('name', 'Social Security')->sole();
+        // An outlook that cuts the benefit to $6,000 in 2037 still does.
+        OutlookFlow::factory()->create(['outlook_id' => $outlook->id, 'flow_id' => $applied->id, 'overrides' => [2037 => 6000]]);
+
+        if ($isInBucket) {
+            $applied->update(['parent_id' => Flow::factory()->income('bucket')->create(['user_id' => $user->id, 'amount' => 0])->id]);
+        }
+    }
+
+    $late = SocialSecurityStrategy::factory()->claimingAt(70)->create(['user_id' => $user->id, 'spouse_claim_age' => 65]);
+    $asEntered = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id]);
+    $trying = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $late->id]);
+    $records = fn (): array => Flow::query()->onlyOwnedBy($user)->orderBy('id')->get()->toArray();
+    $before = $records();
+
+    $tried = withdrawn($user, $trying);
+
+    expect($records())->toEqual($before)
+        ->and($tried['rows'])->not->toEqual(withdrawn($user, $asEntered)['rows']);
+
+    app(SocialSecurityFlows::class)->write($user, $late);
+
+    expect(withdrawn($user, $asEntered)['rows'])->toEqual($tried['rows']);
+})->with([
+    'none entered yet' => [false, false],
+    'in place of one applied before' => [true, false],
+    'in place of one inside a bucket' => [true, true],
+]);
+
+it('takes away the income a claim that pays nothing would replace', function () {
+    $user = worker();
+    $claiming = SocialSecurityStrategy::factory()->claimingAt(62)->create(['user_id' => $user->id]);
+    app(SocialSecurityFlows::class)->write($user, $claiming);
+    Profile::query()->onlyOwnedBy($user)->update(['ss_monthly_benefit' => 0]);
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'retirement_age' => 62, 'social_security_strategy_id' => $claiming->id]);
+
+    // Only the interest and dividends on savings are left.
+    $row = collect(withdrawn($user, $strategy)['rows'])->firstWhere('age', 70);
+
+    expect($row['income'])->toEqual($row['savings_income']);
+});
+
+it('takes only a retirement age inside the plan, and a claiming strategy of the user\'s own', function () {
+    $user = worker();
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
+    $mine = SocialSecurityStrategy::factory()->create(['user_id' => $user->id]);
+    $save = fn (array $with) => $this->actingAs($user)->patch(route('finance.retirement.withdrawals.update', $strategy), ['name' => 'Early', 'kind' => 'conventional', 'spending_rule' => 'projection', ...$with]);
+
+    $save(['retirement_age' => 75])->assertSessionHasErrors('retirement_age');
+    $save(['social_security_strategy_id' => SocialSecurityStrategy::factory()->create()->id])->assertSessionHasErrors('social_security_strategy_id');
+    $save(['retirement_age' => 62, 'social_security_strategy_id' => $mine->id])->assertSessionHasNoErrors();
+
+    expect($strategy->fresh())->retirement_age->toBe(62)->social_security_strategy_id->toBe($mine->id);
+
+    // Back to the benefit entered when the claiming strategy goes.
+    $mine->delete();
+
+    expect($strategy->fresh()->social_security_strategy_id)->toBeNull();
 });
 
 it('adds, changes, copies and removes a strategy', function () {

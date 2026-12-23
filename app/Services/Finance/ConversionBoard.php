@@ -244,14 +244,15 @@ class ConversionBoard
      * that matter, the three buckets with what each holds, takes in and grows
      * at, and the tax tables — under an outlook, at its inflation and market
      * return and with what it says of single accounts' rates and contributions.
+     * A retirement age given is tried in place of the profile's.
      *
      * Public for WithdrawalBoard, which draws the same buckets down.
      *
      * @return array<string, mixed>
      */
-    public function world(User $user, ?Outlook $outlook = null): array
+    public function world(User $user, ?Outlook $outlook = null, ?int $retirementAge = null): array
     {
-        $profile = Profile::for($user)->under($outlook);
+        $profile = Profile::for($user)->under($outlook, $retirementAge);
         $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
         $rateOf = fn (Holding $holding): float => $settings->get($holding->id)?->annual_rate ?? $holding->expected_rate;
         $contributionOf = fn (Holding $holding): float => $settings->get($holding->id)?->monthly_contribution ?? $holding->monthly_contribution;

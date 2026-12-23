@@ -6600,3 +6600,14 @@ Reverses the 2026-12-09 per-tab rates, as agreed with the user.
   (6% growth on the Roth tab; those columns now run at 8%, their accounts' own rate).
 - Compared before and after on the local data: the user's own strategies are unchanged; their outlook's left over is
   $15,547 lower, all of it the deductions.
+
+## 2026-12-23 — Finance: try a retirement age and a claim inside a strategy (Operation Plans, phase 0 done)
+
+- `Profile::under($outlook, $retirementAge)` and `ConversionBoard::world($user, $outlook, $retirementAge)` take an age
+  to try. `SocialSecurityFlows::claimedUnder($flows, $strategy, $profile)` puts a claiming strategy's incomes among flows
+  already listed, unsaved; `write()` (Apply) builds them from the same `incomes()`. Tests hold trying and applying to the same figures.
+- First use: withdrawal strategies' `retirement_age` and `social_security_strategy_id`, null being as entered.
+  The Roth tab doesn't offer them; plans (phase 1) will set them once for every tool.
+- Limits: an income with an end date typed on it keeps that date whatever the age tried; the profile's monthly benefit isn't
+  recalculated for fewer working years (SocialSecurityProjectorBoard could supply it, phase 5); a spouse's pay still stops
+  at the owner's retirement (phase 6). A Social Security income the user named themself is counted beside the claim, as with Apply.
