@@ -30,8 +30,6 @@ const isOnce = computed(() => props.flow.frequency === 'once');
 // Per paycheck or per year, for the whole page.
 const per = ref('per_paycheck');
 const figure = (figures) => figures[per.value];
-// To the cent on one-time pay, to check against the deposit.
-const tile = (figures) => (isOnce.value ? moneyExact : money)(figure(figures));
 const lineFigure = (line) => (per.value === 'annual' ? line.annual_amount : line.per_paycheck);
 
 const isBeforeTax = (line) => Boolean(props.types[line.type]?.skips_income_tax);
@@ -71,10 +69,10 @@ const basisNote = (line) => (line.basis === 'percent' ? `${line.amount}% of gros
 
         <div class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatTile label="Gross" :value="tile(summary.gross)" :hint="isOnce ? 'Before tax' : per === 'annual' ? `${money(summary.gross.per_paycheck)} a paycheck` : `${money(summary.gross.annual)} a year`" />
-                <StatTile label="Taxes" :value="tile(summary.taxes)" :hint="summary.gross.annual ? `${(summary.taxes.annual / summary.gross.annual * 100).toFixed(1)}% of gross withheld` : ''" />
-                <StatTile feature label="Take-home" :value="tile(summary.take_home)" :hint="isOnce ? 'What reaches the bank' : `${money(summary.take_home.monthly)} a month`" />
-                <StatTile v-if="!isOnce" accent label="Total compensation" :value="money(summary.total_compensation.annual)" :hint="summary.benefits.annual ? `A year, with ${money(summary.benefits.annual)} of benefits` : 'A year. Add benefits to see their worth.'" />
+                <StatTile label="Gross" :value="moneyExact(figure(summary.gross))" :hint="isOnce ? 'Before tax' : per === 'annual' ? `${moneyExact(summary.gross.per_paycheck)} a paycheck` : `${moneyExact(summary.gross.annual)} a year`" />
+                <StatTile label="Taxes" :value="moneyExact(figure(summary.taxes))" :hint="summary.gross.annual ? `${(summary.taxes.annual / summary.gross.annual * 100).toFixed(1)}% of gross withheld` : ''" />
+                <StatTile feature label="Take-home" :value="moneyExact(figure(summary.take_home))" :hint="isOnce ? 'What reaches the bank' : `${moneyExact(summary.take_home.monthly)} a month`" />
+                <StatTile v-if="!isOnce" accent label="Total compensation" :value="moneyExact(summary.total_compensation.annual)" :hint="summary.benefits.annual ? `A year, with ${moneyExact(summary.benefits.annual)} of benefits` : 'A year. Add benefits to see their worth.'" />
             </div>
 
             <div class="grid items-start gap-5 xl:grid-cols-3">
