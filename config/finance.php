@@ -199,6 +199,11 @@ return [
     | `financing` is how a strategy pays for what it buys. `starters` are
     | the strategies offered before any are built.
     |
+    | `equity_sources` are how a strategy borrows against what it owns to
+    | buy, `exchange_triggers` when it sells a rental by a 1031 exchange, and
+    | `exchange_targets` what it exchanges into. `seasoning_months` is how
+    | long after a purchase or a loan a property can be borrowed against.
+    |
     */
 
     'real_estate_strategizer' => [
@@ -219,11 +224,15 @@ return [
             'closing_percent' => 3,
             'mortgage_rate' => 7,
             'term_years' => 30,
+            'refinance_percent' => 2,
+            'second_rate' => 8.5,
+            'second_term_years' => 20,
+            'minimum_dscr' => null,
             'selling_percent' => 6,
             'metric' => 'net_worth',
         ],
         'metrics' => [
-            'net_worth' => ['label' => 'Net worth held', 'hint' => 'Equity in every property plus the cash set aside, kept.'],
+            'net_worth' => ['label' => 'Net worth held', 'hint' => 'Equity in every property plus the cash set aside, less anything you had to add to cover shortfalls (with the interest it would have earned).'],
             'net_worth_sold' => ['label' => 'Net worth if sold', 'hint' => 'What would be left if everything were sold at the end: less selling costs and the tax on the sale.'],
             'after_tax_cash_flow' => ['label' => 'Cash flow', 'hint' => 'What the properties bring in a year after every cost, loan payment and tax effect.'],
         ],
@@ -231,6 +240,21 @@ return [
             'cash' => ['label' => 'Cash', 'description' => 'Save until the whole price, the closing costs and the reserve are in hand.'],
             'mortgage' => ['label' => 'Mortgage', 'description' => 'Buy as soon as the down payment, the closing costs and the reserve are in hand.'],
         ],
+        'equity_sources' => [
+            'none' => ['label' => 'No, only from cash', 'description' => 'Equity stays where it is.'],
+            'refinance' => ['label' => 'Cash-out refinance', 'description' => "One new loan replaces what is owed, at the plan's mortgage rate."],
+            'second' => ['label' => 'Second loan or HELOC', 'description' => "Keeps the current loan and adds one behind it, at the plan's second loan rate."],
+        ],
+        'exchange_triggers' => [
+            'none' => ['label' => 'Never', 'description' => 'Every rental is kept to the end.'],
+            'return' => ['label' => 'When its return is low', 'description' => 'Checked each December: cash flow, principal paid and appreciation over the equity it started the year with, before tax.'],
+            'year' => ['label' => 'In a year I choose', 'description' => 'Every rental held at least a year is exchanged that December.'],
+        ],
+        'exchange_targets' => [
+            'larger' => ['label' => 'One larger property', 'description' => "As much as the proceeds buy, with the same rent and costs per dollar as the plan's property."],
+            'several' => ['label' => "Several of the plan's property", 'description' => 'As many as the proceeds cover the down payments on.'],
+        ],
+        'seasoning_months' => 12,
         'starters' => [
             ['name' => 'Cash only', 'financing' => 'cash', 'down_percent' => null],
             ['name' => '25% down', 'financing' => 'mortgage', 'down_percent' => 25],

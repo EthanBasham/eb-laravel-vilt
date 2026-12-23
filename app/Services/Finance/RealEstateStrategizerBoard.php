@@ -21,7 +21,8 @@ use Carbon\CarbonImmutable;
  * them unless it says otherwise), carried forward as the Real Estate
  * Projector carries one (RentalInputs), and the accounts it draws its
  * opening cash from. A strategy then buys more of the plan's property as
- * its rules allow (RealEstatePortfolio).
+ * its rules allow, and may borrow against what it owns to do it or
+ * exchange a rental for others (RealEstatePortfolio).
  *
  * A blank appreciation follows each owned property's own expected rate,
  * and the real estate type's for what is bought; a blank inflation the
@@ -84,6 +85,13 @@ class RealEstateStrategizerBoard
             'cash_yield' => $plan->cash_yield,
             'reserve_months' => $plan->reserve_months,
             'selling_percent' => $plan->selling_percent,
+            'lending' => [
+                'refinance_percent' => $plan->refinance_percent,
+                'second_rate' => $plan->second_rate,
+                'second_term_months' => $plan->second_term_years * 12,
+                'minimum_dscr' => $plan->minimum_dscr,
+                'seasoning_months' => (int) config('finance.real_estate_strategizer.seasoning_months'),
+            ],
             'property' => [
                 'price' => $plan->price,
                 'rent' => $plan->monthly_rent,
@@ -115,6 +123,14 @@ class RealEstateStrategizerBoard
                     // Fresh rentals for each run: a RentalUnit is carried forward in place.
                     'owned' => $ownedInputs->map(fn (array $owned): array => $this->ownedUnit($owned, $plan->appreciation))->values()->all(),
                     'buy' => ['financing' => $strategy->financing, 'down_percent' => $strategy->down_percent, 'max' => $strategy->max_properties],
+                    'equity' => ['source' => $strategy->equity_source, 'max_ltv' => $strategy->equity_max_ltv],
+                    'exchange' => [
+                        'trigger' => $strategy->exchange_trigger,
+                        'return' => $strategy->exchange_return,
+                        'hold_years' => $strategy->exchange_hold_years,
+                        'year' => $strategy->exchange_year,
+                        'into' => $strategy->exchange_into,
+                    ],
                 ]);
 
                 return [...$strategy->props, ...$result, 'summary' => $this->summary($result)];
@@ -125,6 +141,9 @@ class RealEstateStrategizerBoard
             'defaults' => config('finance.real_estate_strategizer.plan'),
             'metrics' => config('finance.real_estate_strategizer.metrics'),
             'financing' => config('finance.real_estate_strategizer.financing'),
+            'equity_sources' => config('finance.real_estate_strategizer.equity_sources'),
+            'exchange_triggers' => config('finance.real_estate_strategizer.exchange_triggers'),
+            'exchange_targets' => config('finance.real_estate_strategizer.exchange_targets'),
             'max_strategies' => (int) config('finance.real_estate_strategizer.max_strategies'),
             'assumptions' => [
                 'start' => $start->format('Y-m'),
@@ -180,7 +199,7 @@ class RealEstateStrategizerBoard
      * A property already owned, ready to run.
      *
      * @param  array<string, mixed>  $owned  The flotilla and RentalInputs::forFlotilla() for it.
-     * @return array{name: string, unit: RentalUnit, cost_basis: float}
+     * @return array{name: string, unit: RentalUnit, cost_basis: float, cash_invested: float|null, is_rental: bool, held_since: CarbonImmutable|null}
      */
     private function ownedUnit(array $owned, ?float $appreciation): array
     {
@@ -203,6 +222,8 @@ class RealEstateStrategizerBoard
                 ? $flotilla->purchase_price + (float) $flotilla->closing_costs + (float) $flotilla->improvements
                 : $owned['value'],
             'cash_invested' => $flotilla->cash_invested,
+            'is_rental' => $this->inputs->isRental($flotilla),
+            'held_since' => $flotilla->purchased_on === null ? null : CarbonImmutable::instance($flotilla->purchased_on),
         ];
     }
 
@@ -221,10 +242,11 @@ class RealEstateStrategizerBoard
         $events = collect($result['events']);
 
         return [
-            ...collect($last)->only(['doors', 'value', 'debt', 'equity', 'cash', 'net_worth', 'net_worth_sold', 'sale_tax', 'selling_costs', 'contributed_total'])->all(),
+            ...collect($last)->only(['doors', 'value', 'debt', 'equity', 'cash', 'net_worth', 'net_worth_sold', 'sale_tax', 'selling_costs', 'contributed_total', 'covered_total', 'borrowed_total', 'tax_deferred_total'])->all(),
             'after_tax_cash_flow' => round($last['after_tax_cash_flow'] * 12 / max(1, $last['months']), 2),
             'cash_flow' => round($last['cash_flow'] * 12 / max(1, $last['months']), 2),
             'bought' => (int) $years->sum('bought'),
+            'exchanged' => (int) $years->sum('exchanged'),
             'first_purchase' => $events->firstWhere('kind', 'bought')['month'] ?? null,
             'short_on' => $events->firstWhere('kind', 'short')['month'] ?? null,
             'peak_ltv' => $years->max('ltv'),

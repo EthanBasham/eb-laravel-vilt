@@ -11,6 +11,7 @@ use App\Services\Finance\Fleet;
 use App\Services\Finance\GuestFleet;
 use App\Services\Finance\RealEstatePortfolio;
 use App\Services\Finance\RentalInputs;
+use App\Services\Finance\RentalUnit;
 use Carbon\CarbonImmutable;
 
 beforeEach(fn () => test()->travelTo('2026-12-18 09:00:00'));
@@ -36,6 +37,9 @@ function portfolioPlan(array $overrides = []): array
         'selling_percent' => 0,
         'owned' => [],
         'buy' => ['financing' => 'cash', 'down_percent' => null, 'max' => null],
+        'equity' => ['source' => 'none', 'max_ltv' => null],
+        'exchange' => ['trigger' => 'none', 'return' => null, 'hold_years' => null, 'year' => null, 'into' => null],
+        'lending' => ['refinance_percent' => 0, 'second_rate' => 9, 'second_term_months' => 240, 'minimum_dscr' => null, 'seasoning_months' => 12],
         'property' => [
             'price' => 200000, 'rent' => 0, 'property_tax' => 0, 'insurance' => 0, 'hoa' => 0, 'maintenance_percent' => 0,
             'management_percent' => 0, 'vacancy' => 0, 'closing_percent' => 0, 'mortgage_rate' => 6, 'term_months' => 360,
@@ -61,6 +65,46 @@ function portfolioPlan(array $overrides = []): array
 function boughtIn(array $result): array
 {
     return collect($result['events'])->where('kind', 'bought')->pluck('month')->values()->all();
+}
+
+/**
+ * A rental already owned, that brings in nothing and never moves: $300,000,
+ * bought for $100,000, with an interest-free $100,000 owed.
+ *
+ * @param  array<string, mixed>  $overrides  Of the property, or `unit` for the rental's own figures.
+ * @return array<string, mixed>
+ */
+function ownedRental(array $overrides = []): array
+{
+    $unit = [
+        'value' => 300000.0, 'appreciation' => 0.0, 'loans' => [['balance' => 100000.0, 'rate' => 0.0, 'payment' => 0.0]], 'rent' => [], 'vacancy' => 0.0,
+        ...$overrides['unit'] ?? [],
+    ];
+
+    return [
+        'name' => '12 Elm St', 'cost_basis' => 100000.0, 'cash_invested' => null, 'is_rental' => true, 'held_since' => CarbonImmutable::parse('2020-01-01'),
+        ...$overrides,
+        'unit' => new RentalUnit(...$unit),
+    ];
+}
+
+/**
+ * A plan that exchanges what it owns in December 2027, a quarter down, and
+ * buys nothing besides. A sale is taxed at 25% of recapture and 15% of gain.
+ *
+ * @param  array<string, mixed>  $overrides
+ * @return array<string, mixed>
+ */
+function exchangePlan(array $overrides = []): array
+{
+    return portfolioPlan([
+        'owned' => [ownedRental()],
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => 0],
+        'exchange' => ['trigger' => 'year', 'return' => null, 'hold_years' => null, 'year' => 2027, 'into' => 'larger'],
+        'property' => [...portfolioPlan()['property'], 'mortgage_rate' => 0],
+        'sale_tax' => fn (int $year, float $recapture, float $gain, float $freed): float => $recapture * 0.25 + $gain * 0.15 - $freed * 0.2,
+        ...$overrides,
+    ]);
 }
 
 /**
@@ -169,6 +213,190 @@ it('says what selling would leave: selling costs, and tax on the depreciation re
         ->net_worth_sold->toEqual($result['years'][0]['net_worth'] - 6500);
 });
 
+it('counts what the household covers as money put in, and takes it off net worth with its interest', function () {
+    $plan = portfolioPlan([
+        'months' => 12,
+        'cash' => 50000,
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => 1],
+    ]);
+
+    $year = app(RealEstatePortfolio::class)->run($plan)['years'][0];
+    $earning = app(RealEstatePortfolio::class)->run([...$plan, 'cash_yield' => 5])['years'][0];
+
+    // Every dollar goes on the down payment, so all eleven payments of $899.33 are covered.
+    expect($year['cash'])->toEqual(0.0)
+        ->and($year['covered_total'])->toEqualWithDelta(899.33 * 11, 0.1)
+        ->and($year['contributed_total'])->toEqual($year['covered_total'])
+        ->and($year['net_worth'])->toEqualWithDelta($year['equity'] - $year['covered_total'], 0.02)
+        ->and($earning['covered_cost'])->toBeGreaterThan($earning['covered_total']);
+});
+
+it('refinances what it owns for just what the next purchase is short of', function () {
+    $result = app(RealEstatePortfolio::class)->run(portfolioPlan([
+        'cash' => 10000,
+        'owned' => [ownedRental()],
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => 1],
+        'equity' => ['source' => 'refinance', 'max_ltv' => 75],
+        'lending' => [...portfolioPlan()['lending'], 'refinance_percent' => 2],
+    ]));
+
+    // $100,000 to pay off and $40,000 short, out of a loan that costs 2%: $142,857.14.
+    expect(collect($result['events'])->pluck('kind')->take(2)->all())->toBe(['borrowed', 'bought'])
+        ->and(boughtIn($result))->toBe(['2027-01'])
+        ->and($result['years'][0]['loan_costs'])->toEqualWithDelta(2857.14, 0.01)
+        ->and($result['years'][0]['borrowed'])->toEqualWithDelta(42857.14, 0.01);
+});
+
+it('leaves the loan it has alone when it takes a second one', function () {
+    $owned = ownedRental();
+
+    app(RealEstatePortfolio::class)->run(portfolioPlan([
+        'months' => 2,
+        'owned' => [$owned],
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => 1],
+        'equity' => ['source' => 'second', 'max_ltv' => 75],
+    ]));
+
+    // $50,000 at 9% over 20 years, a month of its $449.86 payment made.
+    expect($owned['unit']->loans)->toHaveCount(2)
+        ->and($owned['unit']->loans[0]['balance'])->toEqual(100000.0)
+        ->and($owned['unit']->loans[1]['balance'])->toEqualWithDelta(50000 + 375 - 449.86, 0.01);
+});
+
+it('borrows nothing when it would not complete a purchase', function (array $equity, ?float $minimumDscr) {
+    $result = app(RealEstatePortfolio::class)->run(portfolioPlan([
+        'owned' => [ownedRental()],
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => 1],
+        'equity' => $equity,
+        'lending' => [...portfolioPlan()['lending'], 'minimum_dscr' => $minimumDscr],
+    ]));
+
+    expect(boughtIn($result))->toBe([])
+        ->and($result['years'][1])->borrowed_total->toEqual(0.0)->debt->toEqual(100000.0);
+})->with([
+    'the equity is not used' => [['source' => 'none', 'max_ltv' => null], null],
+    'the limit leaves too little' => [['source' => 'refinance', 'max_ltv' => 40], null],
+    'the rent would not cover the loan' => [['source' => 'refinance', 'max_ltv' => 75], 1.0],
+]);
+
+it('buys nothing a lender would turn down, and says so once', function () {
+    $result = app(RealEstatePortfolio::class)->run(portfolioPlan([
+        'cash' => 100000,
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => null],
+        'lending' => [...portfolioPlan()['lending'], 'minimum_dscr' => 1.2],
+        'property' => [...portfolioPlan()['property'], 'rent' => 1000],
+    ]));
+
+    // $1,000 over a payment of $899.33 is 1.11×.
+    expect(collect($result['events'])->pluck('kind')->all())->toBe(['refused'])
+        ->and($result['events'][0]['detail'])->toContain('1.11×');
+});
+
+it('defers the whole gain when an exchange buys as much as was sold', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan());
+
+    // $200,000 left by the sale is a quarter of $800,000. The $200,000 gain
+    // is deferred, and is still there to be taxed the year after.
+    expect($result['years'][0])
+        ->exchanged->toBe(1)->doors->toBe(1)->value->toEqual(800000.0)->debt->toEqual(600000.0)
+        ->exchange_tax->toEqual(0.0)->tax_deferred->toEqual(30000.0)->sale_tax->toEqual(30000.0)
+        ->and($result['years'][1])->exchanged->toBe(0)->sale_tax->toEqual(30000.0);
+});
+
+it('taxes the part of an exchange that is not replaced, unless cash makes it up', function () {
+    $plan = exchangePlan(['buy' => ['financing' => 'cash', 'down_percent' => null, 'max' => 0]]);
+
+    $short = app(RealEstatePortfolio::class)->run($plan)['years'][0];
+    $madeUp = app(RealEstatePortfolio::class)->run([...$plan, 'cash' => 120000, 'owned' => [ownedRental()]])['years'][0];
+
+    // $200,000 of replacement for the $300,000 sold: $100,000 of boot at 15%.
+    expect($short)->exchange_tax->toEqual(15000.0)->value->toEqual(200000.0)->tax_deferred->toEqual(15000.0)->covered->toEqual(15000.0)
+        ->and($madeUp)->exchange_tax->toEqual(0.0)->value->toEqual(300000.0)->cash->toEqual(20000.0);
+});
+
+it('takes suspended losses off the gain an exchange is taxed on', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'buy' => ['financing' => 'cash', 'down_percent' => null, 'max' => 0],
+        'allowances' => [2027 => 0],
+        'owned' => [ownedRental(['unit' => ['costs' => ['other_costs' => array_fill(0, 12, 500.0)]]])],
+    ]));
+
+    // A $6,000 loss carried, all of it used on the $100,000 taxed.
+    expect($result['years'][0])->exchange_tax->toEqual(13800.0)->suspended_losses->toEqual(0.0);
+});
+
+it('exchanges into several, within twice the value sold, with everything the sale leaves put in', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'exchange' => [...exchangePlan()['exchange'], 'into' => 'several'],
+    ]));
+
+    // Four down payments' worth, but $600,000 is the most three or more can come to.
+    expect($result['years'][0])->doors->toBe(3)->value->toEqual(600000.0)->debt->toEqual(400000.0)->exchange_tax->toEqual(0.0)
+        ->and($result['years'][1]['sale_tax'])->toEqual(30000.0);
+});
+
+it('carries the old depreciation on, and starts a new schedule for what is added', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'owned' => [ownedRental(['cost_basis' => 275000.0, 'unit' => ['depreciation' => ['basis' => 275000.0, 'from' => CarbonImmutable::parse('2026-01-01'), 'years' => 27.5]]])],
+        'property' => [...exchangePlan()['property'], 'land_percent' => 45],
+    ]));
+
+    // $10,000 a year as before, and 55% of the $500,000 added is another
+    // $10,000 a year from January 2028, less half its first month.
+    expect($result['years'][0]['depreciation'])->toEqualWithDelta(10000, 0.01)
+        ->and($result['years'][1]['depreciation'])->toEqualWithDelta(20000 - 10000 / 24, 0.01);
+});
+
+it('exchanges a rental only once its return is low and it has been held long enough', function (float $return, string $heldSince, bool $isRental, int $exchanged) {
+    // $1,000 a month on $200,000 of equity: 6%.
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'exchange' => ['trigger' => 'return', 'return' => $return, 'hold_years' => 5, 'year' => null, 'into' => 'larger'],
+        'owned' => [ownedRental(['is_rental' => $isRental, 'held_since' => CarbonImmutable::parse($heldSince), 'unit' => ['rent' => array_fill(0, 24, 1000.0)]])],
+    ]));
+
+    expect($result['years'][0]['exchanged'])->toBe($exchanged)
+        ->and($result['years'][0]['return_on_equity'])->toEqual(6.0);
+})->with([
+    'under the mark' => [7.0, '2020-01-01', true, 1],
+    'over it' => [5.0, '2020-01-01', true, 0],
+    'not held long enough' => [7.0, '2024-01-01', true, 0],
+    'a home, not a rental' => [7.0, '2020-01-01', false, 0],
+]);
+
+it('counts a gain deferred again by a second exchange once', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'months' => 36,
+        'cash' => 100000,
+        'exchange' => ['trigger' => 'return', 'return' => 1, 'hold_years' => 1, 'year' => null, 'into' => 'larger'],
+    ]));
+
+    expect($result['years'][1])->exchanged->toBe(1)->tax_deferred_total->toEqual(30000.0);
+});
+
+it('takes on no more debt while the household is covering a shortfall', function () {
+    $plan = exchangePlan([
+        'months' => 36,
+        'buy' => ['financing' => 'mortgage', 'down_percent' => 25, 'max' => null],
+        'equity' => ['source' => 'refinance', 'max_ltv' => 75],
+        'exchange' => ['trigger' => 'return', 'return' => 5, 'hold_years' => 1, 'year' => null, 'into' => 'larger'],
+    ]);
+    $losing = ownedRental(['unit' => ['costs' => ['other_costs' => array_fill(0, 36, 100.0)]]]);
+
+    $result = app(RealEstatePortfolio::class)->run([...$plan, 'owned' => [$losing]]);
+
+    expect(collect($result['events'])->pluck('kind')->all())->toBe(['short'])
+        ->and($result['years'][2])->covered_total->toEqual(3600.0)->debt->toEqual(100000.0);
+});
+
+it('says why an exchange can\'t be done', function () {
+    $result = app(RealEstatePortfolio::class)->run(exchangePlan([
+        'owned' => [ownedRental(['unit' => ['loans' => [['balance' => 300000.0, 'rate' => 0.0, 'payment' => 0.0]]]])],
+    ]));
+
+    expect($result['events'])->toHaveCount(1)
+        ->and($result['events'][0])->kind->toBe('blocked')->detail->toBe('Selling it would not pay off what is owed on it.');
+});
+
 // The page
 
 it('runs every strategy from the rentals and accounts in the fleet', function () {
@@ -248,6 +476,43 @@ it('builds, copies and edits strategies, keeping no down payment on a cash one',
 
     expect(RealEstateStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->pluck('name')->all())->toBe(['Levered', 'Cash copy'])
         ->and($strategy->fresh()->description)->toBe('20% down · up to 4 bought');
+});
+
+it('keeps how a strategy uses equity and exchanges, and nothing its choices don\'t use', function () {
+    $user = User::factory()->create();
+    $strategy = RealEstateStrategy::factory()->create(['user_id' => $user->id]);
+    $base = ['name' => 'Grow', 'financing' => 'mortgage', 'down_percent' => 25];
+    $url = route('finance.real-estate.strategies.update', $strategy);
+
+    $this->actingAs($user)->patch($url, [...$base, 'equity_source' => 'refinance', 'exchange_trigger' => 'return'])
+        ->assertSessionHasErrors(['equity_max_ltv', 'exchange_return', 'exchange_hold_years', 'exchange_into']);
+    $this->actingAs($user)->patch($url, [...$base, 'exchange_trigger' => 'year', 'exchange_into' => 'larger', 'exchange_year' => 2020])
+        ->assertSessionHasErrors('exchange_year');
+
+    $everything = ['equity_max_ltv' => 75, 'exchange_return' => 8, 'exchange_hold_years' => 5, 'exchange_year' => 2032, 'exchange_into' => 'several'];
+
+    $this->actingAs($user)->patch($url, [...$base, ...$everything, 'equity_source' => 'second', 'exchange_trigger' => 'year'])->assertSessionHasNoErrors();
+    expect($strategy->fresh())
+        ->equity_max_ltv->toBe(75.0)->exchange_year->toBe(2032)->exchange_into->toBe('several')->exchange_return->toBeNull()->exchange_hold_years->toBeNull()
+        ->description->toBe('25% down · second loans to 75% · 1031 in 2032');
+
+    $this->actingAs($user)->patch($url, [...$base, ...$everything, 'equity_source' => 'none', 'exchange_trigger' => 'none'])->assertSessionHasNoErrors();
+    expect($strategy->fresh())->equity_max_ltv->toBeNull()->exchange_year->toBeNull()->exchange_into->toBeNull();
+});
+
+it('runs a strategy that borrows and exchanges on the fleet\'s own rentals', function () {
+    ['user' => $user, 'flotilla' => $flotilla] = strategizerFleet();
+    $flotilla->update(['purchased_on' => '2020-01-01', 'purchase_price' => 250000]);
+    RealEstatePlan::factory()->create(['user_id' => $user->id, 'starting_cash' => 90000, 'years' => 3, 'price' => 200000, 'reserve_months' => 0]);
+    RealEstateStrategy::factory()->create(['user_id' => $user->id, 'max_properties' => 2, 'equity_source' => 'refinance', 'equity_max_ltv' => 80]);
+    RealEstateStrategy::factory()->create(['user_id' => $user->id, 'max_properties' => 0, 'exchange_trigger' => 'year', 'exchange_year' => 2027, 'exchange_into' => 'larger']);
+
+    $this->actingAs($user)->get(route('finance.real-estate'))
+        ->assertInertia(fn ($page) => $page
+            ->where('strategies.0.summary.bought', 2)
+            ->where('strategies.0.summary.borrowed_total', fn ($borrowed) => $borrowed > 0)
+            ->where('strategies.1.summary.exchanged', 1)
+            ->where('strategies.1.summary.tax_deferred_total', fn ($deferred) => $deferred > 0));
 });
 
 it('holds the comparison to the most strategies at once', function () {

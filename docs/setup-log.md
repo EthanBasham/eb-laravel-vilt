@@ -6487,3 +6487,24 @@ with local user 1's `fin_*` rows.
     So the dashboard's statistics are zeros, and `wot:snapshot` skips it with a warning.
 - Made by a one-off script, not a seeder. Every existing `users`, `fin_*` and `wot_*` row was
   checked to be unchanged by it.
+
+## 2026-12-22 — Real Estate Strategizer phases 2 and 3: using equity, and 1031 exchanges
+
+- User's decisions: offer both a cash-out refinance and a second loan/HELOC; exchange when return on
+  equity falls under a mark, or in a chosen year; exchange into one larger property or several of the
+  plan's. Phase 4 (stress runs) is still to come.
+- **Two fixes first.** Cash that ran out used to go negative for free. The household now covers it: it
+  counts as money put in, and comes off net worth with the interest it would have earned. And the plan
+  can ask for a minimum rent-to-payment ratio (`minimum_dscr`, blank = never asked).
+- **Equity:** borrowed only when it completes a purchase, sized to the gap (its own costs and added
+  reserve included), up to the strategy's loan-to-value, not within 12 months of buying or borrowing
+  against the same property (`seasoning_months`).
+- **1031:** decided in December, rentals only. Everything the sale leaves goes in, cash beyond the
+  reserve fills a gap up to the net sale price, and what still falls short is taxed as boot. Basis and
+  depreciation carry over. Several replacements respect the three-property / 200% rules.
+- **Added after running it on real figures:** no new borrowing, and no return-triggered exchange, for 12
+  months after a covered shortfall. Without it strategies borrowed for ever to bail out losing rentals.
+- Left out, and said on the page: tax deduction of loan costs, the exchange intermediary's fee, rent
+  lost between properties, net investment income tax. Suspended losses from before the run aren't known.
+- Migration `add_equity_and_exchanges_to_fin_real_estate_tables`; no new money columns, so `GuestFleet`
+  needed no change.

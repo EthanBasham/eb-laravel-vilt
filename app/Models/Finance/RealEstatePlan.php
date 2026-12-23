@@ -24,7 +24,8 @@ use Database\Factories\Finance\RealEstatePlanFactory;
 #[Fillable([
     'user_id', 'years', 'flotilla_ids', 'account_ids', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months',
     'price', 'monthly_rent', 'property_tax', 'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate',
-    'closing_percent', 'mortgage_rate', 'term_years', 'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate', 'metric',
+    'closing_percent', 'mortgage_rate', 'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent',
+    'appreciation', 'rent_growth', 'inflation_rate', 'metric',
 ])]
 class RealEstatePlan extends OwnedModel
 {
@@ -37,7 +38,8 @@ class RealEstatePlan extends OwnedModel
     public const FIELDS = [
         'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax',
         'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate',
-        'term_years', 'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate',
+        'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation',
+        'rent_growth', 'inflation_rate',
     ];
 
     /**
@@ -66,6 +68,10 @@ class RealEstatePlan extends OwnedModel
             'closing_percent' => 'float',
             'mortgage_rate' => 'float',
             'term_years' => 'integer',
+            'refinance_percent' => 'float',
+            'second_rate' => 'float',
+            'second_term_years' => 'integer',
+            'minimum_dscr' => 'float',
             'selling_percent' => 'float',
             'appreciation' => 'float',
             'rent_growth' => 'float',

@@ -27,6 +27,7 @@ class RentalUnit
      * @param  array<string, array<int, float>>  $costs  Costs by kind, by month of the run.
      * @param  array<string, float>  $valuePercents  Costs by kind as a share of the value a year.
      * @param  array{basis: float, from: CarbonImmutable, years: float}|null  $depreciation
+     * @param  list<array{basis: float, from: CarbonImmutable, years: float}>  $carriedDepreciation  Schedules taken over from a property exchanged for this one.
      */
     public function __construct(
         public float $value,
@@ -37,6 +38,7 @@ class RentalUnit
         private array $costs = [],
         private array $valuePercents = [],
         public ?array $depreciation = null,
+        public array $carriedDepreciation = [],
     ) {
         $this->monthlyGrowth = (1 + $appreciation / 100) ** (1 / 12);
     }
@@ -45,6 +47,23 @@ class RentalUnit
     public function debt(): float
     {
         return (float) array_sum(array_column($this->loans, 'balance'));
+    }
+
+    /** What its loans still owed on take a month. */
+    public function payments(): float
+    {
+        return (float) array_sum(array_map(fn (array $loan): float => $loan['balance'] > 0 ? $loan['payment'] : 0.0, $this->loans));
+    }
+
+    /**
+     * Every depreciation schedule it is on: its own, and any carried over
+     * by a 1031 exchange.
+     *
+     * @return list<array{basis: float, from: CarbonImmutable, years: float}>
+     */
+    public function depreciationSchedules(): array
+    {
+        return [...array_filter([$this->depreciation]), ...$this->carriedDepreciation];
     }
 
     /**
@@ -111,12 +130,19 @@ class RentalUnit
         ];
     }
 
-    /** What it has been depreciated by, in all, by the end of `$month`. */
+    /**
+     * What it has been depreciated by, in all, by the end of `$month`,
+     * including before an exchange: that is recaptured with the rest.
+     */
     public function depreciatedThrough(CarbonImmutable $month): float
     {
-        $schedule = $this->depreciation;
+        $total = 0.0;
 
-        return $schedule === null ? 0.0 : RentalProjection::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month);
+        foreach ($this->depreciationSchedules() as $schedule) {
+            $total += RentalProjection::depreciatedThrough($schedule['basis'], $schedule['from'], $schedule['years'], $month);
+        }
+
+        return $total;
     }
 
     /**

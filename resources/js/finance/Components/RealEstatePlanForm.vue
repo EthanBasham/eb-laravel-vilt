@@ -28,7 +28,7 @@ const dialog = ref(null);
 const fields = [
     'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax', 'insurance',
     'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate', 'term_years',
-    'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate',
+    'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate',
 ];
 
 const form = useForm({ ...Object.fromEntries(fields.map((field) => [field, null])), flotilla_ids: null, account_ids: [] });
@@ -153,6 +153,18 @@ const save = () => {
                     </Field>
                     <Field label="Term" suffix="years" :error="form.errors.term_years">
                         <input v-model.number="form.term_years" type="number" min="1" max="40" step="1" required>
+                    </Field>
+                    <Field label="Rent must cover" suffix="× payment" hint="Rent less costs, for a lender to agree; often 1.0 to 1.25. Blank: never asked." :error="form.errors.minimum_dscr">
+                        <input v-model.number="form.minimum_dscr" type="number" min="0.1" max="5" step="0.05" placeholder="Not asked">
+                    </Field>
+                    <Field label="Second loan rate" suffix="%" hint="Or a HELOC's, behind the mortgage." :error="form.errors.second_rate">
+                        <input v-model.number="form.second_rate" type="number" min="0" max="25" step="0.125" required>
+                    </Field>
+                    <Field label="Second loan term" suffix="years" :error="form.errors.second_term_years">
+                        <input v-model.number="form.second_term_years" type="number" min="1" max="40" step="1" required>
+                    </Field>
+                    <Field label="Cost to borrow equity" suffix="%" hint="Of a refinance or second loan." :error="form.errors.refinance_percent">
+                        <input v-model.number="form.refinance_percent" type="number" min="0" max="15" step="0.1" required>
                     </Field>
                     <Field label="Selling costs" suffix="%" hint="Of the price, if sold." :error="form.errors.selling_percent">
                         <input v-model.number="form.selling_percent" type="number" min="0" max="15" step="0.5" required>
