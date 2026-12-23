@@ -363,12 +363,9 @@ it('holds a card on autopay flat in the fleet projection, with no interest', fun
     expect($series[120])->toEqual(1000.0);
 });
 
-it('leaves a card on autopay out of the high-rate interest, and at 0% in the debt\'s average rate', function () {
+it('leaves a card on autopay out of the high-rate interest', function () {
     ['user' => $user] = rewardsCard();
 
     $this->actingAs($user)->get(route('finance.overview'))
         ->assertInertia(fn ($page) => $page->where('insights', fn ($insights) => collect($insights)->doesntContain(fn ($insight) => str_contains($insight['title'], 'high-rate interest'))));
-
-    $this->actingAs($user)->get(route('finance.fleet'))
-        ->assertInertia(fn ($page) => $page->where('summary.debt.average_rate', 0));
 });

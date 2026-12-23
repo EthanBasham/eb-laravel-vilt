@@ -14,9 +14,9 @@ use Carbon\CarbonInterface;
 /**
  * The Fleet page: every asset and liability, the properties, and a summary
  * of the balance sheet they make — how it has moved since the last balance
- * update, how long the cash would last, what the debt costs, and how fast net
- * worth is growing a month — and its parts over a few months either side of
- * today.
+ * update, how long the cash would last, what the debt takes of income, and
+ * how fast net worth is growing a month — and its parts over a few months
+ * either side of today.
  */
 class FleetBoard
 {
@@ -40,12 +40,14 @@ class FleetBoard
         $standalone = $holdings->whereNull('flotilla_id');
         $totals = $this->fleet->totals($holdings);
         $breakdown = $this->fleet->netWorthBreakdown($holdings);
+        $cashflow = $this->fleet->cashflow($flows, $holdings);
         $leaves = $this->fleet->leaves($holdings);
+        $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
 
         return [
             'assets' => $standalone->where('side', 'asset')->map->props->values(),
             'liabilities' => $standalone->where('side', 'liability')->map->props->values(),
-            'flotillas' => $this->fleet->flotillas($user, $holdings, $flows)->map->props->values(),
+            'flotillas' => $flotillas->map->props->values(),
             'bank_links' => $this->bankLinks($user, $leaves),
             'totals' => $totals,
             // What the asset and liability tables list, a flotilla's holdings aside.
@@ -55,8 +57,8 @@ class FleetBoard
             'trend' => $this->trend($user, $leaves, $breakdown),
             'summary' => [
                 ...$this->sinceLastUpdate($user, $totals),
-                'runway' => $this->runway($breakdown['liquid'], $this->fleet->cashflow($flows, $holdings)['expenses']),
-                'debt' => $this->debt($leaves->where('side', 'liability')),
+                'runway' => $this->runway($breakdown['liquid'], $cashflow['expenses']),
+                'debt' => $this->debt($leaves->where('side', 'liability'), $cashflow['income'] - (float) $flotillas->sum->vacancy_loss),
                 'momentum' => $this->momentum($leaves, $profile),
             ],
         ];
@@ -122,26 +124,28 @@ class FleetBoard
     }
 
     /**
-     * The debts taken together: their rate weighted by what is owed on each,
-     * and what is paid on them a month, escrow and all. Null with nothing
-     * owed.
+     * The debt-to-income ratio: what is paid on the debts a month, escrow
+     * and all, as a percentage of the month's income before tax, less the
+     * rent its flotillas expect to lose to vacancy. The ratio is null
+     * with no income; the whole of it with nothing owed.
      *
      * @param  Collection<int, Holding>  $debts
-     * @return array{average_rate: float, payments: float}|null
+     * @return array{ratio: ?float, payments: float, income: float}|null
      */
-    private function debt(Collection $debts): ?array
+    private function debt(Collection $debts, float $income): ?array
     {
         $owing = $debts->filter(fn (Holding $debt): bool => $debt->value > 0);
-        $owed = (float) $owing->sum->value;
 
-        if ($owed <= 0) {
+        if ($owing->isEmpty()) {
             return null;
         }
 
+        $payments = (float) $owing->sum->payment;
+
         return [
-            // A card on autopay owes no interest: it counts at 0%.
-            'average_rate' => round($owing->sum(fn (Holding $debt): float => $debt->is_autopaid ? 0.0 : $debt->value * $debt->expected_rate) / $owed, 2),
-            'payments' => round((float) $owing->sum->payment, 2),
+            'ratio' => $income > 0 ? round($payments / $income * 100, 1) : null,
+            'payments' => round($payments, 2),
+            'income' => round($income, 2),
         ];
     }
 

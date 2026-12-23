@@ -136,7 +136,7 @@ it('measures a flotilla\'s yearly return on the equity in it, on its page and th
         ->assertInertia(fn ($page) => $page->where('flotillas.0.return_on_equity', $expected));
 });
 
-it('takes vacancy off the return on equity, and the manager\'s fee with it', function () {
+it('takes vacancy off the return on equity and the income debt is measured against, and the manager\'s fee with it', function () {
     $user = User::factory()->create();
     ['flotilla' => $flotilla] = rental($user);
     $flotilla->update(['vacancy_rate' => 5]);
@@ -148,8 +148,11 @@ it('takes vacancy off the return on equity, and the manager\'s fee with it', fun
             ->where('flotilla.return_on_equity.cash_flow', -2.15)
             ->where('flotilla.return_on_equity.total', 15.46));
 
+    // $1,700 of payments out of $1,710.
     $this->actingAs($user)->get(route('finance.fleet'))
-        ->assertInertia(fn ($page) => $page->where('flotillas.0.return_on_equity.total', 15.46));
+        ->assertInertia(fn ($page) => $page
+            ->where('flotillas.0.return_on_equity.total', 15.46)
+            ->where('summary.debt', ['ratio' => 99.4, 'payments' => 1700, 'income' => 1710]));
 });
 
 it('counts a loan growing under an interest shortfall against the return on equity', function () {

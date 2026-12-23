@@ -224,7 +224,19 @@ it('totals the credit available across the cards with a limit, counting a card o
     $this->actingAs($user)->get(route('finance.fleet'))
         ->assertInertia(fn ($page) => $page
             ->where('credit.available', 5000)
-            ->where('credit.limit', 8000));
+            ->where('credit.limit', 8000)
+            // The card with no limit is left out: 3,500 of 8,000.
+            ->where('credit.used', 3500)
+            ->where('credit.utilization', 43.8));
+});
+
+it('counts a card in credit as using none of its limit', function () {
+    $user = User::factory()->create();
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'balance' => 1000, 'credit_limit' => 6000]);
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'balance' => -200, 'credit_limit' => 4000]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('credit.used', 1000)->where('credit.utilization', 10));
 });
 
 it('reports no credit total when no debt has a limit', function () {
@@ -474,6 +486,7 @@ it('sums up the balance sheet: change since the last update, cash runway, debt a
     Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 1000, 'annual_rate' => 24, 'monthly_contribution' => 100]);
     Holding::factory()->for($user)->liability('mortgage')->create(['balance' => 200000, 'annual_rate' => 6, 'monthly_contribution' => 1500]);
     Flow::factory()->for($user)->create(['amount' => 400]);
+    Flow::factory()->for($user)->income()->create(['amount' => 8000, 'taxation' => null]);
     // The baseline is the last update before this month; one made this month only dates the balances.
     BalanceUpdate::factory()->for($user)->create(['taken_at' => now()->subMonthNoOverflow()->setDay(15), 'assets' => 130000, 'liabilities' => 202000, 'net_worth' => -72000]);
     BalanceUpdate::factory()->for($user)->create(['taken_at' => now()->subMonthsNoOverflow(2), 'assets' => 1, 'liabilities' => 1, 'net_worth' => 0]);
@@ -490,8 +503,8 @@ it('sums up the balance sheet: change since the last update, cash runway, debt a
             ])
             // $400 of expenses plus $1,600 of loan payments.
             ->where('summary.runway', ['liquid' => 12000, 'expenses' => 2000, 'months' => 6])
-            // (1,000 × 24% + 200,000 × 6%) / 201,000.
-            ->where('summary.debt', ['average_rate' => 6.09, 'payments' => 1600])
+            // $1,600 of payments out of $8,000 of income.
+            ->where('summary.debt', ['ratio' => 20, 'payments' => 1600, 'income' => 8000])
             // Principal is each payment less a month's interest: 100 − 20 and 1,500 − 1,000.
             // The brokerage grows at the market's 8%, not its own 3%: 120,000 × (1.08^(1/12) − 1).
             ->where('summary.momentum', [
@@ -513,6 +526,14 @@ it('leaves out what it cannot measure: no updates, no debt, no spending', functi
             ->where('summary.since', null)
             ->where('summary.runway.months', null)
             ->where('summary.debt', null));
+});
+
+it('gives no debt-to-income ratio when no income is recorded', function () {
+    $user = User::factory()->create();
+    Holding::factory()->for($user)->liability('mortgage')->create(['balance' => 200000, 'annual_rate' => 6, 'monthly_contribution' => 1500]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('summary.debt', ['ratio' => null, 'payments' => 1500, 'income' => 0]));
 });
 
 it('charts net worth by part from the last update in each of the past three months, through today, to three months ahead', function () {

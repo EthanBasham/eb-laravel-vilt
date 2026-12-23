@@ -315,12 +315,14 @@ class Fleet
     }
 
     /**
-     * What is left to borrow across every debt with a limit recorded, and the
-     * limits it is out of; null when no debt has one. Kept out of totals(),
-     * which a snapshot is written from column for column.
+     * What is left to borrow across every debt with a limit recorded, the
+     * limits it is out of, what is used of them, and that as a percentage
+     * (null when the limits come to nothing); null when no debt has one. A
+     * card in credit uses nothing, and does not offset another's balance.
+     * Kept out of totals(), which a snapshot is written from column for column.
      *
      * @param  Collection<int, Holding>  $holdings
-     * @return array{available: float, limit: float}|null
+     * @return array{available: float, limit: float, used: float, utilization: ?float}|null
      */
     public function credit(Collection $holdings): ?array
     {
@@ -330,9 +332,14 @@ class Fleet
             return null;
         }
 
+        $limit = (float) $limited->sum('credit_limit');
+        $used = (float) $limited->sum(fn (Holding $debt): float => max(0.0, $debt->value));
+
         return [
             'available' => round((float) $limited->sum->available_credit, 2),
-            'limit' => round((float) $limited->sum('credit_limit'), 2),
+            'limit' => round($limit, 2),
+            'used' => round($used, 2),
+            'utilization' => $limit > 0 ? round($used / $limit * 100, 1) : null,
         ];
     }
 

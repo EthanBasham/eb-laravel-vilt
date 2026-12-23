@@ -28,13 +28,14 @@ const props = defineProps({
     // Net worth by kind of money: retirement, liquid, invested, equity, and
     // the unsecured debt that belongs to none of them.
     breakdown: Object,
-    // Across every debt with a limit recorded, as { available, limit }; null
-    // when none has one.
+    // Across every debt with a limit recorded, as { available, limit, used,
+    // utilization }; null when none has one.
     credit: Object,
     // When balances were last updated; how the totals have moved since the
     // last update before this month (null with none); months of spending
-    // the liquid money covers; the debts' average rate and payments (null
-    // with none owed); and net worth's monthly gain, put in and grown.
+    // the liquid money covers; the debts' payments as a share of income
+    // before tax and after vacancy (null with none owed); and net worth's
+    // monthly gain, put in and grown.
     summary: Object,
     // Net worth and its parts by month: the last balance update in each of
     // the past three months, today, and three months projected.
@@ -243,10 +244,21 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                     </div>
 
                     <div>
-                        <dt class="text-xs font-medium text-fin-grey-500">Debt</dt>
-                        <template v-if="summary.debt">
-                            <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">{{ percent(summary.debt.average_rate) }} <span class="text-sm font-medium text-fin-grey-500">average APR</span></dd>
-                            <dd class="mt-0.5 text-xs text-fin-grey-500">{{ money(summary.debt.payments) }}/mo in payments</dd>
+                        <dt class="text-xs font-medium text-fin-grey-500">Credit risk metrics</dt>
+                        <template v-if="summary.debt || credit">
+                            <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">
+                                {{ percent(summary.debt ? summary.debt.ratio : 0, 1) }} <abbr class="text-sm font-medium text-fin-grey-500 no-underline" title="Debt-to-income: monthly debt payments as a share of income before tax, less rent lost to vacancy">DTI</abbr>
+                                <span class="font-normal text-fin-grey-400">/</span>
+                                {{ percent(credit?.utilization, 1) }} <abbr class="text-sm font-medium text-fin-grey-500 no-underline" title="Credit utilization: what is owed on cards and credit lines as a share of their limits">CUR</abbr>
+                            </dd>
+                            <dd class="mt-0.5 text-xs text-fin-grey-500">
+                                <template v-if="!summary.debt">No debt payments</template>
+                                <template v-else-if="summary.debt.ratio === null">No income recorded</template>
+                                <template v-else>{{ money(summary.debt.payments) }} of {{ money(summary.debt.income) }}/mo</template>
+                                ·
+                                <template v-if="credit">{{ money(credit.used) }} of {{ money(credit.limit) }} credit</template>
+                                <template v-else>no credit limits</template>
+                            </dd>
                         </template>
                         <dd v-else class="mt-1 text-lg font-semibold tracking-tight text-fin-green-600">Debt-free</dd>
                     </div>
