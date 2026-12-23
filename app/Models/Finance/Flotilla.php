@@ -52,6 +52,8 @@ use Database\Factories\Finance\FlotillaFactory;
  * @property-read float $escrow
  * @property-read float $loan_payments
  * @property-read float $cash_flow
+ * @property-read float $vacancy_loss
+ * @property-read array{total: float, appreciation: float, principal: float, cash_flow: float}|null $return_on_equity
  * @property-read ?float $cash_invested
  * @property-read ?float $depreciable_basis
  * @property-read ?Carbon $in_service_on
@@ -259,6 +261,48 @@ class Flotilla extends OwnedModel
         return Attribute::get(fn (): float => $this->monthly_income - $this->monthly_expenses - $this->loan_payments);
     }
 
+    /** The rent it can expect to lose to vacancy a month, at the rate recorded: nothing without one. */
+    protected function vacancyLoss(): Attribute
+    {
+        return Attribute::get(fn (): float => $this->monthly_income * (float) $this->vacancy_rate / 100);
+    }
+
+    /**
+     * What it earns a year on the equity in it, before tax, as percentages of
+     * that equity: its asset's growth, the principal its loans' payments pay
+     * down and its cash flow, all at today's run rate. The cash flow is
+     * after vacancy, unlike `cash_flow`, and a cost that is a share of the
+     * rent falls with it (a manager is paid on rent collected), as
+     * RentalInputs::costs() has it. RealEstatePortfolio measures the
+     * Strategizer's years the same way. The principal is
+     * negative on a loan whose payment does not cover its interest. Null
+     * with no equity to earn on.
+     */
+    protected function returnOnEquity(): Attribute
+    {
+        return Attribute::get(function (): ?array {
+            if ($this->equity <= 0) {
+                return null;
+            }
+
+            $share = fn (float $amount): float => $amount / $this->equity * 100;
+            $appreciation = $share($this->value * (float) $this->asset?->expected_rate / 100);
+            $principal = $share(12 * (float) $this->loans->sum(fn (Holding $loan): float => min($loan->value, $loan->principal_and_interest - $loan->value * $loan->expected_rate / 100 / 12)));
+            $incomes = $this->flows->where('direction', 'income')->pluck('id');
+            $paidOnRent = (float) $this->flows->where('direction', 'expense')
+                ->filter(fn (Flow $flow): bool => $flow->is_share && $incomes->contains($flow->percent_of_id))
+                ->sum->current_monthly_amount;
+            $cashFlow = $share(12 * ($this->cash_flow - $this->vacancy_loss + $paidOnRent * (float) $this->vacancy_rate / 100));
+
+            return [
+                'total' => round($appreciation + $principal + $cashFlow, 2),
+                'appreciation' => round($appreciation, 2),
+                'principal' => round($principal, 2),
+                'cash_flow' => round($cashFlow, 2),
+            ];
+        });
+    }
+
     /**
      * The cash put into it: the down payment, closing costs and improvements.
      * Without a down payment recorded, the price less what its loans first
@@ -371,6 +415,7 @@ class Flotilla extends OwnedModel
             'monthly_net' => round($this->monthly_income - $this->monthly_expenses, 2),
             'loan_payments' => round($this->loan_payments, 2),
             'cash_flow' => round($this->cash_flow, 2),
+            'return_on_equity' => $this->return_on_equity,
             'escrow' => round($this->escrow, 2),
         ]);
     }

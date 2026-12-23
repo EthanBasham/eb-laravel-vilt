@@ -123,6 +123,54 @@ it('shows a flotilla\'s page with its holdings, income and costs', function () {
             ->where('flotilla.cash_yield', -0.31));
 });
 
+it('measures a flotilla\'s yearly return on the equity in it, on its page and the fleet\'s', function () {
+    $user = User::factory()->create();
+    ['flotilla' => $flotilla] = rental($user);
+
+    // On $90,000 of equity: 310,000 × 3.5%; 12 × (1,700 − 220,000 × 7% / 12); 12 × (1,800 − 180 − 1,700).
+    $expected = ['total' => 16.54, 'appreciation' => 12.06, 'principal' => 5.56, 'cash_flow' => -1.07];
+
+    $this->actingAs($user)->get(route('finance.flotillas.show', $flotilla))
+        ->assertInertia(fn ($page) => $page->where('flotilla.return_on_equity', $expected));
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('flotillas.0.return_on_equity', $expected));
+});
+
+it('takes vacancy off the return on equity, and the manager\'s fee with it', function () {
+    $user = User::factory()->create();
+    ['flotilla' => $flotilla] = rental($user);
+    $flotilla->update(['vacancy_rate' => 5]);
+
+    // $90 of the $1,800 rent is lost, and $9 of the fee on it is not paid: 12 × (−80 − 90 + 9) on $90,000.
+    $this->actingAs($user)->get(route('finance.flotillas.show', $flotilla))
+        ->assertInertia(fn ($page) => $page
+            ->where('flotilla.cash_flow', -80)
+            ->where('flotilla.return_on_equity.cash_flow', -2.15)
+            ->where('flotilla.return_on_equity.total', 15.46));
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page->where('flotillas.0.return_on_equity.total', 15.46));
+});
+
+it('counts a loan growing under an interest shortfall against the return on equity', function () {
+    $user = User::factory()->create();
+    ['flotilla' => $flotilla, 'mortgage' => $mortgage] = rental($user);
+    $mortgage->saveDetails(['monthly_contribution' => 0]);
+
+    // A year's interest, 220,000 × 7%, on $90,000 of equity.
+    $this->actingAs($user)->get(route('finance.flotillas.show', $flotilla))
+        ->assertInertia(fn ($page) => $page->where('flotilla.return_on_equity.principal', -17.11));
+});
+
+it('gives no return on equity when nothing is left of it', function () {
+    $user = User::factory()->create();
+    ['flotilla' => $flotilla, 'house' => $house] = rental($user);
+    $house->update(['balance' => 220000]);
+
+    $this->actingAs($user)->get(route('finance.flotillas.show', $flotilla))
+        ->assertInertia(fn ($page) => $page->where('flotilla.return_on_equity', null));
+});
+
 it('will not show, change or remove another user\'s flotilla', function (string $method, string $route) {
     $flotilla = Flotilla::factory()->create();
 

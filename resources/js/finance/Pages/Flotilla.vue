@@ -42,6 +42,19 @@ const editFlow = (flow) => { flowForm.value = { open: true, flow, direction: flo
 const income = computed(() => props.flows.filter((flow) => flow.direction === 'income'));
 const expenses = computed(() => props.flows.filter((flow) => flow.direction === 'expense'));
 
+// What the equity earns a year, and what each part of that comes to.
+const equityReturn = computed(() => {
+    const earned = props.flotilla.return_on_equity;
+
+    if (!earned) {
+        return '';
+    }
+
+    const signed = (value) => `${value < 0 ? '−' : '+'} ${percent(Math.abs(value), 1)}`;
+
+    return `Earning ${percent(earned.total, 1)} a year: ${percent(earned.appreciation, 1)} appreciation ${signed(earned.principal)} principal ${signed(earned.cash_flow)} cash flow${props.flotilla.vacancy_rate ? ' after vacancy' : ''}`;
+});
+
 // How it was bought, as far as it is recorded: the Real Estate Projector reads it.
 const isRealEstate = computed(() => props.flotilla.kind === 'real_estate');
 const purchase = computed(() => [
@@ -81,7 +94,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatTile feature label="Value" :value="money(flotilla.value)" :hint="flotilla.asset ? `Growing ${percent(flotilla.asset.expected_rate)} a year` : 'No property recorded'" />
                 <StatTile label="Owed" :value="money(flotilla.owed)" :hint="flotilla.loans.length ? `${flotilla.loans.length} ${flotilla.loans.length === 1 ? 'loan' : 'loans'} against it` : 'Owned outright'" />
-                <StatTile label="Equity" :value="money(flotilla.equity)" />
+                <StatTile label="Equity" :value="money(flotilla.equity)" :hint="equityReturn" />
                 <StatTile
                     label="Monthly cash flow" :value="moneySigned(flotilla.cash_flow)"
                     :hint="flotilla.cash_yield !== null && (flows.length || flotilla.loans.length) ? `After loan payments · ${percent(flotilla.cash_yield)} cash yield a year` : 'Income less costs and loan payments'"

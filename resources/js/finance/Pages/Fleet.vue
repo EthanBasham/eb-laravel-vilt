@@ -285,6 +285,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                 <th class="px-3 py-2 text-right font-medium">Value</th>
                                 <th class="px-3 py-2 text-right font-medium">Owed</th>
                                 <th class="px-3 py-2 text-right font-medium">Equity</th>
+                                <th class="px-3 py-2 text-right font-medium" title="A year's appreciation, principal paid down and cash flow after vacancy, before tax, as a share of the equity">Return on equity</th>
                                 <th class="px-5 py-2 text-right font-medium">Cash flow / mo</th>
                             </tr>
                         </thead>
@@ -302,6 +303,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                                 <td class="px-3 py-3 text-right text-fin-grey-600">{{ money(flotilla.value) }}</td>
                                 <td class="px-3 py-3 text-right text-fin-grey-600">{{ flotilla.owed ? money(flotilla.owed) : '—' }}</td>
                                 <td class="px-3 py-3 text-right font-medium text-fin-black">{{ money(flotilla.equity) }}</td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ percent(flotilla.return_on_equity?.total, 1) }}</td>
                                 <td class="px-5 py-3 text-right font-medium" :class="flotilla.cash_flow >= 0 ? 'text-fin-green-600' : 'text-fin-red-600'">{{ moneySigned(flotilla.cash_flow) }}</td>
                             </tr>
                         </tbody>
