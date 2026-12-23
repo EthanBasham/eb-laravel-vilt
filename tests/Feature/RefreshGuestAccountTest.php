@@ -19,8 +19,10 @@ use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\SocialSecurityEarning;
+use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
+use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 use App\Models\WotAccount;
 use App\Models\WotBookmark;
@@ -76,6 +78,8 @@ function ownerFleet(User $owner): array
     $strategy = ConversionStrategy::factory()->for($owner)->create(['name' => 'Convert at 60', 'kind' => 'fixed', 'conversion_amount' => 10000, 'overrides' => ['2030' => ['conversion' => 20000, 'withheld' => null]]]);
     ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'outlook_id' => $outlook->id]);
     RealEstatePlan::factory()->create(['user_id' => $owner->id, 'outlook_id' => $outlook->id]);
+    $claim = SocialSecurityStrategy::factory()->create(['user_id' => $owner->id, 'name' => 'Wait for BRI']);
+    WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
 
     LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
 
@@ -203,6 +207,7 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(RealEstatePlan::query()->onlyOwnedBy($guest)->sole()->outlook_id)->toBe($outlook->id)
+        ->and(WithdrawalStrategy::query()->onlyOwnedBy($guest)->sole()->social_security_strategy_id)->toBe(SocialSecurityStrategy::query()->onlyOwnedBy($guest)->sole()->id)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($guest)->first())
         ->conversion_strategy_id->toBe($strategy->id)
         ->outlook_id->toBe($outlook->id)
