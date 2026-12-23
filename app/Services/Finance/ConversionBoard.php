@@ -6,6 +6,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\User;
 
@@ -36,7 +37,7 @@ use App\Models\User;
 class ConversionBoard
 {
     /** What the engine says of drawing the accounts down, which this tab does not show. */
-    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet'];
+    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet', 'reserve', 'from_reserve'];
 
     public function __construct(
         private Fleet $fleet,
@@ -52,6 +53,7 @@ class ConversionBoard
         ['world' => $world, 'worlds' => $worlds, 'entries' => $entries, 'years' => $years] = $this->context($user);
         $profile = $world['profile'];
         $status = $world['status'];
+        $plans = OperationPlan::namesBy($user, 'conversion_strategy_id');
 
         return [
             'profile' => [
@@ -100,6 +102,8 @@ class ConversionBoard
             'strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
                 ->map(fn (ConversionStrategy $strategy): array => [
                     ...$strategy->props,
+                    // The Operation Plans using it, for a removal to name.
+                    'plans' => $plans[$strategy->id] ?? [],
                     // The outlooks it is reported on, null being the
                     // income and expenses as entered.
                     'outlooks' => $entries->where('conversion_strategy_id', $strategy->id)->pluck('outlook_id')->values(),

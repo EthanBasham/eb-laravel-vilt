@@ -296,6 +296,11 @@ class RetirementEngine
 
         ['deferred' => $traditional, 'free' => $roth, 'taxable' => $taxable] = $world['balances'];
 
+        // Cash kept back, if the caller has any: it is raised with prices
+        // each year out of the year's money, and spent only when every
+        // account is empty.
+        $reserve = $world['reserve'] ?? 0.0;
+
         // What was paid into the taxable bucket, as against what it has
         // grown to: the difference is the gain a sale would be taxed on.
         // The opening balance is taken as all basis, since the fleet does
@@ -448,9 +453,12 @@ class RetirementEngine
             // be safe. RMDs and conversions themselves are exempt.
             $penaltyOn = fn (float $amount): float => $isPenalised ? $amount * self::EARLY_PENALTY : 0.0;
 
+            // What keeps the reserve level with prices.
+            $topUp = $reserve * max(0.0, $inflation - 1);
+
             // What a working year's income pays into the accounts, before
             // anything is spare. What an employer adds costs it nothing.
-            $saving = $isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions'];
+            $saving = $topUp + ($isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions']);
 
             // What a retired year is to take from the accounts, RMD
             // included, when the strategy sets it; null takes what the year
@@ -495,7 +503,7 @@ class RetirementEngine
             $pinnedConversion = isset($pinned['conversion']) ? (float) $pinned['conversion'] * $index : null;
             $pinnedWithheld = isset($pinned['withheld']) ? (float) $pinned['withheld'] * $index : null;
 
-            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $benefit, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome, $target): array {
+            $evaluate = function (float $fromTraditional, float $fromTaxable, bool $converting) use ($pinnedConversion, $pinnedWithheld, $strategy, $window, $age, $traditional, $taxable, $ordinary, $rmd, $gains, $gainShare, $benefit, $world, $index, $irmaaIndex, $taxOnYear, $penaltyOn, $saving, $expenses, $irmaa, $cashIncome, $target, $topUp): array {
                 // The gain realised by what is sold from taxable savings.
                 $realised = $fromTaxable * $gainShare;
                 $taxWith = fn (float $extra): float => $taxOnYear($extra, $realised);
@@ -562,7 +570,7 @@ class RetirementEngine
                 // income does not cover it.
                 $wanted = $target === null
                     ? max(0.0, $shortfall)
-                    : max(0.0, $target - $rmd) + max(0.0, $conversionTax - $withheld - max(0.0, $spare));
+                    : $topUp + max(0.0, $target - $rmd) + max(0.0, $conversionTax - $withheld - max(0.0, $spare));
 
                 return compact('conversion', 'conversionTax', 'withheld', 'penalty', 'tax', 'shortfall', 'realised', 'wanted');
             };
@@ -608,6 +616,9 @@ class RetirementEngine
             $fromTaxable = $found['taxable'];
             $fromRoth = min($roth + $conversion - $withheld, max(0.0, $wanted - $fromTaxable - $fromTraditional));
             $unmet = max(0.0, $wanted - $fromTaxable - $fromTraditional - $fromRoth);
+            $fromReserve = min($reserve + $topUp, $unmet);
+            $reserve += $topUp - $fromReserve;
+            $unmet -= $fromReserve;
 
             if ($unmet > 1 && $shortAtAge === null) {
                 $shortAtAge = $age;
@@ -618,7 +629,7 @@ class RetirementEngine
             $saved = $target === null ? max(0.0, -$shortfall) : 0.0;
             $spendable = $target === null
                 ? $expenses - $unmet
-                : $cashIncome + $rmd + $fromTaxable + $fromTraditional + $fromRoth + $withheld - $tax - $irmaa;
+                : $cashIncome + $rmd + $fromTaxable + $fromTraditional + $fromRoth + $fromReserve + $withheld - $tax - $irmaa - $topUp;
 
             // Money taken out takes its share of the basis with it — its
             // share of the balance at mid-year, when it is taken; money
@@ -701,6 +712,7 @@ class RetirementEngine
                 'withdrawal' => round($fromTraditional / $level),
                 'from_taxable' => round($fromTaxable / $level),
                 'from_roth' => round($fromRoth / $level),
+                'from_reserve' => round($fromReserve / $level),
                 'withdrawn' => round(($rmd + $fromTaxable + $fromTraditional + $fromRoth) / $level),
                 'spendable' => round($spendable / $level),
                 'unmet' => $target === null ? round($unmet / $level) : 0.0,
@@ -739,6 +751,8 @@ class RetirementEngine
                 'traditional' => round($traditional / $endLevel),
                 'roth' => round($roth / $endLevel),
                 'taxable' => round($taxable / $endLevel),
+                // The cash kept back, in none of the totals below.
+                'reserve' => round($reserve / $endLevel),
                 'retirement_balance' => round($traditional / $endLevel) + round($roth / $endLevel),
                 'total_balance' => round($traditional / $endLevel) + round($roth / $endLevel) + round($taxable / $endLevel),
                 // The same in today's dollars whatever the rest is in, to be

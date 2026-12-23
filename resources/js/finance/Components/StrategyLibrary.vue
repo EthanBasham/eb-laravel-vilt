@@ -3,6 +3,7 @@ import { router } from '@inertiajs/vue3';
 import { IconCopy, IconPencil, IconReplace, IconReportAnalytics, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import { colorOf, moneyBrief } from '../lib/format';
+import { plansWarning } from '../lib/plans';
 
 /**
  * Every conversion strategy the user has built, in the report or not. They
@@ -149,7 +150,7 @@ const duplicate = (strategy) => router.post(`/finance/retirement/strategies/${st
 const remove = (strategy) => {
     const columns = strategy.outlooks.length;
 
-    if (window.confirm(`Remove ${strategy.label}?${columns ? ` It leaves the report too, where it is ${columns === 1 ? 'one column' : `${columns} columns`}.` : ''}`)) {
+    if (window.confirm(`Remove ${strategy.label}?${columns ? ` It leaves the report too, where it is ${columns === 1 ? 'one column' : `${columns} columns`}.` : ''}${plansWarning(strategy.plans)}`)) {
         router.delete(`/finance/retirement/strategies/${strategy.id}`, { preserveScroll: true });
     }
 };

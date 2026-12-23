@@ -1,0 +1,115 @@
+<script setup>
+import { useForm } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+import Field from './Field.vue';
+import FinDialog from './FinDialog.vue';
+
+/**
+ * Build or edit one Operation Plan: an outlook, a retirement age and a
+ * strategy of each kind. Everything but the name may be left as entered.
+ *
+ * Roth conversions are offered only to someone with traditional money to
+ * convert, or to a plan that already has a strategy for them.
+ */
+const props = defineProps({
+    open: { type: Boolean, default: false },
+    plan: { type: Object, default: null },
+    profile: { type: Object, required: true },
+    outlooks: { type: Array, required: true },
+    socialSecurityStrategies: { type: Array, required: true },
+    withdrawalStrategies: { type: Array, required: true },
+    conversionStrategies: { type: Array, required: true },
+    hasTraditional: { type: Boolean, required: true },
+});
+
+const emit = defineEmits(['close']);
+
+const dialog = ref(null);
+
+const blank = {
+    name: '',
+    outlook_id: null,
+    retirement_age: null,
+    social_security_strategy_id: null,
+    withdrawal_strategy_id: null,
+    conversion_strategy_id: null,
+};
+
+const form = useForm({ ...blank });
+
+// An emptied number field is '', which is this form's way of saying "blank".
+form.transform((data) => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === '' ? null : value])));
+
+watch(() => props.open, (open) => {
+    if (!open) return;
+
+    form.clearErrors();
+
+    Object.keys(blank).forEach((key) => {
+        form[key] = props.plan ? props.plan[key] : blank[key];
+    });
+}, { immediate: true });
+
+const showsConversions = computed(() => props.hasTraditional || Boolean(props.plan?.conversion_strategy_id));
+
+const claimingHint = computed(() => {
+    if (!props.socialSecurityStrategies.length) return 'Build claiming strategies on the Social Security tab to use one here.';
+    if (!props.profile.has_benefit) return 'Enter a monthly benefit on the Social Security tab first: without one, a claim pays nothing.';
+
+    return 'As entered is the Social Security on Income & expenses, if any.';
+});
+
+const save = () => {
+    const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
+
+    if (props.plan) {
+        form.patch(`/finance/plans/${props.plan.id}`, options);
+    } else {
+        form.post('/finance/plans', options);
+    }
+};
+</script>
+
+<template>
+    <FinDialog ref="dialog" :open="open" :title="plan ? `Edit ${plan.name}` : 'Build a plan'" wide @close="emit('close')">
+        <form class="flex flex-col gap-5" @submit.prevent="save">
+            <div class="grid items-start gap-4 sm:grid-cols-2">
+                <Field label="Name" :error="form.errors.name">
+                    <input v-model="form.name" type="text" required maxlength="80" placeholder="Retire at 58">
+                </Field>
+                <Field label="Outlook" hint="How incomes, prices and markets go." :error="form.errors.outlook_id">
+                    <select v-model="form.outlook_id">
+                        <option :value="null">As entered</option>
+                        <option v-for="outlook in outlooks" :key="outlook.id" :value="outlook.id">{{ outlook.name }}</option>
+                    </select>
+                </Field>
+                <Field label="Retire at" hint="Pay with no end date stops that year. Your Social Security benefit is not recalculated for fewer working years." :error="form.errors.retirement_age">
+                    <input v-model.number="form.retirement_age" type="number" min="30" :max="Math.min(90, profile.life_expectancy - 1)" step="1" :placeholder="`${profile.retirement_age}, as entered`">
+                </Field>
+                <Field label="Claim Social Security" :hint="claimingHint" :error="form.errors.social_security_strategy_id">
+                    <select v-model="form.social_security_strategy_id">
+                        <option :value="null">As entered</option>
+                        <option v-for="strategy in socialSecurityStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
+                    </select>
+                </Field>
+                <Field label="Withdrawals" hint="The order accounts are spent in, and how much. The outlook, age and claim are this plan's, not the strategy's." :error="form.errors.withdrawal_strategy_id">
+                    <select v-model="form.withdrawal_strategy_id">
+                        <option :value="null">What each year needs, savings first</option>
+                        <option v-for="strategy in withdrawalStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
+                    </select>
+                </Field>
+                <Field v-if="showsConversions" label="Roth conversions" hint="Optional." :error="form.errors.conversion_strategy_id">
+                    <select v-model="form.conversion_strategy_id">
+                        <option :value="null">None</option>
+                        <option v-for="strategy in conversionStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
+                    </select>
+                </Field>
+            </div>
+
+            <div class="mt-1 flex justify-end gap-2">
+                <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
+                <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ plan ? 'Save changes' : 'Add plan' }}</button>
+            </div>
+        </form>
+    </FinDialog>
+</template>

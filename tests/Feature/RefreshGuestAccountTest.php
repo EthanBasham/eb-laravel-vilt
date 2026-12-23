@@ -12,6 +12,7 @@ use App\Models\Finance\IncomeDeferral;
 use App\Models\Finance\IncomeShift;
 use App\Models\Finance\LoanRecord;
 use App\Models\Finance\MonteCarloRun;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\PaycheckLine;
@@ -79,7 +80,8 @@ function ownerFleet(User $owner): array
     ConversionReportEntry::factory()->create(['conversion_strategy_id' => $strategy->id, 'outlook_id' => $outlook->id]);
     RealEstatePlan::factory()->create(['user_id' => $owner->id, 'outlook_id' => $outlook->id]);
     $claim = SocialSecurityStrategy::factory()->create(['user_id' => $owner->id, 'name' => 'Wait for BRI']);
-    WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
+    $withdrawal = WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
+    OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id]);
 
     LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
 
@@ -207,6 +209,13 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(RealEstatePlan::query()->onlyOwnedBy($guest)->sole()->outlook_id)->toBe($outlook->id)
+        ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->only(['name', 'outlook_id', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id']))->toBe([
+            'name' => 'Plan 1',
+            'outlook_id' => $outlook->id,
+            'social_security_strategy_id' => SocialSecurityStrategy::query()->onlyOwnedBy($guest)->sole()->id,
+            'withdrawal_strategy_id' => WithdrawalStrategy::query()->onlyOwnedBy($guest)->sole()->id,
+            'conversion_strategy_id' => $strategy->id,
+        ])
         ->and(WithdrawalStrategy::query()->onlyOwnedBy($guest)->sole()->social_security_strategy_id)->toBe(SocialSecurityStrategy::query()->onlyOwnedBy($guest)->sole()->id)
         ->and(ConversionReportEntry::query()->onlyOwnedBy($guest)->first())
         ->conversion_strategy_id->toBe($strategy->id)

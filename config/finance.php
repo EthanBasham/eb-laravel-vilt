@@ -927,6 +927,9 @@ return [
      */
     'conversion_comparison' => ['default' => 6, 'max' => 12],
 
+    // How many Operation Plans a user keeps: every one kept is run and compared.
+    'operation_plans' => ['max' => 6],
+
     /*
      * Where the tax on a conversion is paid from. `outside` is the year's own
      * surplus — income less expenses, other tax and IRMAA — and caps the

@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\Armada;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\OutlookHolding;
@@ -79,18 +80,21 @@ class OutlookBoard
         $itemIds = $this->fleet->flowLeaves($flows)->pluck('id')->all();
 
         $outlooks = Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['outlookFlows', 'outlookHoldings'])->get();
+        $plans = OperationPlan::namesBy($user, 'outlook_id');
 
         return [
             'horizon' => $this->horizon($profile),
             'has_flows' => $flows->isNotEmpty(),
             'baseline' => ['summary' => $this->summary($baseline), 'totals' => $baseline],
-            'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $holdings, $profile, $baselineNet, $flowIds, $itemIds): array {
+            'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $holdings, $profile, $baselineNet, $flowIds, $itemIds, $plans): array {
                 $assumed = $profile->under($outlook);
                 $totals = $this->totals($this->plan($flows, $holdings, $outlook, $assumed), $assumed);
                 $summary = $this->summary($totals);
 
                 return [
                     ...$outlook->props,
+                    // The Operation Plans using it, for a removal to name.
+                    'plans' => $plans[$outlook->id] ?? [],
                     'adjusted_count' => $outlook->outlookFlows->whereIn('flow_id', [...$flowIds, ...$itemIds])->unique('flow_id')->count(),
                     'summary' => $summary,
                     'net_vs_baseline' => round($summary['net'] - $baselineNet, 2),

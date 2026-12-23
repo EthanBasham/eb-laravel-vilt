@@ -34,12 +34,12 @@ function engineRetiree(float $monthlyExpenses = 2000): User
 /**
  * @return array{assumptions: array<string, mixed>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
  */
-function engineRun(User $user, ?ConversionStrategy $conversions = null, ?WithdrawalStrategy $withdrawals = null): array
+function engineRun(User $user, ?ConversionStrategy $conversions = null, ?WithdrawalStrategy $withdrawals = null, float $reserve = 0): array
 {
     $engine = app(RetirementEngine::class);
     $outlooks = app(OutlookBoard::class);
     $fleet = app(Fleet::class);
-    $world = $engine->world($user);
+    $world = [...$engine->world($user), 'reserve' => $reserve];
     $years = $outlooks->yearly($outlooks->plan($fleet->flows($user), $fleet->holdings($user), null, $world['profile']), socialSecurityWhole: true);
 
     return $engine->run($world, $years, $conversions, $withdrawals);
@@ -99,3 +99,35 @@ it('finds a conversion\'s tax on top of a set withdrawal, leaving as much to spe
     // 30,550 fills the 10% bracket: $1,240 of tax.
     expect(engineRun($user, $converting, $fixed)['rows'][0])->toMatchArray(['conversion' => 30550.0, 'tax' => 1240.0, 'spendable' => 24000.0, 'from_taxable' => 25240.0]);
 });
+
+/**
+ * $700,000 in accounts, $20,000 kept back, $80,000 a year going out and
+ * prices rising 5%: the accounts are empty in the plan, and only then is the
+ * reserve touched.
+ */
+it('keeps the reserve level with prices, and spends it only once every account is empty', function (string $rule) {
+    $user = engineRetiree(6000);
+    Profile::query()->onlyOwnedBy($user)->update(['inflation_rate' => 5]);
+
+    $rows = engineRun($user, withdrawals: WithdrawalStrategy::factory()->make(['spending_rule' => $rule, 'spending_amount' => 80000]), reserve: 20000)['rows'];
+
+    expect($rows[0]['reserve'])->toEqual(21000);
+
+    $held = 720000;
+    $spentFromIt = 0;
+
+    foreach ($rows as $row) {
+        $left = $row['total_balance'] + $row['reserve'];
+
+        expect($held - $left)->toEqualWithDelta($row['spendable'] + $row['tax_and_irmaa'] - $row['income'], 4, "at {$row['age']}");
+
+        if ($row['from_reserve'] > 1) {
+            $spentFromIt += $row['from_reserve'];
+            expect($row['total_balance'])->toEqualWithDelta(0, 1);
+        }
+
+        $held = $left;
+    }
+
+    expect($spentFromIt)->toBeGreaterThan(20000)->and($held)->toEqual(0);
+})->with(['projection', 'fixed']);

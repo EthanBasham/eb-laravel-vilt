@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Holding;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Profile;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\User;
@@ -55,10 +56,13 @@ class SocialSecurityBoard
         $other = $this->otherIncome($user, $profile);
         $growthRate = $this->growthRate($user);
         $config = config('finance.social_security');
+        $plans = OperationPlan::namesBy($user, 'social_security_strategy_id');
 
         $strategies = SocialSecurityStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
             ->map(fn (SocialSecurityStrategy $strategy): array => [
                 ...$strategy->props,
+                // The Operation Plans using it, for a removal to name.
+                'plans' => $plans[$strategy->id] ?? [],
                 ...$this->simulate($strategy, $profile, $people, $other, $growthRate),
             ])->values();
 

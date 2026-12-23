@@ -12,6 +12,7 @@ import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import { age, useStrategyBoard } from '../composables/useStrategyBoard';
 import { asMonth, colorOf, money, moneyBrief, moneyExact } from '../lib/format';
+import { plansWarning } from '../lib/plans';
 
 /**
  * The Social Security tab: claiming strategies built by the user, run by the
@@ -43,7 +44,7 @@ const { form, build, edit, selectedId, selectedIndex, selected, lines } = useStr
 const addStarters = () => router.post('/finance/retirement/social-security/strategies/starters', {}, { preserveScroll: true });
 
 const remove = (strategy) => {
-    if (window.confirm(`Remove ${strategy.name}?`)) {
+    if (window.confirm(`Remove ${strategy.name}?${plansWarning(strategy.plans)}`)) {
         router.delete(`/finance/retirement/social-security/strategies/${strategy.id}`, { preserveScroll: true });
     }
 };

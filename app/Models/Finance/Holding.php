@@ -488,6 +488,30 @@ class Holding extends OwnedModel
      */
     private function paymentsAhead(int $lastYear, array $setting = []): array
     {
+        return $this->ahead($lastYear, $setting)['payments'];
+    }
+
+    /**
+     * What will be owed at the end of each year from this one to
+     * `$lastYear`, by the payments paymentsByYear() gives.
+     *
+     * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting
+     * @return array<int, float>
+     */
+    public function balancesByYear(int $lastYear, array $setting = []): array
+    {
+        return $this->ahead($lastYear, $setting)['balances'];
+    }
+
+    /**
+     * The walk behind both: each month's payment, keyed "Y-m", and what is
+     * owed at the end of each year.
+     *
+     * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting
+     * @return array{payments: array<string, float>, balances: array<int, float>}
+     */
+    private function ahead(int $lastYear, array $setting): array
+    {
         $balance = $this->is_asset ? 0.0 : $this->value;
         $monthlyRate = ($setting['annual_rate'] ?? (float) $this->annual_rate) / 100 / 12;
         $payment = $setting['monthly_contribution'] ?? $this->contribution;
@@ -496,6 +520,7 @@ class Holding extends OwnedModel
         $isMade = ! $this->isPaymentToCome();
         $settledFrom = $this->firstPaymentDue()?->format('Y-m') ?? '';
         $months = [];
+        $balances = [];
 
         for ($year = $today->year; $year <= $lastYear; $year++) {
             $isThisYear = $year === $today->year;
@@ -520,9 +545,11 @@ class Holding extends OwnedModel
             if (array_key_exists($year, $pins)) {
                 $balance = max(0.0, (float) $pins[$year]);
             }
+
+            $balances[$year] = $balance;
         }
 
-        return $months;
+        return ['payments' => $months, 'balances' => $balances];
     }
 
     /** The month the loan as it stands is first paid: after its latest refinance, or else its closing. Null when not recorded. */
