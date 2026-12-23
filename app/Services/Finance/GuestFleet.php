@@ -526,6 +526,7 @@ class GuestFleet
                 ...$row,
                 'user_id' => $guest->id,
                 'name' => $this->numbered('plans', 'Plan', always: true),
+                'health_premium' => $this->money($row['health_premium']),
                 'outlook_id' => $this->mapped($outlooks, $row['outlook_id']),
                 'social_security_strategy_id' => $this->mapped($claims, $row['social_security_strategy_id']),
                 'withdrawal_strategy_id' => $this->mapped($withdrawals, $row['withdrawal_strategy_id']),

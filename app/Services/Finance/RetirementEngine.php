@@ -116,7 +116,7 @@ use Closure;
 class RetirementEngine
 {
     /** Medicare, and so IRMAA, begins here. */
-    private const MEDICARE_AGE = 65;
+    public const MEDICARE_AGE = 65;
 
     /** A year's premium is set by the income of this many years before. */
     private const IRMAA_LOOKBACK = 2;
@@ -676,7 +676,8 @@ class RetirementEngine
                 default => null,
             };
 
-            // A scenario's costs, and what a windfall leaves after the tax
+            // A plan's costs beside living on — its scenarios', and health
+            // insurance before Medicare — and what a windfall leaves after the tax
             // it adds. An amount set to be spent is for living on: these are
             // paid on top of it, or saved.
             $windfall = 0.0;
@@ -685,7 +686,7 @@ class RetirementEngine
                 $received = $years[$year]['windfall'] ?? [];
                 $taxedPart = array_filter($received, fn (string $taxation): bool => $taxation !== '', ARRAY_FILTER_USE_KEY);
                 $windfall = array_sum($received) - ($taxedPart === [] ? 0.0 : $taxOnYear($rmd, 0.0) - $taxOnYear($rmd, 0.0, $taxedPart));
-                $target += ($years[$year]['scenario_costs'] ?? 0.0) - $windfall;
+                $target += ($years[$year]['extra_costs'] ?? 0.0) - $windfall;
             }
 
             // How much traditional money still fits under the top of the

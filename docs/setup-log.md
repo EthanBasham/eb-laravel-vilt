@@ -6689,3 +6689,12 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   closed to someone still in the job.
 - Checked on 2,976 runs from before: the Roth tab is unchanged. Withdrawals moved only for retiring at 58, and for one test
   account that draws on an HSA at 62 to 64.
+
+## 2026-12-23 — Finance: health insurance before Medicare (Operation Plans phase 3, step 2)
+
+- `fin_operation_plans.health_premium`, monthly, today's dollars, paid for the retired years before 65 and the months of that year
+  before the birthday month. Null is not set (the page asks); 0 is none needed.
+- Kept out of `spent` with a row and column of its own, and found on top of a set spending rule. The engine's year key
+  `scenario_costs` became `extra_costs`, since both now use it.
+- Left out: the Marketplace subsidy (it turns on each year's income), a younger spouse's years after the user is 65, and
+  Medicare's own premiums from 65, of which the engine counts only the IRMAA surcharge.

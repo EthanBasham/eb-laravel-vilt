@@ -30,6 +30,7 @@ const blank = {
     name: '',
     outlook_id: null,
     retirement_age: null,
+    health_premium: null,
     social_security_strategy_id: null,
     withdrawal_strategy_id: null,
     conversion_strategy_id: null,
@@ -51,6 +52,9 @@ watch(() => props.open, (open) => {
 }, { immediate: true });
 
 const showsConversions = computed(() => props.hasTraditional || Boolean(props.plan?.conversion_strategy_id));
+
+// Medicare begins at 65. A premium set for an earlier age is kept, unused.
+const isBeforeMedicare = computed(() => (Number(form.retirement_age) || props.profile.retirement_age) < 65 && props.profile.age < 65);
 
 const claimingHint = computed(() => {
     if (!props.socialSecurityStrategies.length) return 'Build claiming strategies on the Social Security tab to use one here.';
@@ -85,6 +89,9 @@ const save = () => {
                 </Field>
                 <Field label="Retire at" hint="Pay with no end date stops that year. Your Social Security benefit is not recalculated for fewer working years." :error="form.errors.retirement_age">
                     <input v-model.number="form.retirement_age" type="number" min="30" :max="Math.min(90, profile.life_expectancy - 1)" step="1" :placeholder="`${profile.retirement_age}, as entered`">
+                </Field>
+                <Field v-if="isBeforeMedicare" label="Health insurance until 65" prefix="$" suffix="/ mo" hint="In today's dollars, before any subsidy, from retirement until Medicare. Enter 0 if you are covered another way or it is already in your expenses." :error="form.errors.health_premium">
+                    <input v-model.number="form.health_premium" type="number" min="0" max="99999" step="any">
                 </Field>
                 <Field label="Claim Social Security" :hint="claimingHint" :error="form.errors.social_security_strategy_id">
                     <select v-model="form.social_security_strategy_id">

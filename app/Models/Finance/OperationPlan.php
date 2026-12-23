@@ -22,13 +22,16 @@ use Database\Factories\Finance\OperationPlanFactory;
  * The plan's outlook, age and claim replace any set on its withdrawal
  * strategy. Removing a strategy leaves its plans as entered.
  *
+ * Its health premium is paid from retirement until Medicare: null is not
+ * set, 0 is none needed.
+ *
  * Scenarios are switched on for a plan one by one: a new one has none.
  *
  * It holds settings only; the figures are worked out by OperationPlanBoard.
  *
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id'])]
+#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'health_premium', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id'])]
 class OperationPlan extends OwnedModel
 {
     /** @use HasFactory<OperationPlanFactory> */
@@ -46,6 +49,7 @@ class OperationPlan extends OwnedModel
         return [
             'outlook_id' => 'integer',
             'retirement_age' => 'integer',
+            'health_premium' => 'float',
             'social_security_strategy_id' => 'integer',
             'withdrawal_strategy_id' => 'integer',
             'conversion_strategy_id' => 'integer',
@@ -93,6 +97,7 @@ class OperationPlan extends OwnedModel
             'name' => $this->name,
             'outlook_id' => $this->outlook_id,
             'retirement_age' => $this->retirement_age,
+            'health_premium' => $this->health_premium,
             'social_security_strategy_id' => $this->social_security_strategy_id,
             'withdrawal_strategy_id' => $this->withdrawal_strategy_id,
             'conversion_strategy_id' => $this->conversion_strategy_id,

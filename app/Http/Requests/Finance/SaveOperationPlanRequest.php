@@ -28,6 +28,7 @@ class SaveOperationPlanRequest extends FinanceRequest
             'outlook_id' => ['nullable', 'integer', $this->owned(Outlook::class)],
             // The plan needs a year after it.
             'retirement_age' => ['nullable', 'integer', 'min:30', 'max:'.min(90, Profile::for($this->user())->life_expectancy - 1)],
+            'health_premium' => ['nullable', 'numeric', 'min:0', 'max:99999'],
             'social_security_strategy_id' => ['nullable', 'integer', $this->owned(SocialSecurityStrategy::class)],
             'withdrawal_strategy_id' => ['nullable', 'integer', $this->owned(WithdrawalStrategy::class)],
             'conversion_strategy_id' => ['nullable', 'integer', $this->owned(ConversionStrategy::class)],
