@@ -71,6 +71,11 @@ const madeOf = (plan) => [
  * one to want, and marks whichever plans reach it. Tax has none: a plan that
  * earns more pays more of it.
  */
+const hasHealth = computed(() => props.plans.some((plan) => plan.summary.health > 0));
+
+// Plans retiring before Medicare that say nothing of health insurance.
+const uninsured = computed(() => props.plans.filter((plan) => plan.needs_premium).map((plan) => plan.name));
+
 const hasPenalties = computed(() => props.plans.some((plan) => plan.summary.penalties > 0));
 
 const figures = computed(() => [
@@ -78,6 +83,7 @@ const figures = computed(() => [
     { key: 'leanest_year', label: 'To spend, the leanest retired year', best: 'high' },
     { key: 'tax_and_irmaa', label: 'Tax and Medicare surcharges, lifetime' },
     ...(hasPenalties.value ? [{ key: 'penalties', label: 'Of that, early-withdrawal penalties' }] : []),
+    ...(hasHealth.value ? [{ key: 'health', label: 'Health insurance until 65' }] : []),
     { key: 'net_worth_at_retirement', label: 'Net worth at retirement' },
     { key: 'net_worth_at_end', label: 'Net worth at the end', best: 'high' },
     { key: 'heirs_keep', label: 'What heirs keep', best: 'high', strong: true },
@@ -132,6 +138,10 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
             <p v-if="flat_expenses.count && plans.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
                 As entered, {{ flat_expenses.count === 1 ? 'one expense never rises' : `${flat_expenses.count} expenses never rise` }} ({{ money(flat_expenses.yearly) }} a year), so {{ flat_expenses.count === 1 ? 'it shrinks' : 'they shrink' }} against prices and plans look better than they should.
                 Set {{ flat_expenses.count === 1 ? 'it' : 'any that will rise' }} to follow inflation on <Link href="/finance/cashflow" class="underline">Income &amp; expenses</Link>.
+            </p>
+
+            <p v-if="uninsured.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
+                No health insurance is counted between retiring and Medicare at 65 in: {{ uninsured.join(', ') }}. Edit {{ uninsured.length === 1 ? 'the plan' : 'each plan' }} to add a premium, or 0 if you are covered another way.
             </p>
 
             <UnknownRothNotice :accounts="unknown_roth" :runs="plans" />
@@ -220,6 +230,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <th class="px-3 py-2.5 text-right font-medium" title="With any Medicare surcharge">Tax</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Spent</th>
                                         <th v-if="costsMore" class="px-3 py-2.5 text-right font-medium" title="What its scenarios cost, less what they save">Scenarios</th>
+                                        <th v-if="selected.summary.health" class="px-3 py-2.5 text-right font-medium" title="Health insurance until Medicare">Health</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Cash</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Property</th>
@@ -242,6 +253,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             <span v-if="row.unmet" class="block text-[11px] text-fin-red-600">{{ money(row.unmet) }} short</span>
                                         </td>
                                         <td v-if="costsMore" class="px-3 py-2 text-right" :class="row.scenarios ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.scenarios ? money(row.scenarios) : '—' }}</td>
+                                        <td v-if="selected.summary.health" class="px-3 py-2 text-right" :class="row.health ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.health ? money(row.health) : '—' }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
@@ -258,6 +270,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
                     <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending.</template>
+                    <template v-if="hasHealth">Health insurance before 65 is kept out of a plan's yearly spending: it is the full premium you entered, rising with inflation, with no Marketplace subsidy, which a low-income year could bring.</template>
                     Before 59½, what you paid into a Roth comes out free and its growth is taxed with a 10% penalty, as traditional money is, but for a 457(b) or the 401(k) or 403(b) of a job you leave at 55 or later. Money that owes a penalty is used only when the rest is gone, and an HSA last of all.
                 </p>
             </template>

@@ -7,6 +7,7 @@ use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
@@ -229,3 +230,83 @@ it('names the plans that use an outlook or strategy on its own page, and leaves 
     'a withdrawal strategy' => [WithdrawalStrategy::class, 'withdrawal_strategy_id', 'finance.retirement|withdrawals', 'strategies'],
     'a conversion strategy' => [ConversionStrategy::class, 'conversion_strategy_id', 'finance.retirement', 'strategies'],
 ]);
+
+/**
+ * The planner retires at 62, in 2028, and turns 65 in January 2031 — or, born
+ * in July, has six months of that year to insure.
+ */
+it('pays for health insurance from retirement until Medicare', function (string $bornOn, array $costs) {
+    $user = planner();
+    // Enough that the money never runs out, which would cut spending by itself.
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 900000]);
+    Profile::query()->onlyOwnedBy($user)->update(['birth_date' => $bornOn]);
+    $settings = ['user_id' => $user->id, 'retirement_age' => 62];
+
+    $insured = planned(OperationPlan::factory()->create([...$settings, 'health_premium' => 500]));
+    $bare = planned(OperationPlan::factory()->create([...$settings, 'health_premium' => 0]));
+
+    expect(array_slice(array_column($insured['rows'], 'health', 'year'), 0, 7, true))->toEqual($costs)
+        ->and($insured['summary']['health'])->toEqual(array_sum($costs))
+        // Kept out of what is lived on, and paid for by the accounts.
+        ->and(array_column($insured['rows'], 'spent'))->toEqual(array_column($bare['rows'], 'spent'))
+        ->and($bare['summary']['net_worth_at_end'] - $insured['summary']['net_worth_at_end'])->toEqualWithDelta(array_sum($costs), 2);
+})->with([
+    'born in January' => ['1966-01-15', [2026 => 0, 2027 => 0, 2028 => 6000, 2029 => 6000, 2030 => 6000, 2031 => 0, 2032 => 0]],
+    'born in July' => ['1966-07-15', [2026 => 0, 2027 => 0, 2028 => 6000, 2029 => 6000, 2030 => 6000, 2031 => 3000, 2032 => 0]],
+]);
+
+it('raises the premium with the plan\'s inflation', function () {
+    $user = planner();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 5]);
+
+    $rows = planned(OperationPlan::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id, 'retirement_age' => 62, 'health_premium' => 500]))['rows'];
+
+    // The same in today's dollars every year.
+    expect(array_slice(array_column($rows, 'health'), 0, 6))->toEqual([0, 0, 6000, 6000, 6000, 0]);
+});
+
+it('finds the premium on top of a set amount to spend', function () {
+    $user = planner();
+    $rule = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'fixed', 'spending_amount' => 20000]);
+    $settings = ['user_id' => $user->id, 'retirement_age' => 62, 'withdrawal_strategy_id' => $rule->id];
+
+    $insured = planned(OperationPlan::factory()->create([...$settings, 'health_premium' => 500]))['rows'][2];
+    $bare = planned(OperationPlan::factory()->create($settings))['rows'][2];
+
+    expect($insured['spent'])->toEqualWithDelta($bare['spent'], 2)
+        ->and($bare['money'] - $insured['money'])->toEqualWithDelta(6000, 2);
+});
+
+it('counts health insurance with a scenario on the plan and without it', function () {
+    $user = planner();
+    // Enough that the money never runs out, which would cut spending by itself.
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 900000]);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id, 'retirement_age' => 62, 'health_premium' => 500]);
+    $plan->scenarios()->attach(Scenario::factory()->create(['user_id' => $user->id, 'starts_on' => '2028-01-01', 'upfront_cost' => 10000]));
+
+    $run = planned($plan);
+
+    expect($run['rows'][2])->toMatchArray(['health' => 6000, 'scenarios' => 10000, 'spent' => 36000])
+        ->and($run['without']['health'])->toEqual(18000)
+        ->and($run['without']['net_worth_at_end'] - $run['summary']['net_worth_at_end'])->toEqualWithDelta(10000, 2);
+});
+
+it('asks after a premium only where Medicare has not begun and none was given', function (?int $retiresAt, ?float $premium, bool $asks) {
+    $user = planner();
+
+    expect(planned(OperationPlan::factory()->create(['user_id' => $user->id, 'retirement_age' => $retiresAt, 'health_premium' => $premium]))['needs_premium'])->toBe($asks);
+})->with([
+    'early, unsaid' => [62, null, true],
+    'early, none needed' => [62, 0.0, false],
+    'early, given' => [62, 500.0, false],
+    'at 65, as entered' => [null, null, false],
+]);
+
+it('saves a premium, and refuses one below nothing', function () {
+    $user = planner();
+
+    $this->actingAs($user)->post(route('finance.plans.store'), ['name' => 'Early', 'health_premium' => 650])->assertSessionHasNoErrors();
+    $this->actingAs($user)->post(route('finance.plans.store'), ['name' => 'Odd', 'health_premium' => -1])->assertSessionHasErrors('health_premium');
+
+    expect(OperationPlan::query()->onlyOwnedBy($user)->sole()->health_premium)->toEqual(650);
+});

@@ -37,6 +37,11 @@ use App\Models\User;
  * with and without them are compared on the same standard of living, and the
  * plan is run without them too, to say what they change.
  *
+ * Health insurance from retirement until Medicare is the plan's own premium,
+ * raised with inflation, and is kept out of what a year has spent for the same
+ * reason. A Marketplace subsidy, which turns on each year's income, is left
+ * out, as are a younger spouse's years after the user is 65.
+ *
  * What heirs keep takes the income tax on inherited traditional money off,
  * and nothing for unsold gains, whose basis steps up.
  */
@@ -125,38 +130,50 @@ class OperationPlanBoard
             $isReserve = fn (Holding $holding): bool => $holding->is_asset && ! $holding->is_investable && config("finance.holding_types.{$holding->type}.group") === 'Cash';
             $world['reserve'] = (float) $leaves->filter($isReserve)->sum->value;
 
-            $run = fn (Collection $rows, ?array $events = null): array => $this->engine->run($world, $this->years($rows, $events), $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
+            $health = $this->healthCosts($plan, $world);
+            $run = fn (Collection $rows, ?array $events = null): array => $this->engine->run($world, $this->years($rows, $health, $events), $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
             $besides = $leaves->reject(fn (Holding $holding): bool => $isReserve($holding) || $holding->is_investable);
 
-            $without = $this->withNetWorth($run($projected), $world, $besides, $plan->outlook);
-            $scenarioIds = $plan->scenarios->modelKeys();
+            $without = $this->withNetWorth($run($projected), $world, $besides, $plan->outlook, $health);
+            $settings = [
+                ...$plan->props,
+                'scenario_ids' => $plan->scenarios->modelKeys(),
+                // Retired with no Medicare yet, and nothing said of a premium.
+                'needs_premium' => $plan->health_premium === null && max($world['ages']['now'], $world['ages']['retirement']) < RetirementEngine::MEDICARE_AGE,
+            ];
 
             if ($plan->scenarios->every->is_past) {
-                return [...$plan->props, 'scenario_ids' => $scenarioIds, 'without' => null, ...$without];
+                return [...$settings, 'without' => null, ...$without];
             }
 
             $events = $this->scenarios->apply($projected, $plan->scenarios, $profile);
 
             return [
-                ...$plan->props,
-                'scenario_ids' => $scenarioIds,
+                ...$settings,
                 'without' => $without['summary'],
-                ...$this->withNetWorth($run($events['rows'], $events), $world, $besides, $plan->outlook, $events),
+                ...$this->withNetWorth($run($events['rows'], $events), $world, $besides, $plan->outlook, $health, $events),
             ];
         })->values();
     }
 
     /**
      * The projection's years, with what the engine has to be told of the
-     * scenarios beyond the rows they add.
+     * scenarios beyond the rows they add, and its health insurance.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  array<int, float>  $health  From healthCosts().
      * @param  array<string, mixed>|null  $events  From ScenarioEvents::apply().
      * @return array<int, array<string, mixed>>
      */
-    private function years(Collection $rows, ?array $events): array
+    private function years(Collection $rows, array $health, ?array $events): array
     {
         $years = $this->outlooks->yearly($rows, socialSecurityWhole: true);
+
+        foreach ($health as $year => $cost) {
+            $years[$year] ??= ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+            $years[$year]['expenses'] += $cost;
+            $years[$year]['extra_costs'] = $cost;
+        }
 
         if ($events === null) {
             return $years;
@@ -165,13 +182,41 @@ class OperationPlanBoard
         foreach ($years as $year => $figures) {
             $years[$year] = [
                 ...$figures,
-                'scenario_costs' => $events['costs'][$year] ?? 0.0,
+                'extra_costs' => ($events['costs'][$year] ?? 0.0) + ($health[$year] ?? 0.0),
                 'windfall' => $events['windfalls'][$year] ?? [],
                 'contribution_share' => $events['contribution_shares'][$year] ?? 1.0,
             ];
         }
 
         return $years;
+    }
+
+    /**
+     * What a plan's health insurance costs in each year it is paid: the
+     * retired years before 65 whole, and the months of that one before the
+     * birthday month, when Medicare begins.
+     *
+     * @param  array<string, mixed>  $world
+     * @return array<int, float> By year, in that year's dollars.
+     */
+    private function healthCosts(OperationPlan $plan, array $world): array
+    {
+        $ages = $world['ages'];
+        $costs = [];
+
+        if (! $plan->health_premium) {
+            return $costs;
+        }
+
+        for ($age = max($ages['now'], $ages['retirement']); $age <= min($ages['last'], RetirementEngine::MEDICARE_AGE); $age++) {
+            $months = $age < RetirementEngine::MEDICARE_AGE ? 12 : ($ages['birth_month'] ?? 1) - 1;
+
+            if ($months > 0) {
+                $costs[$ages['birth_year'] + $age] = $plan->health_premium * $months * (1 + $this->engine->inflationRate($world) / 100) ** ($age - $ages['now']);
+            }
+        }
+
+        return $costs;
     }
 
     /**
@@ -209,10 +254,11 @@ class OperationPlanBoard
      * @param  array{assumptions: array<string, mixed>, rows: list<array<string, mixed>>, summary: array<string, mixed>}  $run
      * @param  array<string, mixed>  $world
      * @param  Collection<int, Holding>  $besides  Everything that is neither an account nor the reserve.
+     * @param  array<int, float>  $health  From healthCosts().
      * @param  array<string, mixed>|null  $events  From ScenarioEvents::apply().
      * @return array{assumptions: array<string, mixed>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
      */
-    private function withNetWorth(array $run, array $world, Collection $besides, ?Outlook $outlook, ?array $events = null): array
+    private function withNetWorth(array $run, array $world, Collection $besides, ?Outlook $outlook, array $health, ?array $events = null): array
     {
         $years = array_column($run['rows'], 'year');
         $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
@@ -226,6 +272,7 @@ class OperationPlanBoard
         foreach ($run['rows'] as $row) {
             // A year's own flows are in its own prices.
             $scenarios = round(($events['costs'][$row['year']] ?? 0.0) / $prices);
+            $premiums = round(($health[$row['year']] ?? 0.0) / $prices);
             $owned = $property[$row['year']] + ($events['property'][$row['year']] ?? 0.0);
             $debt = $owed[$row['year']] + ($events['debts'][$row['year']] ?? 0.0);
 
@@ -239,8 +286,9 @@ class OperationPlanBoard
                 'is_retired' => $row['is_retired'],
                 'income' => $row['income'],
                 'expenses' => $row['expenses'],
-                // For living on: what the scenarios cost is beside it.
-                'spent' => max(0.0, $row['spendable'] - $scenarios),
+                // For living on: what the scenarios and health insurance cost is beside it.
+                'spent' => max(0.0, $row['spendable'] - $scenarios - $premiums),
+                'health' => $premiums,
                 'scenarios' => $scenarios,
                 'unmet' => $row['unmet'],
                 'withdrawn' => $row['withdrawn'] + $row['from_reserve'],
@@ -281,6 +329,7 @@ class OperationPlanBoard
                 'leanest_year' => $retired === [] ? null : min(array_column($retired, 'spent')),
                 'tax_and_irmaa' => $run['summary']['tax_and_irmaa'],
                 'penalties' => $run['summary']['penalties'],
+                'health' => array_sum(array_column($rows, 'health')),
                 // As work ends, or today for someone already retired.
                 'net_worth_at_retirement' => $working === []
                     ? round(array_sum($world['balances']) + $world['reserve'] + (float) $assets->sum->value - (float) $debts->sum->value)
