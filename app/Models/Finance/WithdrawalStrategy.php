@@ -14,8 +14,8 @@ use Database\Factories\Finance\WithdrawalStrategyFactory;
 /**
  * One way of drawing the retirement accounts down: the order the buckets are
  * emptied in, what a year sets out to spend, and the outlook it is run on.
- * The inflation and growth it is run under are the tab's, on the profile, so
- * every strategy compared assumes the same.
+ * The inflation and growth it is run under are that outlook's, or the
+ * profile's and the accounts' own as entered.
  *
  * Settings only; the figures are worked out by WithdrawalBoard.
  *

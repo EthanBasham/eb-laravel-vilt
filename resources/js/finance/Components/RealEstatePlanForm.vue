@@ -11,14 +11,18 @@ import { money } from '../lib/format';
  * month, the property it buys more of, the loans on offer and the market.
  * Saved whole; the page comes back with every strategy run on it again.
  *
- * A blank appreciation, rent growth or inflation follows the fleet and the
- * profile; each placeholder says what it comes to.
+ * Inflation is the outlook's, or the profile's as entered. A blank
+ * appreciation or rent growth follows the fleet and inflation; each
+ * placeholder says what it comes to.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
     plan: { type: Object, required: true },
     fleet: { type: Object, required: true },
     assumptions: { type: Object, required: true },
+    outlooks: { type: Array, required: true },
+    // The profile's: what the plan runs at as entered.
+    profileInflation: { type: Number, required: true },
 });
 
 const emit = defineEmits(['close']);
@@ -28,11 +32,11 @@ const dialog = ref(null);
 const fields = [
     'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax', 'insurance',
     'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate', 'term_years',
-    'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate',
+    'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation', 'rent_growth',
     'stress_appreciation', 'stress_rates', 'stress_rent',
 ];
 
-const form = useForm({ ...Object.fromEntries(fields.map((field) => [field, null])), flotilla_ids: null, account_ids: [] });
+const form = useForm({ ...Object.fromEntries(fields.map((field) => [field, null])), outlook_id: null, flotilla_ids: null, account_ids: [] });
 
 // 'all' follows every rental as they come and go; 'chosen' is the ticked ones only.
 const owned = ref('all');
@@ -48,6 +52,7 @@ watch(() => props.open, (open) => {
 
     form.clearErrors();
     fields.forEach((field) => { form[field] = props.plan[field]; });
+    form.outlook_id = props.plan.outlook_id;
     form.account_ids = [...props.plan.account_ids];
     owned.value = props.plan.flotilla_ids === null ? 'all' : 'chosen';
     chosen.value = props.plan.flotilla_ids === null
@@ -176,8 +181,11 @@ const save = () => {
                     <Field label="Rent growth" suffix="% / yr" hint="Blank: inflation for what is bought, each rent's own change for what is owned." :error="form.errors.rent_growth">
                         <input v-model.number="form.rent_growth" type="number" min="-20" max="20" step="0.1" placeholder="Inflation">
                     </Field>
-                    <Field label="Inflation" suffix="% / yr" :hint="`Raises costs and contributions. Blank: your profile's ${assumptions.profile_inflation}%.`" :error="form.errors.inflation_rate">
-                        <input v-model.number="form.inflation_rate" type="number" min="0" max="20" step="0.1" :placeholder="String(assumptions.profile_inflation)">
+                    <Field label="Outlook" hint="Its inflation raises costs and contributions." :error="form.errors.outlook_id">
+                        <select v-model="form.outlook_id">
+                            <option :value="null">As entered ({{ profileInflation }}% inflation)</option>
+                            <option v-for="outlook in outlooks" :key="outlook.id" :value="outlook.id">{{ outlook.name }} ({{ outlook.inflation_rate }}% inflation)</option>
+                        </select>
                     </Field>
                 </div>
             </fieldset>

@@ -5,6 +5,7 @@ namespace App\Models\Finance;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use App\Models\User;
+use LogicException;
 
 /**
  * The few facts about a person the tools need to place them on a tax table
@@ -20,7 +21,7 @@ use App\Models\User;
  * @property-read ?string $state_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'projector_dollars', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'rental_losses', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'conversion_inflation_rate', 'conversion_growth_rate', 'withdrawal_inflation_rate', 'withdrawal_growth_rate', 'glance_account_ids', 'tax_payment_account_id'])]
+#[Fillable(['user_id', 'birth_date', 'filing_status', 'retirement_age', 'life_expectancy', 'inflation_rate', 'market_return_rate', 'projector_dollars', 'state', 'state_deduction', 'state_brackets', 'local_name', 'local_deduction', 'local_brackets', 'standard_deduction', 'qcd_limit', 'se_tax_rate', 'rental_losses', 'ltcg_brackets', 'ss_monthly_benefit', 'spouse_birth_date', 'spouse_ss_monthly_benefit', 'spouse_life_expectancy', 'glance_account_ids', 'tax_payment_account_id'])]
 class Profile extends OwnedModel
 {
     protected $table = 'fin_profiles';
@@ -42,6 +43,18 @@ class Profile extends OwnedModel
         'se_tax_rate' => 15.3,
         'rental_losses' => 'active',
     ];
+
+    /** Whether these are an outlook's assumptions rather than the user's own: see under(). */
+    private bool $isAssumed = false;
+
+    protected static function booted(): void
+    {
+        static::saving(function (self $profile): void {
+            if ($profile->isAssumed) {
+                throw new LogicException('A profile under an outlook is for projecting with, not for saving.');
+            }
+        });
+    }
 
     /**
      * Get the attributes that should be cast.
@@ -68,10 +81,6 @@ class Profile extends OwnedModel
             'spouse_birth_date' => 'date',
             'spouse_ss_monthly_benefit' => 'float',
             'spouse_life_expectancy' => 'integer',
-            'conversion_inflation_rate' => 'float',
-            'conversion_growth_rate' => 'float',
-            'withdrawal_inflation_rate' => 'float',
-            'withdrawal_growth_rate' => 'float',
             'glance_account_ids' => 'array',
             'tax_payment_account_id' => 'integer',
         ];
@@ -86,6 +95,27 @@ class Profile extends OwnedModel
     public static function for(User $user): self
     {
         return static::query()->onlyOwnedBy($user)->first() ?? new static(['user_id' => $user->id]);
+    }
+
+    /**
+     * The profile as a projection under an outlook reads it: the outlook's
+     * inflation and market return in place of its own, everything else as it
+     * is. With no outlook, the profile itself ("As entered").
+     *
+     * Load the holdings with it (Fleet::holdings($user, $profile)) and every
+     * account that follows the market grows at the outlook's return. For
+     * working things out only: it cannot be saved.
+     */
+    public function under(?Outlook $outlook): self
+    {
+        if ($outlook === null) {
+            return $this;
+        }
+
+        $assumed = clone $this;
+        $assumed->isAssumed = true;
+
+        return $assumed->forceFill($outlook->only(['inflation_rate', 'market_return_rate']));
     }
 
     /**

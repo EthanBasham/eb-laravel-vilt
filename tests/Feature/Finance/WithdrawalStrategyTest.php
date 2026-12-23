@@ -157,42 +157,29 @@ function withdrawalPayload(array $overrides = []): array
     return ['name' => 'Mine', 'kind' => 'conventional', 'outlook_id' => null, 'fill_rate' => null, 'spending_rule' => 'projection', 'spending_amount' => null, 'spending_percent' => null, ...$overrides];
 }
 
-/**
- * The retiree's holdings grow at 6% and their profile's inflation is nothing;
- * one strategy is on a projection, which has no say in either rate.
- */
-it('runs every strategy at the tab\'s inflation and growth, and follows the fallbacks again once they are cleared', function () {
+it('runs each strategy at its own outlook\'s inflation and market return', function () {
     $user = retiree();
-    Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
-    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    Profile::query()->onlyOwnedBy($user)->update(['inflation_rate' => 1, 'market_return_rate' => 6]);
+    Holding::query()->onlyOwnedBy($user)->update(['follows_market' => true]);
+    $gloomy = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 4, 'market_return_rate' => 3]);
     WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
-    WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id]);
+    WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'outlook_id' => $gloomy->id]);
 
-    $assumed = fn (): array => app(WithdrawalBoard::class)->for($user)['strategies']
+    $assumed = app(WithdrawalBoard::class)->for($user)['strategies']
         ->map(fn (array $strategy): array => [$strategy['assumptions']['inflation_rate'], $strategy['assumptions']['growth_rate']])
         ->all();
 
-    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'withdrawals'), ['inflation_rate' => 4, 'growth_rate' => 2])->assertSessionHasNoErrors();
-
-    // The withdrawals tab's own pair; the Roth tab's is left as it was.
-    expect(Profile::query()->onlyOwnedBy($user)->sole()->only(['withdrawal_inflation_rate', 'withdrawal_growth_rate', 'conversion_inflation_rate', 'conversion_growth_rate']))
-        ->toBe(['withdrawal_inflation_rate' => 4.0, 'withdrawal_growth_rate' => 2.0, 'conversion_inflation_rate' => null, 'conversion_growth_rate' => null])
-        ->and($assumed())->toEqual([[4, 2], [4, 2]]);
-
-    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'withdrawals'), ['inflation_rate' => null, 'growth_rate' => null])->assertSessionHasNoErrors();
-
-    // The profile's inflation, and the holdings' own growth.
-    expect($assumed())->toEqual([[0, 6], [0, 6]]);
+    expect($assumed)->toEqual([[1, 6], [4, 3]]);
 });
 
 /**
- * Rows are in today's dollars. An expense that follows the tab's 10% holds
+ * Rows are in today's dollars. An expense that follows the 10% holds
  * still in them; one at a fixed 0% would shrink to $21,818.
  */
-it('grows an inflation-adjusted expense at the tab\'s inflation', function () {
+it('grows an inflation-adjusted expense at the inflation in effect', function () {
     $user = retiree();
     Flow::query()->onlyOwnedBy($user)->update(['annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
-    Profile::query()->onlyOwnedBy($user)->update(['withdrawal_inflation_rate' => 10]);
+    Profile::query()->onlyOwnedBy($user)->update(['inflation_rate' => 10]);
     $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
 
     expect(withdrawn($user, $strategy)['rows'][1]['expenses'])->toEqual(24_000);
@@ -204,7 +191,9 @@ it('grows an inflation-adjusted expense at the tab\'s inflation', function () {
  */
 it('draws a year\'s spending at mid-year', function () {
     $user = retiree();
-    Profile::query()->onlyOwnedBy($user)->update(['withdrawal_growth_rate' => 10]);
+    Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 10]);
+    // Crypto pays no dividends, so the whole 10% is growth in price.
+    Holding::query()->onlyOwnedBy($user)->where('type', 'brokerage')->update(['type' => 'crypto']);
     $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id]);
 
     $first = withdrawn($user, $strategy)['rows'][0];
@@ -256,10 +245,6 @@ it('taxes the gain in what is sold from taxable savings, and what they pay out',
 
     expect($withInterest['savings_income'])->toBeGreaterThan(0)
         ->and($withInterest['tax'])->toBeGreaterThan($first['tax']);
-});
-
-it('has rates only for the tabs that run strategies at them', function () {
-    $this->actingAs(User::factory()->create())->put('/finance/retirement/rates/social-security', ['inflation_rate' => 3])->assertNotFound();
 });
 
 it('adds, changes, copies and removes a strategy', function () {

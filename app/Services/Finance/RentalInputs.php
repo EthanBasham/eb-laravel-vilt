@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use Carbon\CarbonImmutable;
 
@@ -92,7 +93,8 @@ class RentalInputs
      * which the passive loss allowance phases out on (modified AGI,
      * roughly), and the tax a sale would add in a year — all from
      * `$flows`, which should be every flow but the rentals' own. A rate
-     * given is used every year.
+     * given is used every year. Under an outlook, pass the profile under it
+     * too (Profile::under()).
      *
      * `sale_tax` takes the year, the depreciation recaptured, the rest of
      * the gain and any suspended losses the sale frees, and returns what
@@ -103,9 +105,9 @@ class RentalInputs
      * @param  Collection<int, Flow>  $flows
      * @return array{marginal_rates: array<int, float>, incomes: array<int, float>, sale_tax: \Closure(int, float, float, float): float}
      */
-    public function household(Collection $flows, Profile $profile, int $firstYear, int $lastYear, ?float $givenRate = null): array
+    public function household(Collection $flows, Profile $profile, int $firstYear, int $lastYear, ?float $givenRate = null, ?Outlook $outlook = null): array
     {
-        $years = $this->outlooks->yearly($this->outlooks->rows($flows, collect(), $profile));
+        $years = $this->outlooks->yearly($this->outlooks->rows($flows, $outlook?->outlookFlows ?? collect(), $profile));
         $taxOn = $this->tax->flowTaxFor($profile);
         $inflation = 1 + $profile->inflation_rate / 100;
         $rates = [];

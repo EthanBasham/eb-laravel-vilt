@@ -168,7 +168,8 @@ class YearGlanceBoard
                     'income' => round($compared['income'], 2),
                     'expenses' => round($compared['expenses'], 2),
                     'taxes' => round($compared['taxes'], 2),
-                    'net' => round($compared['net'], 2),
+                    // As this page's own: before paycheck deductions that reach no account.
+                    'net' => round($compared['net'] + $compared['payroll_spending'], 2),
                     'net_worth_end' => $comparedNetWorth[sprintf('%d-12', $year)] ?? null,
                 ] : null,
             ],

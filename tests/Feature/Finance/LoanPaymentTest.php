@@ -190,7 +190,7 @@ it('charges interest at the outlook\'s rate', function () {
 it('counts escrow beside principal and interest once, and on after the loan is paid off', function () {
     ['user' => $user, 'loan' => $loan] = carLoan(['type' => 'mortgage']);
     $loan->saveEscrow([['from' => null, 'amount' => 100]]);
-    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 0]);
 
     $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->assertInertia(fn ($page) => $page
         ->has('expenses', 2)

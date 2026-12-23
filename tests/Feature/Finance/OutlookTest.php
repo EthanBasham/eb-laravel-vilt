@@ -1,8 +1,10 @@
 <?php
 
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookFlow;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
 use App\Models\User;
 
@@ -149,7 +151,7 @@ it('totals income against expenses for each year and over the whole plan', funct
 
     $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
-            ->where('totals.0', ['year' => 2026, 'age' => 50, 'income' => 36000, 'taxes' => 0, 'take_home' => 36000, 'expenses' => 30000, 'net' => 6000])
+            ->where('totals.0', ['year' => 2026, 'age' => 50, 'income' => 36000, 'taxes' => 0, 'take_home' => 36000, 'expenses' => 30000, 'payroll_spending' => 0, 'net' => 6000])
             ->where('totals.1.net', 24000)
             ->where('summary.income', 36000 * 41)
             ->where('summary.net', 24000 * 40 + 6000)
@@ -170,30 +172,29 @@ it('takes each year\'s tax off what is left, on tables that move with inflation'
     $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
             ->where('income.0.taxation_label', 'Income tax only')
-            ->where('totals.0', ['year' => 2026, 'age' => 50, 'income' => 36000, 'taxes' => 2140, 'take_home' => 33860, 'expenses' => 12000, 'net' => 21860])
+            ->where('totals.0', ['year' => 2026, 'age' => 50, 'income' => 36000, 'taxes' => 2140, 'take_home' => 33860, 'expenses' => 12000, 'payroll_spending' => 0, 'net' => 21860])
             ->where('totals.1.taxes', fn (float|int $taxes) => $taxes > 0 && $taxes < 2140)
             ->where('summary.taxes', fn (float|int $taxes) => $taxes > 2140));
 });
 
 /**
- * The same flat pension as above. With the profile's inflation at nothing the
+ * The same flat pension as above. With the outlook's inflation at nothing the
  * tables hold still, so its tax is the same $2,140 every year until 65, when
- * the additional deduction for the aged takes it to $1,894; at the profile's
- * 2.5% it falls; and a higher profile rate taxes it less again.
+ * the additional deduction for the aged takes it to $1,894; at
+ * 2.5% it falls; and a higher rate taxes it less again.
  */
-it('raises the tax tables at the profile\'s inflation rate', function () {
+it('raises the tax tables at the outlook\'s inflation rate, not the profile\'s', function () {
     $user = outlookUser();
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 3000, 'frequency' => 'monthly']);
     $outlook = Outlook::factory()->create(['user_id' => $user->id]);
-    $profile = Profile::query()->onlyOwnedBy($user)->sole();
 
-    $taxIn2036 = function (float $inflation) use ($user, $outlook, $profile): float {
-        $profile->update(['inflation_rate' => $inflation]);
+    $taxIn2036 = function (float $inflation) use ($user, $outlook): float {
+        $outlook->update(['inflation_rate' => $inflation]);
 
         return (float) $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->inertiaProps('totals.10.taxes');
     };
 
-    $profile->update(['inflation_rate' => 0]);
+    $outlook->update(['inflation_rate' => 0]);
 
     $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))
         ->assertInertia(fn ($page) => $page
@@ -204,6 +205,51 @@ it('raises the tax tables at the profile\'s inflation rate', function () {
 
     expect($taxIn2036(2.5))->toBeLessThan(2140)
         ->and($taxIn2036(5))->toBeLessThan($taxIn2036(2.5));
+});
+
+it('takes paycheck deductions that reach no account off what is left', function () {
+    $user = outlookUser();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
+    $job = Flow::factory()->income('salary')->create(['user_id' => $user->id, 'amount' => 5000, 'frequency' => 'monthly', 'annual_growth_rate' => 0]);
+    $net = fn (): float => (float) $this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->inertiaProps('totals.0.net');
+    $before = $net();
+
+    PaycheckLine::saveFor($job, ['type' => 'life_insurance', 'basis' => 'annual', 'amount' => 1200]);
+
+    expect($before - $net())->toEqualWithDelta(1200, 0.01);
+});
+
+it('grows accounts that follow the market at the outlook\'s market return, and the rest at their own', function () {
+    $user = outlookUser();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'market_return_rate' => 3]);
+    $follower = Holding::factory()->for($user)->create(['annual_rate' => 9, 'follows_market' => true]);
+    $fixed = Holding::factory()->for($user)->create(['annual_rate' => 9]);
+
+    $rates = collect($this->actingAs($user)->get(route('finance.outlooks.show', $outlook))->inertiaProps('assets'))->pluck('rate', 'id');
+
+    expect($rates[$follower->id])->toEqual(3)->and($rates[$fixed->id])->toEqual(9);
+});
+
+it('compares an outlook on the glance page at its own market return', function () {
+    $user = outlookUser();
+    Holding::factory()->for($user)->create(['balance' => 100000, 'follows_market' => true]);
+    Flow::factory()->create(['user_id' => $user->id]);
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'market_return_rate' => 0]);
+
+    $summary = $this->actingAs($user)->get(route('finance.glance.month', ['year' => now()->year + 1, 'month' => 1, 'outlook' => $outlook->id]))->inertiaProps('year_glance.summary');
+
+    expect($summary['compare']['net_worth_end'])->toEqual(100000)
+        ->and($summary['net_worth_end'])->toBeGreaterThan(100000);
+});
+
+it('will not save a profile carrying an outlook\'s assumptions', function () {
+    $user = outlookUser();
+    $profile = Profile::for($user);
+    $assumed = $profile->under(Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 9]));
+
+    expect($assumed->inflation_rate)->toEqual(9)
+        ->and($profile->inflation_rate)->not->toEqual(9)
+        ->and(fn () => $assumed->save())->toThrow(LogicException::class);
 });
 
 it('taxes a pinned year on the pinned amount', function () {

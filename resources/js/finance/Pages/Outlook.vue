@@ -11,7 +11,7 @@ import OutlookFlowRow from '../Components/OutlookFlowRow.vue';
 import OutlookHoldingRow from '../Components/OutlookHoldingRow.vue';
 import OutlookLoanRow from '../Components/OutlookLoanRow.vue';
 import StatTile from '../Components/StatTile.vue';
-import { chartColors, money, moneyBrief, moneyBriefSigned, moneySigned, signTone } from '../lib/format';
+import { chartColors, money, moneyBrief, moneyBriefSigned, moneySigned, percent, signTone } from '../lib/format';
 
 const props = defineProps({
     outlook: Object,
@@ -96,15 +96,15 @@ const applyRate = (direction) => {
                 <StatTile label="Expenses over the plan" :value="money(summary.expenses)" :hint="`${horizon.from}–${horizon.to}`" />
                 <StatTile
                     feature label="Left over" :value="moneySigned(summary.net)"
-                    :hint="net_vs_baseline === 0 ? 'The same as with nothing adjusted' : `${moneySigned(net_vs_baseline)} against nothing adjusted`"
+                    :hint="`${net_vs_baseline === 0 ? 'The same as with nothing adjusted' : `${moneySigned(net_vs_baseline)} against nothing adjusted`}${summary.payroll_spending > 0 ? ` · after ${money(summary.payroll_spending)} of premiums and other paycheck deductions` : ''}`"
                 />
             </div>
 
-            <Card title="Year by year" :subtitle="`In the dollars of each year, not today's. Left over is after tax and expenses.${horizon.has_birth_date ? '' : ' Your profile has no birth date, so the plan assumes you are 40.'}`">
+            <Card title="Year by year" :subtitle="`In the dollars of each year, not today's. Left over is after tax, expenses and paycheck deductions that go into no account.${horizon.has_birth_date ? '' : ' Your profile has no birth date, so the plan assumes you are 40.'}`">
                 <LineChart :series="lines" :height="260" :x-ticks="6" :format-x="yearAndAge" />
 
                 <p class="mt-3 text-xs text-fin-grey-500">
-                    Tax is worked out each year on brackets and a standard deduction raised {{ inflation_rate }}% a year from today's, your profile's inflation rate.
+                    Tax is worked out each year on brackets and a standard deduction raised {{ inflation_rate }}% a year from today's, this outlook's inflation rate. Accounts that follow the market grow at its market return, {{ percent(outlook.market_return_rate, 1) }}.
                     A lower rate lets growing income climb into higher brackets; a higher one keeps it in lower ones.
                 </p>
             </Card>

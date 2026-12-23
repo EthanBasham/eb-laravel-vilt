@@ -24,23 +24,23 @@ use Closure;
  * page nothing.
  *
  * A strategy chooses how to convert (ConversionStrategy::kind) and who
- * inherits. The outlook is the column's; how fast prices, the tax tables and
- * the buckets grow is the tab's (profile conversion_inflation_rate and
- * conversion_growth_rate, the same for every column); everything else is
- * the household's own.
+ * inherits. The outlook is the column's, and with it how fast prices, the
+ * tax tables and the buckets grow (the profile's and the holdings' own with
+ * none); everything else is the household's own.
  *
  * The model, and so its limits:
  *
  *  - Three buckets: tax-deferred (traditional), tax-free (Roth, HSA) and
  *    taxable (the investable accounts that are neither), each growing at
- *    what its own holdings expect unless the tab sets one rate for all.
+ *    what its own holdings expect under the outlook. An outlook's pinned
+ *    balances are of single accounts and are not read here.
  *    A Monte Carlo market moves all three by the same points each year.
  *  - Each year's income and expenses come from the projection
  *    (OutlookBoard), before tax, with what is paid on each loan until it is
  *    paid off. The RMD, any conversion and any traditional
  *    withdrawal are added as ordinary income, and the year is taxed whole by
- *    TaxCalculator::flowTaxFor() on tables raised by the tab's inflation
- *    rate.
+ *    TaxCalculator::flowTaxFor() on tables raised by the outlook's
+ *    inflation rate.
  *  - Social Security is not taxed at a fixed share, as the projection's
  *    flows carry it, but by the provisional-income test, year by year, on
  *    everything else the year is taxed on — the RMD, the conversion, any
@@ -154,7 +154,7 @@ class ConversionBoard
      */
     public function for(User $user): array
     {
-        ['world' => $world, 'entries' => $entries, 'years' => $years] = $this->context($user);
+        ['world' => $world, 'worlds' => $worlds, 'entries' => $entries, 'years' => $years] = $this->context($user);
         $profile = $world['profile'];
         $status = $world['status'];
 
@@ -171,13 +171,6 @@ class ConversionBoard
             ],
             'balances' => $world['balances'],
             'growth_rate' => $world['growth_rate'],
-            // The tab's own inflation and growth, which every column is run
-            // under. Null follows the profile's inflation, or each
-            // bucket's own holdings' growth.
-            'rates' => [
-                'inflation_rate' => $profile->conversion_inflation_rate,
-                'growth_rate' => $profile->conversion_growth_rate,
-            ],
             'tax_year' => (int) config('finance.tax.year'),
             'kinds' => config('finance.conversion_strategies'),
             'fill_rates' => config('finance.conversion_fill_rates'),
@@ -197,10 +190,10 @@ class ConversionBoard
             // strategy is `strategy_id`.
             'report' => $entries->map(fn (ConversionReportEntry $entry): array => [
                 ...$entry->strategy->props,
-                ...$this->simulate($entry->strategy, $world, $years[$entry->id], outlook: $entry->outlook),
+                ...$this->simulate($entry->strategy, $worlds[$entry->id], $years[$entry->id], outlook: $entry->outlook),
                 // The same run in today's dollars, for the page's switch
                 // between the two.
-                'today' => Arr::only($this->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: true, outlook: $entry->outlook), ['rows', 'summary']),
+                'today' => Arr::only($this->simulate($entry->strategy, $worlds[$entry->id], $years[$entry->id], inTodaysDollars: true, outlook: $entry->outlook), ['rows', 'summary']),
                 'id' => $entry->id,
                 'label' => $entry->label,
                 'strategy_id' => $entry->conversion_strategy_id,
@@ -234,9 +227,9 @@ class ConversionBoard
      */
     public function preview(User $user, ConversionStrategy $strategy, ?Outlook $outlook = null): array
     {
-        $world = $this->world($user);
+        $world = $this->world($user, $outlook);
         $years = $this->outlooks->yearly(
-            $this->outlooks->plan($this->fleet->flows($user), $this->fleet->holdings($user), $outlook, $world['profile'], $this->inflationRate($world)),
+            $this->outlooks->plan($this->fleet->flows($user), $this->fleet->holdings($user), $outlook, $world['profile']),
             socialSecurityWhole: true,
         );
 
@@ -249,36 +242,40 @@ class ConversionBoard
     /**
      * The household as every retirement tool reads it: the profile, the ages
      * that matter, the three buckets with what each holds, takes in and grows
-     * at, and the tax tables.
+     * at, and the tax tables — under an outlook, at its inflation and market
+     * return and with what it says of single accounts' rates and contributions.
      *
      * Public for WithdrawalBoard, which draws the same buckets down.
      *
      * @return array<string, mixed>
      */
-    public function world(User $user): array
+    public function world(User $user, ?Outlook $outlook = null): array
     {
-        $profile = Profile::for($user);
+        $profile = Profile::for($user)->under($outlook);
+        $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
+        $rateOf = fn (Holding $holding): float => $settings->get($holding->id)?->annual_rate ?? $holding->expected_rate;
+        $contributionOf = fn (Holding $holding): float => $settings->get($holding->id)?->monthly_contribution ?? $holding->monthly_contribution;
         // Leaves, so the accounts inside a compound retirement account are
         // each counted, under the tax treatment they inherit from it.
-        $investable = $this->fleet->leaves($this->fleet->holdings($user))->filter->is_investable;
+        $investable = $this->fleet->leaves($this->fleet->holdings($user, $profile))->filter->is_investable;
         $invested = (float) $investable->sum->value;
         $federal = $this->tax->forProfile($profile);
         $status = $profile->filing_status;
 
         $bucket = fn (string $treatment): Collection => $investable->where('tax_treatment', $treatment);
         $growthRate = $invested > 0
-            ? round($investable->sum(fn (Holding $holding): float => $holding->value * $holding->expected_rate) / $invested, 1)
+            ? round($investable->sum(fn (Holding $holding): float => $holding->value * $rateOf($holding)) / $invested, 1)
             : (float) config('finance.defaults.market_return');
 
         // Each bucket grows at what its own holdings expect, so money moved
         // from traditional to Roth grows as Roth money does. An empty bucket
         // takes the fleet's rate, for whatever a conversion puts in it.
-        $bucketRate = function (string $treatment) use ($bucket, $growthRate): float {
+        $bucketRate = function (string $treatment) use ($bucket, $rateOf, $growthRate): float {
             $holdings = $bucket($treatment);
             $value = (float) $holdings->sum->value;
 
             if ($value > 0) {
-                return round($holdings->sum(fn (Holding $holding): float => $holding->value * $holding->expected_rate) / $value, 2);
+                return round($holdings->sum(fn (Holding $holding): float => $holding->value * $rateOf($holding)) / $value, 2);
             }
 
             return $growthRate;
@@ -311,13 +308,13 @@ class ConversionBoard
                 'taxable' => (float) $bucket('taxable')->sum->value,
             ],
             'contributions' => [
-                'deferred' => 12 * (float) $bucket('deferred')->sum('monthly_contribution'),
-                'free' => 12 * (float) $bucket('free')->sum('monthly_contribution'),
-                'taxable' => 12 * (float) $bucket('taxable')->sum('monthly_contribution'),
+                'deferred' => 12 * (float) $bucket('deferred')->sum($contributionOf),
+                'free' => 12 * (float) $bucket('free')->sum($contributionOf),
+                'taxable' => 12 * (float) $bucket('taxable')->sum($contributionOf),
             ],
             // The part of the contributions an employer pays, which no income
             // of the household's has to cover.
-            'employer_contributions' => $this->employerContributions($investable),
+            'employer_contributions' => $this->employerContributions($investable, $contributionOf),
             'growth_rate' => $growthRate,
             'growth_rates' => [
                 'deferred' => $bucketRate('deferred'),
@@ -348,15 +345,16 @@ class ConversionBoard
      * which it is part of.
      *
      * @param  Collection<int, Holding>  $accounts
+     * @param  Closure(Holding): float  $contributionOf  What an account takes a month.
      */
-    private function employerContributions(Collection $accounts): float
+    private function employerContributions(Collection $accounts, Closure $contributionOf): float
     {
         $lines = PaycheckLine::query()->whereIn('account_id', $accounts->pluck('id'))->with('flow')->get()
             ->where('section', 'benefit')
             ->groupBy('account_id');
 
         return 12 * (float) $accounts->sum(fn (Holding $account): float => min(
-            $account->monthly_contribution,
+            $contributionOf($account),
             (float) $lines->get($account->id, collect())->sum->current_monthly_amount,
         ));
     }
@@ -364,17 +362,17 @@ class ConversionBoard
     /**
      * Everything a run needs that no strategy changes, worked out once: the
      * household (`world`), the report's columns (`entries`), and the
-     * outlook each is run on (`years`, keyed by entry id).
+     * outlook each is run on (`worlds` and `years`, keyed by entry id).
      *
      * Public for the Monte Carlo runs, which simulate each column many
      * times over the same context.
      *
-     * @return array{world: array<string, mixed>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}
+     * @return array{world: array<string, mixed>, worlds: array<int, array<string, mixed>>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}
      */
     public function context(User $user): array
     {
+        // The household as entered, for the page's own facts and tables.
         $world = $this->world($user);
-        $profile = $world['profile'];
         $flows = $this->fleet->flows($user);
         $holdings = $this->fleet->holdings($user);
 
@@ -383,20 +381,22 @@ class ConversionBoard
         $entries = ConversionReportEntry::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['strategy', 'outlook.outlookFlows', 'outlook.outlookHoldings'])->get();
 
         // Each outlook is worked out once, however many columns are run
-        // on it. 0 is the flows as entered. Flows that follow inflation
-        // follow the tab's.
+        // on it. 0 is the flows as entered.
+        $worlds = [$world];
         $outlooks = [];
-        $inflationRate = $this->inflationRate($world);
 
         foreach ($entries as $entry) {
-            $outlooks[$entry->outlook_id ?? 0] ??= $this->outlooks->yearly(
-                $this->outlooks->plan($flows, $holdings, $entry->outlook, $profile, $inflationRate),
+            $key = $entry->outlook_id ?? 0;
+            $worlds[$key] ??= $this->world($user, $entry->outlook);
+            $outlooks[$key] ??= $this->outlooks->yearly(
+                $this->outlooks->plan($flows, $holdings, $entry->outlook, $worlds[$key]['profile']),
                 socialSecurityWhole: true,
             );
         }
 
         return [
             'world' => $world,
+            'worlds' => $entries->mapWithKeys(fn (ConversionReportEntry $entry): array => [$entry->id => $worlds[$entry->outlook_id ?? 0]])->all(),
             'entries' => $entries,
             'years' => $entries->mapWithKeys(fn (ConversionReportEntry $entry): array => [$entry->id => $outlooks[$entry->outlook_id ?? 0]])->all(),
         ];
@@ -417,7 +417,7 @@ class ConversionBoard
         ['status' => $status, 'ages' => $ages, 'federal' => $federal, 'tax_on' => $taxOn, 'divisors' => $divisors] = $world;
 
         $inflationRate = $this->inflationRate($world);
-        $growthRates = $this->bucketRates($world);
+        $growthRates = $world['growth_rates'];
         $yields = $this->taxableYields($world, $growthRates['taxable']);
         // The part of the taxable bucket's return paid out each year.
         $payout = $yields['interest'] + $yields['dividends'];
@@ -962,33 +962,32 @@ class ConversionBoard
     }
 
     /**
-     * The tab's own inflation rate, or the profile's: what the tax tables
-     * and IRMAA tiers rise by, and the average a Monte Carlo market varies
-     * around. The same for every column, whatever its outlook, so the
-     * report compares what the strategies do rather than what they assume.
+     * The inflation of the outlook a world was read under, or the profile's:
+     * what the tax tables and IRMAA tiers rise by, and the average a Monte
+     * Carlo market varies around.
      *
      * @param  array<string, mixed>  $world
      */
     public function inflationRate(array $world): float
     {
-        return $world['profile']->conversion_inflation_rate ?? $world['profile']->inflation_rate;
+        return $world['profile']->inflation_rate;
     }
 
     /**
-     * The tab's own growth rate, or the fleet's: the one figure the page
-     * shows for a column.
+     * The accounts' blended growth rate: the one figure the page shows for
+     * a column.
      *
      * @param  array<string, mixed>  $world
      */
     public function growthRate(array $world): float
     {
-        return $world['profile']->conversion_growth_rate ?? $world['growth_rate'];
+        return $world['growth_rate'];
     }
 
     /**
      * What the taxable bucket pays out a year, as percentages of it, by how
      * each part is taxed. Never more between them than the rate it grows at:
-     * a tab rate set below its holdings' yields scales them down with it.
+     * an outlook's rate set below its holdings' yields scales them down with it.
      * Public for WithdrawalBoard, which charges the same tax.
      *
      * @param  array<string, mixed>  $world
@@ -1006,24 +1005,6 @@ class ConversionBoard
         }
 
         return $yields;
-    }
-
-    /**
-     * What each bucket grows at: the tab's own rate for all three when it
-     * has one, otherwise each bucket's own holdings'.
-     *
-     * @param  array<string, mixed>  $world
-     * @return array{deferred: float, free: float, taxable: float}
-     */
-    private function bucketRates(array $world): array
-    {
-        $rate = $world['profile']->conversion_growth_rate;
-
-        if ($rate !== null) {
-            return array_fill_keys(['deferred', 'free', 'taxable'], $rate);
-        }
-
-        return $world['growth_rates'];
     }
 
     /**

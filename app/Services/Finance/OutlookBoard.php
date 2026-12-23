@@ -32,8 +32,8 @@ use Closure;
  *
  * Each year's income is then taxed as a whole (TaxCalculator::flowTaxFor()),
  * by the treatment each flow carries, on tables indexed to that year at the
- * profile's inflation rate (an outlook's own inflation_rate is read only by
- * the account projectors), so "left over" is after tax. A flow's own row
+ * outlook's inflation rate (the profile's with none), so "left over" is after
+ * tax and after the paycheck deductions that reach no account. A flow's own row
  * stays gross: tax is a property of the year's income together, and has no
  * honest share to hang on one flow.
  *
@@ -85,7 +85,8 @@ class OutlookBoard
             'has_flows' => $flows->isNotEmpty(),
             'baseline' => ['summary' => $this->summary($baseline), 'totals' => $baseline],
             'outlooks' => $outlooks->map(function (Outlook $outlook) use ($flows, $holdings, $profile, $baselineNet, $flowIds, $itemIds): array {
-                $totals = $this->totals($this->plan($flows, $holdings, $outlook, $profile), $profile);
+                $assumed = $profile->under($outlook);
+                $totals = $this->totals($this->plan($flows, $holdings, $outlook, $assumed), $assumed);
                 $summary = $this->summary($totals);
 
                 return [
@@ -107,21 +108,22 @@ class OutlookBoard
      */
     public function for(User $user, Outlook $outlook): array
     {
-        $profile = Profile::for($user);
+        $asEntered = Profile::for($user);
+        $profile = $asEntered->under($outlook);
         $flows = $this->fleet->flows($user);
 
         $fleet = $this->fleet->holdings($user, $profile);
         $rows = $this->plan($flows, $fleet, $outlook, $profile);
         $totals = $this->totals($rows, $profile);
         $summary = $this->summary($totals);
-        $baseline = $this->summary($this->totals($this->plan($flows, $fleet, null, $profile), $profile));
+        $baseline = $this->summary($this->totals($this->plan($flows, $fleet, null, $asEntered), $asEntered));
         $listed = $this->grouped($flows, $rows, $outlook->outlookFlows);
         $holdings = $this->holdings($user, $rows, $totals, $outlook->outlookHoldings, $profile, $fleet);
 
         return [
             'outlook' => $outlook->props,
             'horizon' => $this->horizon($profile),
-            // What the tax tables rise by each year: the profile's inflation.
+            // What the tax tables rise by each year: the outlook's inflation.
             'inflation_rate' => $profile->inflation_rate,
             'income' => $listed->where('direction', 'income')->values(),
             'expenses' => $listed->where('direction', 'expense')->concat($rows->where('is_loan', true))->values(),
@@ -247,11 +249,16 @@ class OutlookBoard
      * flows' alone would.
      *
      * @param  Collection<int, Flow>  $flows  As listed — Fleet::flows().
-     * @param  Collection<int, Holding>  $holdings  As listed — Fleet::holdings().
+     * @param  Collection<int, Holding>  $holdings  As listed — Fleet::holdings(). Listed again under an outlook, for its market return.
      * @return array{totals: list<array<string, int|float>>, net_worth: array<string, float>}
      */
     public function planWithNetWorth(User $user, Collection $flows, Collection $holdings, ?Outlook $outlook, Profile $profile): array
     {
+        if ($outlook !== null) {
+            $profile = $profile->under($outlook);
+            $holdings = $this->fleet->holdings($user, $profile);
+        }
+
         $rows = $this->rows($flows, $outlook?->outlookFlows ?? collect(), $profile);
         $totals = $this->totals($rows->concat($this->loanRows($holdings, $outlook?->outlookHoldings ?? collect(), $profile)), $profile);
         $run = $this->ledgerRun($user, $this->fleet->leaves($holdings), $rows, $totals, $profile, now()->month);
@@ -460,7 +467,7 @@ class OutlookBoard
      *
      * A flow that follows inflation, with no rate from the outlook, grows at
      * `$inflationRate`: the inflation of whatever is projecting it. Null is
-     * the profile's; a retirement tab passes its own.
+     * the profile's, which under an outlook (Profile::under()) is the outlook's.
      *
      * An expense that is a share of an income is that income's row, year by
      * year, times the share — the outlook's rate and pinned years for the
@@ -913,15 +920,16 @@ class OutlookBoard
 
     /**
      * Income, the tax on it, expenses and what is left, for each year of the
-     * plan. `take_home` is income after tax; `net` is that less expenses.
+     * plan. `take_home` is income after tax; `net` is that less expenses and
+     * `payroll_spending`, the paycheck deductions that reach no account.
      *
      * Public for ArmadaBoard, which needs the baseline's tax to run the ledger.
      *
-     * The tax tables rise at the profile's inflation rate. A retirement tab
-     * that runs a projection at another rate taxes it itself.
+     * The tax tables rise at the profile's inflation rate: pass the profile
+     * under the outlook (Profile::under()) for the outlook's.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return list<array{year: int, age: int, income: float, taxes: float, take_home: float, expenses: float, net: float}>
+     * @return list<array{year: int, age: int, income: float, taxes: float, take_home: float, expenses: float, payroll_spending: float, net: float}>
      */
     public function totals(Collection $rows, Profile $profile): array
     {
@@ -943,7 +951,8 @@ class OutlookBoard
                 'taxes' => round($taxes, 2),
                 'take_home' => round($year['income'] - $taxes, 2),
                 'expenses' => round($year['expenses'], 2),
-                'net' => round($year['income'] - $taxes - $year['expenses'], 2),
+                'payroll_spending' => round($year['payroll_spending'], 2),
+                'net' => round($year['income'] - $taxes - $year['expenses'] - $year['payroll_spending'], 2),
             ];
         }, $totals));
     }
@@ -952,7 +961,7 @@ class OutlookBoard
      * The whole plan added up.
      *
      * @param  list<array<string, int|float>>  $totals
-     * @return array{income: float, taxes: float, expenses: float, net: float}
+     * @return array{income: float, taxes: float, expenses: float, payroll_spending: float, net: float}
      */
     private function summary(array $totals): array
     {
@@ -960,6 +969,7 @@ class OutlookBoard
             'income' => round(array_sum(array_column($totals, 'income')), 2),
             'taxes' => round(array_sum(array_column($totals, 'taxes')), 2),
             'expenses' => round(array_sum(array_column($totals, 'expenses')), 2),
+            'payroll_spending' => round(array_sum(array_column($totals, 'payroll_spending')), 2),
             'net' => round(array_sum(array_column($totals, 'net')), 2),
         ];
     }

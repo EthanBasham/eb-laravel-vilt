@@ -4,13 +4,14 @@ namespace App\Http\Requests\Finance;
 
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Services\Finance\RealEstateStrategizerBoard;
 
 /**
  * The Real Estate Strategizer's plan, saved whole: where every strategy
  * starts, the cash put towards it, the property it buys and the market.
- * Blank appreciation, rent growth and inflation follow the fleet and the
- * profile; a null `flotilla_ids` means every rental.
+ * A blank appreciation or rent growth follows the fleet and inflation; a null
+ * `outlook_id` is as entered, and a null `flotilla_ids` means every rental.
  */
 class SaveRealEstatePlanRequest extends FinanceRequest
 {
@@ -25,6 +26,7 @@ class SaveRealEstatePlanRequest extends FinanceRequest
         $percent = ['required', 'numeric', 'between:0,100'];
 
         return [
+            'outlook_id' => ['present', 'nullable', 'integer', $this->owned(Outlook::class)],
             'years' => ['required', 'integer', 'between:1,40'],
             'flotilla_ids' => ['present', 'nullable', 'array'],
             'flotilla_ids.*' => ['integer', $this->owned(Flotilla::class)->where('kind', 'real_estate')],
@@ -52,7 +54,6 @@ class SaveRealEstatePlanRequest extends FinanceRequest
             'selling_percent' => ['required', 'numeric', 'between:0,15'],
             'appreciation' => ['nullable', 'numeric', 'between:-20,20'],
             'rent_growth' => ['nullable', 'numeric', 'between:-20,20'],
-            'inflation_rate' => ['nullable', 'numeric', 'between:0,20'],
             'stress_appreciation' => ['required', 'numeric', 'between:0,20'],
             'stress_rates' => ['required', 'numeric', 'between:0,20'],
             'stress_rent' => $percent,

@@ -6,6 +6,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\Outlook;
+use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\OutlookFlow;
 use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
@@ -44,8 +45,7 @@ function conversionRetiree(float $brokerage = 2_000_000, float $spare = 1_000_00
  * A strategy's column of the report as the page receives it: its settings,
  * rows and summary, run on the outlook given or on the flows as entered.
  *
- * `$rates` are the tab's own inflation and growth, which every strategy on it
- * is run at. Growth is held at nothing unless asked, so a figure can be
+ * `$rates` are the profile's inflation and the accounts' growth. Growth is held at nothing unless asked, so a figure can be
  * worked out by hand.
  *
  * @param  array<string, mixed>  $settings
@@ -62,17 +62,22 @@ function runStrategy(User $user, string $kind, array $settings = [], ?Outlook $o
 }
 
 /**
- * Sets the tab's inflation and growth on the user's profile. A rate left out
- * is blank.
+ * Sets the profile's inflation, and what every account grows at. A rate left
+ * out leaves the user's own. Growth given to a brokerage account makes it
+ * crypto, which pays no dividends, so all of it is growth in price.
  *
  * @param  array{inflation_rate?: float|null, growth_rate?: float|null}  $rates
  */
 function setConversionRates(User $user, array $rates): void
 {
-    Profile::query()->onlyOwnedBy($user)->sole()->update([
-        'conversion_inflation_rate' => $rates['inflation_rate'] ?? null,
-        'conversion_growth_rate' => $rates['growth_rate'] ?? null,
-    ]);
+    if (isset($rates['inflation_rate'])) {
+        Profile::query()->onlyOwnedBy($user)->update(['inflation_rate' => $rates['inflation_rate']]);
+    }
+
+    if (isset($rates['growth_rate'])) {
+        Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => $rates['growth_rate']]);
+        Holding::query()->onlyOwnedBy($user)->where('type', 'brokerage')->update(['type' => 'crypto']);
+    }
 }
 
 /** The row for an age: the plan opens at 68. */
@@ -838,10 +843,9 @@ it('builds on the outlook its column names, and on the flows as entered when tha
 });
 
 /**
- * The profile's inflation is nothing; the tab's is 5%. An income that follows
- * inflation follows the tab's, so in today's dollars it holds still.
+ * An income that follows inflation holds still in today's dollars.
  */
-it('grows an inflation-adjusted income at the tab\'s inflation', function () {
+it('grows an inflation-adjusted income at the inflation in effect', function () {
     $user = conversionRetiree(spare: 0);
     Flow::factory()->income('pension')->create(['user_id' => $user->id, 'amount' => 20_000, 'frequency' => 'annual', 'annual_growth_rate' => 0, 'is_inflation_adjusted' => true]);
 
@@ -849,15 +853,6 @@ it('grows an inflation-adjusted income at the tab\'s inflation', function () {
 
     expect(atAge($plan, 72)['income'])->toEqual(round(20_000 * 1.05 ** 4))
         ->and(atAge(['rows' => $plan['today']['rows']], 72)['income'])->toEqual(20_000);
-});
-
-it('takes its inflation rate from the tab, then the profile, whatever the outlook', function () {
-    $user = conversionRetiree();
-    $outlook = Outlook::factory()->create(['user_id' => $user->id]);
-
-    expect(runStrategy($user, 'none', on: $outlook, rates: ['inflation_rate' => 4])['assumptions']['inflation_rate'])->toEqual(4)
-        ->and(runStrategy($user, 'none', on: $outlook)['assumptions']['inflation_rate'])->toEqual(0)
-        ->and(runStrategy($user, 'none')['assumptions']['inflation_rate'])->toEqual(0);
 });
 
 /**
@@ -1115,40 +1110,26 @@ it('refuses a strategy it could not run', function (array $overrides, string $fi
     'more than all of the tax from outside' => [['tax_payment' => 'percent', 'tax_outside_amount' => 150], 'tax_outside_amount'],
 ]);
 
-// The tab's rates
+// The outlook's rates
 
-it('runs every strategy at the tab\'s inflation and growth, and follows the fallbacks again once they are cleared', function () {
+it('runs each column at its own outlook\'s inflation, market return and account settings', function () {
     $user = conversionRetiree();
-    Holding::query()->onlyOwnedBy($user)->update(['annual_rate' => 6]);
-    ConversionStrategy::factory()->reported()->ofKind('none')->create(['user_id' => $user->id]);
-    ConversionStrategy::factory()->reported()->ofKind('even')->create(['user_id' => $user->id]);
+    Profile::query()->onlyOwnedBy($user)->update(['inflation_rate' => 1, 'market_return_rate' => 6]);
+    Holding::query()->onlyOwnedBy($user)->update(['follows_market' => true]);
+    $gloomy = Outlook::factory()->create(['user_id' => $user->id, 'inflation_rate' => 4, 'market_return_rate' => 3]);
+    $strategy = ConversionStrategy::factory()->reported()->reported($gloomy)->ofKind('none')->create(['user_id' => $user->id]);
 
     $assumed = fn (): array => collect(app(ConversionBoard::class)->for($user)['report'])
-        ->map(fn (array $column): array => [$column['assumptions']['inflation_rate'], $column['assumptions']['growth_rate']])
+        ->mapWithKeys(fn (array $column): array => [$column['outlook_id'] ?? 0 => [$column['assumptions']['inflation_rate'], $column['assumptions']['growth_rate']]])
         ->all();
 
-    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), ['inflation_rate' => 4, 'growth_rate' => 3])->assertSessionHasNoErrors();
+    expect($assumed())->toEqual([0 => [1, 6], $gloomy->id => [4, 3]]);
 
-    expect(Profile::query()->onlyOwnedBy($user)->sole()->only(['conversion_inflation_rate', 'conversion_growth_rate']))->toBe(['conversion_inflation_rate' => 4.0, 'conversion_growth_rate' => 3.0])
-        ->and($assumed())->toEqual([[4, 3], [4, 3]]);
+    // A rate the outlook gives an account wins over its market return.
+    Holding::query()->onlyOwnedBy($user)->get()->each(fn (Holding $holding) => OutlookHolding::query()->create(['outlook_id' => $gloomy->id, 'holding_id' => $holding->id, 'annual_rate' => 2]));
 
-    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), ['inflation_rate' => null, 'growth_rate' => null])->assertSessionHasNoErrors();
-
-    // The profile's inflation, and the holdings' own growth.
-    expect($assumed())->toEqual([[0, 6], [0, 6]]);
+    expect($assumed())->toEqual([0 => [1, 6], $gloomy->id => [4, 2]]);
 });
-
-it('refuses rates off the scale', function (array $payload, string $field) {
-    $user = conversionRetiree();
-
-    $this->actingAs($user)->put(route('finance.retirement.rates.update', 'conversions'), $payload)->assertSessionHasErrors($field);
-
-    expect(Profile::query()->onlyOwnedBy($user)->sole()->conversion_inflation_rate)->toBeNull();
-})->with([
-    'inflation off the scale' => [['inflation_rate' => 40, 'growth_rate' => null], 'inflation_rate'],
-    'growth off the scale' => [['inflation_rate' => 3, 'growth_rate' => 50], 'growth_rate'],
-    'inflation that is not a number' => [['inflation_rate' => 'high', 'growth_rate' => null], 'inflation_rate'],
-]);
 
 it('hides another user\'s strategy behind a 404', function (string $method, string $route) {
     $strategy = ConversionStrategy::factory()->reported()->create(['name' => 'Theirs']);

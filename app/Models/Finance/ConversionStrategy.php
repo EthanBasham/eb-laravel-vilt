@@ -17,8 +17,8 @@ use Database\Factories\Finance\ConversionStrategyFactory;
  * — but not the outlook it is run on, nor the inflation and growth it is
  * run under. The outlook is chosen where the strategy is put in the report
  * (ConversionReportEntry), so one strategy can be reported on several
- * outlooks and is still one thing to edit; the rates are the tab's own,
- * on the profile, so every column of the report assumes the same.
+ * outlooks and is still one thing to edit; each column runs at its own
+ * outlook's rates, or the profile's as entered.
  *
  * It holds settings only; the figures are worked out by ConversionBoard, and
  * only for the report's columns. A strategy in no report costs the page

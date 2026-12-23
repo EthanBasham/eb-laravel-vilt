@@ -182,7 +182,8 @@ function retirementTabSavings(User $user): array
 
 it('does not make a year\'s income pay for an employer\'s match on the retirement tabs', function () {
     [$user, $job, $plan] = salaried();
-    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    Profile::query()->update(['inflation_rate' => 0]);
+    Holding::query()->update(['annual_rate' => 0]);
     $before = retirementTabSavings($user);
 
     PaycheckLine::saveFor($job, ['type' => 'employer_match', 'basis' => 'percent', 'amount' => 5, 'account_id' => $plan->id]);
@@ -193,7 +194,8 @@ it('does not make a year\'s income pay for an employer\'s match on the retiremen
 
 it('takes deductions that reach no account off what the retirement tabs save', function () {
     [$user, $job] = salaried();
-    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    Profile::query()->update(['inflation_rate' => 0]);
+    Holding::query()->update(['annual_rate' => 0]);
     $before = retirementTabSavings($user);
 
     PaycheckLine::saveFor($job, ['type' => 'life_insurance', 'basis' => 'annual', 'amount' => 1200]);
@@ -206,7 +208,8 @@ it('takes deductions that reach no account off what the retirement tabs save', f
 
 it('counts a deduction paid into an account once, as its contribution', function () {
     [$user, $job, $plan] = salaried();
-    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    Profile::query()->update(['inflation_rate' => 0]);
+    Holding::query()->update(['annual_rate' => 0]);
     $roth = Holding::factory()->for($user)->retirement('roth', '401k')->create(['monthly_contribution' => 0, 'balance' => 0]);
     $before = retirementTabSavings($user);
 

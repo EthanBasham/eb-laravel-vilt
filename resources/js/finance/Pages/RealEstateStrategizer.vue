@@ -32,6 +32,8 @@ const props = defineProps({
     exchange_targets: Object,
     max_strategies: Number,
     assumptions: Object,
+    outlooks: Array,
+    profile_inflation: Number,
     fleet: Object,
     strategies: Array,
     // Deferred: undefined until it arrives.
@@ -116,7 +118,7 @@ const percentOrDash = (value) => (value === null || value === undefined ? '—' 
                 <StatTile accent label="Starting with" :value="money(assumptions.opening_cash)" :hint="`Cash, plus ${money(fleet.owned_equity)} of equity in ${fleet.flotillas.filter((flotilla) => flotilla.is_included).length} rental(s) owned`" />
                 <StatTile label="Put in each month" :value="money(plan.monthly_contribution)" :hint="`Rising ${assumptions.inflation}% a year · cash earns ${plan.cash_yield}%`" />
                 <StatTile label="Buying" :value="money(plan.price)" :hint="`Today's price · ${money(plan.monthly_rent)} a month in rent`" />
-                <StatTile label="The market" :value="`${assumptions.appreciation}% / yr`" :hint="`Appreciation · rent ${assumptions.rent_growth}% · loans at ${plan.mortgage_rate}% for ${plan.term_years} years`" />
+                <StatTile label="The market" :value="`${assumptions.appreciation}% / yr`" :hint="`${assumptions.outlook_name ?? 'As entered'} · appreciation · rent ${assumptions.rent_growth}% · loans at ${plan.mortgage_rate}% for ${plan.term_years} years`" />
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
@@ -283,6 +285,6 @@ const percentOrDash = (value) => (value === null || value === undefined ? '—' 
         </div>
 
         <RealEstateStrategyForm :open="form.open" :strategy="form.strategy" :financing="financing" :equity-sources="equity_sources" :exchange-triggers="exchange_triggers" :exchange-targets="exchange_targets" @close="form.open = false" />
-        <RealEstatePlanForm :open="planOpen" :plan="plan" :fleet="fleet" :assumptions="assumptions" @close="planOpen = false" />
+        <RealEstatePlanForm :open="planOpen" :plan="plan" :fleet="fleet" :assumptions="assumptions" :outlooks="outlooks" :profile-inflation="profile_inflation" @close="planOpen = false" />
     </FinShell>
 </template>

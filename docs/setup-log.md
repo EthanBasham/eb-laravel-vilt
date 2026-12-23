@@ -6581,3 +6581,22 @@ match or HSA money included, and never took off paycheck deductions that reach n
 - `Flow::spent_deduction_share` → `OutlookBoard::yearly()`'s `payroll_spending`, which both tabs add to the year's expenses.
 - An outlook's own "left over" still leaves these deductions in. Not changed here.
 - `pest --parallel` fails `RentalTaxTest` on `settingsPayload()`, a helper defined in another test file; run in one process it passes.
+
+## 2026-12-23 — Finance: outlooks own inflation and market return (Operation Plans, phase 0)
+
+Reverses the 2026-12-09 per-tab rates, as agreed with the user.
+
+- **`Profile::under($outlook)`** is the one place an outlook replaces the profile's inflation and market return: an
+  unsavable copy (saving throws) that boards and `Fleet::holdings()` read. A plan's own retirement age can go the same way.
+- Retirement tabs: `RetirementRates.vue`, its controller, request and route are gone. `ConversionBoard::world()` takes
+  an outlook (also its rates and contributions for single accounts); `context()` gives `worlds` by report entry.
+  An outlook's pinned balances are still not read there.
+- Real estate plan: `inflation_rate` replaced by `outlook_id`. Appreciation and rent growth stay on the plan.
+- Outlook pages, the glance comparison and Monte Carlo runs follow too. Account projectors no longer move an account
+  with a rate of its own to the outlook's market return: every tool now has the same rule.
+- An outlook's "left over" is now after paycheck deductions that reach no account (`payroll_spending`). Year at a Glance's isn't.
+- **Not dropped:** `fin_profiles.conversion_*_rate`, `withdrawal_*_rate` and `fin_real_estate_plans.inflation_rate` are
+  unread but kept, so a rate set by hand can still be looked up. Check production, then drop them. Locally only user 7 had one
+  (6% growth on the Roth tab; those columns now run at 8%, their accounts' own rate).
+- Compared before and after on the local data: the user's own strategies are unchanged; their outlook's left over is
+  $15,547 lower, all of it the deductions.
