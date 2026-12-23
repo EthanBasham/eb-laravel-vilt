@@ -11,6 +11,10 @@ import { asDate, moneyExact } from '../lib/format';
  * water bill paid as one. The parts become each expense's actual, so they
  * have to add up exactly; until its amount is typed, the last part is
  * whatever the others leave.
+ *
+ * One charge's parts are handed back (`split`) for its row to hold until it
+ * is approved. Several charges have no one row to hold them, so they are
+ * approved here.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -40,7 +44,7 @@ watch(() => props.open, (open) => {
     form.clearErrors();
     form.ids = props.charges.map(({ id }) => id);
     form.lines = props.charges.length === 1 && charge.split
-        ? charge.split.map((line, index) => lineOf(line.flow_id, line.amount, index === 0))
+        ? charge.split.map((line, index) => lineOf(line.flow_id, line.amount, index < charge.split.length - 1))
         : [lineOf(charge.flow_id), lineOf()];
 }, { immediate: true });
 
@@ -65,15 +69,24 @@ const remove = (index) => {
     fillRest();
 };
 
-const save = () => form
-    .transform(({ ids, lines }) => ({ ids, lines: lines.map(({ flow_id: flowId, amount }) => ({ flow_id: flowId, amount })) }))
-    .post('/finance/transactions/split', {
+const partsOf = (lines) => lines.map(({ flow_id: flowId, amount }) => ({ flow_id: flowId, amount: Number(amount) }));
+const isOne = computed(() => props.charges.length === 1);
+const save = () => {
+    if (isOne.value) {
+        emit('split', partsOf(form.lines));
+        dialog.value?.close();
+
+        return;
+    }
+
+    form.transform(({ ids, lines }) => ({ ids, lines: partsOf(lines) })).post('/finance/transactions/split', {
         preserveScroll: true,
         onSuccess: () => {
-            emit('split');
+            emit('split', null);
             dialog.value?.close();
         },
     });
+};
 </script>
 
 <template>
@@ -107,7 +120,7 @@ const save = () => form
 
             <div class="flex justify-end gap-2">
                 <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
-                <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing || !isReady">Approve split</button>
+                <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing || !isReady">{{ isOne ? 'Use this split' : 'Approve split' }}</button>
             </div>
         </form>
     </FinDialog>

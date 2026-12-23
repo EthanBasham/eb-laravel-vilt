@@ -4,6 +4,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\PlaidItem;
 use App\Models\User;
@@ -14,8 +15,8 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     $item = PlaidItem::factory()->create(['user_id' => $this->user->id, 'institution_name' => 'Chase', 'created_at' => '2026-10-01']);
     $this->account = PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'name' => 'Checking', 'mask' => '0000']);
-    $this->groceries = Flow::factory()->for($this->user)->create(['name' => 'Groceries', 'category' => 'food', 'amount' => 600]);
-    $this->dining = Flow::factory()->for($this->user)->create(['name' => 'Eat out', 'category' => 'dining', 'amount' => 300]);
+    $this->groceries = Flow::factory()->for($this->user)->create(['name' => 'Groceries', 'category' => 'food', 'amount' => 600, 'is_essential' => true]);
+    $this->dining = Flow::factory()->for($this->user)->create(['name' => 'Eat out', 'category' => 'dining', 'amount' => 300, 'is_essential' => false]);
 });
 
 /**
@@ -44,15 +45,27 @@ it('lists the transactions to review with their guesses, what they can go agains
             ->where('counts', ['review' => 2, 'deposits' => 1, 'approved' => 0, 'other' => 1])
             ->has('transactions', 1)
             ->where('transactions.0.merchant', "Trader Joe's")
+            ->where('transactions.0.account_id', $this->account->id)
             ->where('transactions.0.account', 'Chase Checking ••0000')
             ->where('transactions.0.flow_name', 'Groceries')
             ->where('transactions.0.guess_reason', 'Plaid: Groceries')
             ->where('expenses', [
-                ['id' => $this->dining->id, 'name' => 'Eat out', 'category_label' => 'Dining'],
-                ['id' => $this->groceries->id, 'name' => 'Groceries', 'category_label' => 'Food'],
+                ['id' => $this->dining->id, 'name' => 'Eat out', 'category_label' => 'Dining', 'is_essential' => false],
+                ['id' => $this->groceries->id, 'name' => 'Groceries', 'category_label' => 'Food', 'is_essential' => true],
             ])
             ->where('review_from', '2026-10-01'));
 });
+
+it('names a transaction\'s account as the fleet does once it is matched', function (array $holding) {
+    $this->account->update(['holding_id' => Holding::factory()->for($this->user)->create($holding)->id]);
+    bankTransaction(['amount' => 5, 'on' => '2026-10-07']);
+
+    $this->actingAs($this->user)->get(route('finance.transactions'))
+        ->assertInertia(fn (Assert $page) => $page->where('transactions.0.account', $holding['name']));
+})->with([
+    'an asset' => [['name' => 'Everyday money', 'type' => 'checking']],
+    'a liability' => [['name' => 'Travel card', 'type' => 'credit_card']],
+]);
 
 it('approves a charge as guessed into its expense actual, replacing a typed figure, and re-guesses the merchant elsewhere', function () {
     Actual::record($this->groceries, now()->startOfMonth(), 400);

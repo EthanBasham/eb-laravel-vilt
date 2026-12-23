@@ -436,11 +436,22 @@ class TransactionGuesser
             return null;
         }
 
+        return $this->recordedTaxPayments($transaction)->first();
+    }
+
+    /**
+     * The recorded tax payments a charge can be: the same amount, paid within
+     * days of it, and not another charge's already.
+     *
+     * @return Builder<TaxPayment>
+     */
+    public function recordedTaxPayments(BankTransaction $transaction): Builder
+    {
         return TaxPayment::query()->where('user_id', $transaction->user_id)
             ->whereBetween('amount', [$transaction->amount - 0.005, $transaction->amount + 0.005])
             ->whereDate('paid_on', '>=', $transaction->on->copy()->subDays(10))->whereDate('paid_on', '<=', $transaction->on->copy()->addDays(10))
             ->whereNotIn('id', BankTransaction::query()->whereNotNull('tax_payment_id')->whereKeyNot($transaction->id)->select('tax_payment_id'))
-            ->inDefaultOrder()->first();
+            ->inDefaultOrder();
     }
 
     /**

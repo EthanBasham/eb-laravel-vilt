@@ -6518,3 +6518,22 @@ with local user 1's `fin_*` rows.
 - A deferred prop, like the Monte Carlo: about 2 seconds for three strategies over 40 years.
 - Slower appreciation also makes later purchases cheaper while rents hold, so a strategy that buys late
   can buy more in that test; the card says when it does. Sudden crashes aren't modelled.
+
+## 2026-12-22 — Transactions: To review is one list again
+
+- User's decision: the page had become too complicated and the guesses too unreliable, so the groups by
+  guessed expense went, with their approve-all buttons, "Needs a decision" and the transfers group. To
+  review is now one list, newest first, each row with its own guess. First step of simplifying the page.
+- Kept: ticking rows to approve together, "Approve this and N more", and suggested deposit matches and
+  splits. The guessing itself (`TransactionGuesser`) is unchanged.
+- Then, also the user's decision: each account has a card of its own rows, in every tab,
+  named as the fleet asset or liability it is matched to (the bank's name when it is matched to none). A
+  transfer seen from both sides is under the account the money left.
+- Then each row became a small form: a type (expense/income, split, transfer, refund, ignore) with what that
+  type needs beside it. Nothing saves until Approve, which sends every ticked row to
+  `finance.transactions.decide` (`TransactionReview::decide()`), all or none. Filling a row in ticks it,
+  and a posted guess that needs nothing more starts ticked.
+- An estimated tax payment is the last choice in a row's expense list (tried as a sixth type button, but
+  they are too rare for one). Approving records a `TaxPayment` from the charge, or links the one
+  already recorded (same amount and details, within 10 days). Undoing leaves it recorded and says so: nothing
+  tells one made here from one the user recorded on the Taxes page.

@@ -12,6 +12,7 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
 use App\Models\User;
 
 /**
@@ -74,7 +75,9 @@ class TransactionsBoard
             'transactions' => $transactions->map(fn (BankTransaction $transaction): array => [
                 ...$transaction->props,
                 'holding_id' => $transaction->account->holding_id,
-                'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
+                'account_id' => $transaction->plaid_account_id,
+                // As the fleet names it; the bank's own name until it is matched.
+                'account' => $holdings->firstWhere('id', $transaction->account->holding_id)->full_name ?? $transaction->account->source,
                 'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $transaction->flow->full_name),
                 'match' => $transaction->transactionMatch?->props,
                 'pair_id' => $pairs[$transaction->id] ?? null,
@@ -98,6 +101,11 @@ class TransactionsBoard
                 ->concat($this->loans->missing($user, $holdings, $month, $inflationRate))->sortBy('on')->values()->all(),
             // What a transfer can be to or from.
             'accounts' => $holdings->filter(fn (Holding $holding): bool => $holding->holds_cash || ! $holding->is_asset)->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name])->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
+            // Recorded on the Taxes page with no charge yet, and who one can be to.
+            'tax_payments' => $tab !== 'review' ? [] : TaxPayment::query()->onlyOwnedBy($user)
+                ->whereNotIn('id', BankTransaction::query()->onlyOwnedBy($user)->whereNotNull('tax_payment_id')->select('tax_payment_id'))
+                ->inDefaultOrder()->get()->map->props->all(),
+            'jurisdictions' => array_map(fn (array $jurisdiction): string => $jurisdiction['label'], config('finance.tax_payment_jurisdictions')),
             'skips' => BillSkip::query()->onlyOwnedBy($user)->whereNull('month')->count(),
             'suggestions' => $tab === 'deposits' ? $this->matcher->suggestions($user, $leaves, $transactions, $inflationRate) : [],
         ];
@@ -145,11 +153,11 @@ class TransactionsBoard
     /**
      * @param  Collection<int, Flow>  $flows
      * @param  Collection<int, string>  $names
-     * @return list<array{id: int, name: string, category_label: string, on?: string|null}> `on` is a one-time income's day.
+     * @return list<array{id: int, name: string, category_label: string, on?: string|null, is_essential?: bool}> `on` is a one-time income's day; `is_essential` an expense's being a need, not a want.
      */
     private function choices(Collection $flows, Collection $names): array
     {
-        return $flows->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $names[$flow->id], 'category_label' => $flow->category_label, ...($flow->is_income ? ['on' => $flow->frequency === 'once' ? $flow->starts_on?->toDateString() : null] : [])])
+        return $flows->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $names[$flow->id], 'category_label' => $flow->category_label, ...($flow->is_income ? ['on' => $flow->frequency === 'once' ? $flow->starts_on?->toDateString() : null] : ['is_essential' => $flow->is_essential])])
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
     }
 }

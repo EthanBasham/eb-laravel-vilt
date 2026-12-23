@@ -1,19 +1,21 @@
 <script setup>
 import { IconChevronDown } from '@tabler/icons-vue';
 import { computed, nextTick, ref, useId } from 'vue';
+import NeedWantMark from './NeedWantMark.vue';
 import { asDate, moneyExact } from '../lib/format';
 
 /**
  * Picks the income or expense a transaction was for, by typing part of its
  * name. For a deposit it opens on just the incomes due around then, with
- * what they were due; the rest are a search away.
+ * what they were due; the rest are a search away. An expense is marked as a
+ * need or a want.
  *
  * The list is a `popover`, so it sits in the top layer and the table's own
  * scrolling can't clip it. It is placed by hand under the button, or above
  * it when there is no room below, and closes when the page scrolls.
  */
 const props = defineProps({
-    // Everything it can be: { id, name, category_label, on? }, `on` being a one-time income's day.
+    // Everything it can be, an `id` being a number or a word for something that is neither: { id, name, category_label, on?, is_essential? }, `on` being a one-time income's day and `is_essential` only an expense's.
     choices: { type: Array, required: true },
     // The ones due around then, likeliest first: { id, amount }.
     dues: { type: Array, default: () => [] },
@@ -22,7 +24,7 @@ const props = defineProps({
     label: { type: String, required: true },
 });
 
-const picked = defineModel({ type: Number, default: null });
+const picked = defineModel({ type: [Number, String], default: null });
 
 const id = useId();
 const button = ref(null);
@@ -103,7 +105,7 @@ const move = async (by) => {
             class="flex w-full items-center justify-between gap-2 rounded-[0.625rem] border border-fin-grey-300 bg-fin-white px-3 py-2 text-left text-sm"
             :class="current ? 'text-fin-black' : 'text-fin-grey-500'"
         >
-            <span class="truncate">{{ current?.name ?? placeholder }}</span>
+            <span class="flex min-w-0 items-center"><NeedWantMark v-if="current?.is_essential !== undefined" :essential="current.is_essential" class="mr-2 shrink-0" /><span class="truncate">{{ current?.name ?? placeholder }}</span></span>
             <IconChevronDown :size="16" class="shrink-0 text-fin-grey-400" />
         </button>
 
@@ -146,7 +148,7 @@ const move = async (by) => {
                         @mousemove="active = index"
                         @click="choose(choice)"
                     >
-                        <span>{{ choice.name }}<span v-if="choice.on" class="ml-1.5 text-xs font-normal text-fin-grey-500">{{ asDate(choice.on) }}</span></span>
+                        <span class="flex min-w-0 items-start"><NeedWantMark v-if="choice.is_essential !== undefined" :essential="choice.is_essential" class="mr-2 shrink-0" /><span>{{ choice.name }}<span v-if="choice.on" class="ml-1.5 text-xs font-normal text-fin-grey-500">{{ asDate(choice.on) }}</span></span></span>
                         <span v-if="choice.amount" class="shrink-0 text-xs font-normal tabular-nums text-fin-grey-500">{{ moneyExact(choice.amount) }} due</span>
                     </li>
                     <li v-if="!options.length" role="presentation" class="px-2.5 py-2 text-fin-grey-500">Nothing by that name.</li>

@@ -12,6 +12,7 @@ use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TaxPayment;
 use App\Models\Finance\TransactionMatch;
 use App\Models\Finance\TransactionMatchLine;
 use App\Models\User;
@@ -93,6 +94,52 @@ class TransactionReview
     }
 
     /**
+     * Approves transactions as what the user decided each to be, all or none
+     * of them. DecideTransactionsRequest sees to it that they can be.
+     *
+     * Each step reads its transactions afresh: approving one re-guesses its
+     * merchant's others, which may be decided about in a later step.
+     *
+     * @param  list<array{id: int, as: string, flow_id?: int|null, holding_id?: int|null, lines?: list<array{flow_id: int, amount: float}>|null, jurisdiction?: string|null, tax_year?: int|null, quarter?: int|null}>  $decisions
+     */
+    public function decide(User $user, array $decisions): void
+    {
+        $byKind = collect($decisions)->groupBy('as');
+        $of = fn (string $kind): Collection => $byKind->get($kind, collect());
+        $read = fn (Collection $decided): Collection => BankTransaction::query()->whereKey($decided->pluck('id'))->get();
+
+        DB::transaction(function () use ($user, $of, $read): void {
+            foreach ($of('split') as $decision) {
+                $lines = array_map(fn (array $line): array => ['flow_id' => (int) $line['flow_id'], 'amount' => round((float) $line['amount'], 2)], $decision['lines']);
+                $this->split($user, $read(collect([$decision])), $lines);
+            }
+
+            foreach ($of('flow')->concat($of('refund'))->groupBy('flow_id') as $flowId => $decided) {
+                $this->approve($user, $read($decided), Flow::query()->with('children')->findOrFail($flowId));
+            }
+
+            foreach ($of('tax_payment') as $decision) {
+                $this->payTax($read(collect([$decision]))->first(), Arr::only($decision, ['jurisdiction', 'tax_year', 'quarter']));
+            }
+
+            [$said, $unsaid] = $of('transfer')->partition(fn (array $decision): bool => array_key_exists('holding_id', $decision));
+
+            foreach ($said->groupBy('holding_id') as $holdingId => $decided) {
+                $this->set($user, $read($decided), 'transfer', Holding::query()->find($holdingId), true);
+            }
+
+            // Together, so that a transfer's two sides find each other.
+            if ($unsaid->isNotEmpty()) {
+                $this->set($user, $read($unsaid), 'transfer');
+            }
+
+            if ($of('ignore')->isNotEmpty()) {
+                $this->set($user, $read($of('ignore')), 'ignored');
+            }
+        });
+    }
+
+    /**
      * Confirms deposits together against the incomes they paid between them,
      * each put down for what it was due around the deposits. One
      * deposit against one income is an ordinary approval.
@@ -151,6 +198,25 @@ class TransactionReview
             foreach ($match->lines()->pluck('flow_id') as $flowId) {
                 $this->rewrite($flowId, $first->month);
             }
+        });
+    }
+
+    /**
+     * Marks a charge an estimated tax payment: the one already recorded for
+     * it when there is one, or else one recorded now from the charge.
+     *
+     * @param  array{jurisdiction: string, tax_year: int, quarter?: int|null}  $details
+     */
+    public function payTax(BankTransaction $charge, array $details): TaxPayment
+    {
+        return DB::transaction(function () use ($charge, $details): TaxPayment {
+            $details = ['jurisdiction' => $details['jurisdiction'], 'tax_year' => (int) $details['tax_year'], 'quarter' => isset($details['quarter']) ? (int) $details['quarter'] : null];
+            $payment = $this->guesser->recordedTaxPayments($charge)->where($details)->first()
+                ?? TaxPayment::query()->create([...$details, 'user_id' => $charge->user_id, 'paid_on' => $charge->on, 'amount' => $charge->amount]);
+
+            $charge->update(['status' => 'tax_payment', 'guessed_as' => 'tax_payment', 'tax_payment_id' => $payment->id, 'flow_id' => null, 'counter_holding_id' => null, 'reviewed_at' => now(), 'is_user_choice' => true]);
+
+            return $payment;
         });
     }
 

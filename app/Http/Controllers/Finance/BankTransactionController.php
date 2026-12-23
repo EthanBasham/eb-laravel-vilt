@@ -9,6 +9,7 @@ use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\AskMerchantRequest;
 use App\Http\Requests\Finance\CountInMonthRequest;
+use App\Http\Requests\Finance\DecideTransactionsRequest;
 use App\Http\Requests\Finance\MatchDepositsRequest;
 use App\Http\Requests\Finance\RecordPriceRequest;
 use App\Http\Requests\Finance\ReviewTransactionsRequest;
@@ -37,6 +38,15 @@ class BankTransactionController extends Controller
             $filters['tab'] ?? 'review',
             isset($filters['month']) ? Carbon::createFromFormat('!Y-m', $filters['month']) : null,
         ));
+    }
+
+    /** Approves transactions as what the user decided each to be. */
+    public function decide(DecideTransactionsRequest $request, TransactionReview $review): RedirectResponse
+    {
+        $decisions = $request->decisions();
+        $review->decide($request->user(), $decisions);
+
+        return back()->with('success', count($decisions).' '.(count($decisions) === 1 ? 'transaction' : 'transactions').' approved.');
     }
 
     /** Confirms deposits together against the incomes they paid. */
@@ -120,9 +130,10 @@ class BankTransactionController extends Controller
         }
 
         if ($request->validated('action') === 'undo') {
+            $hasTaxPayment = $transactions->contains('status', 'tax_payment');
             $review->undo($request->user(), $transactions);
 
-            return back()->with('success', "{$count} {$noun} back up for review.");
+            return back()->with('success', "{$count} {$noun} back up for review.".($hasTaxPayment ? ' The tax payment is still recorded on the Taxes page: remove it there if it was not one.' : ''));
         }
 
         $status = $request->validated('action') === 'transfer' ? 'transfer' : 'ignored';
