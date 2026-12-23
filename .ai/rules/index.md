@@ -4,6 +4,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 
 | Applies to | Rule file |
 | --- | --- |
+| app/{Models/Finance/{BankTransaction,BillSkip},Services/Finance/{LoanPayments,TransferPairs,TransactionGuesser,MonthGlanceBoard,YearGlanceBoard}}.php | .ai/rules/bank-transaction-bill-skip-services-finance.md |
 | app/{Models/Finance/BankTransaction,Services/Finance/Transaction*,Services/Finance/TransactionsBoard,Http/Controllers/Finance/BankTransactionController,Http/Requests/Finance/ReviewTransactionsRequest}.php | .ai/rules/bank-transaction-controller-http-requests-finance.md |
 | app/{Models/Finance/{BankTransaction,TransactionMatch,TransactionMatchLine},Services/Finance/{SplitSuggester,TransferPairs,Transaction*,MonthGlanceBoard},Http/Controllers/Finance/{BankTransactionController,TaxPaymentController},Http/Requests/Finance/{SplitTransactionsRequest,SaveTransactionExpenseRequest,SaveActualRequest}}.php | .ai/rules/bank-transaction-controller-tax-payment-controller-http-requests-finance.md |
 | app/Services/Wargaming/Blueprint*.php, resources/js/wot/Components/Blueprint*.vue, resources/js/wot/Components/Grinding/Blueprint*.vue, resources/js/wot/Pages/Grinding.vue | .ai/rules/blueprints.md |

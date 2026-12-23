@@ -10,6 +10,7 @@ use App\Models\Finance\Actual;
 use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TransactionMatch;
 use App\Models\Finance\TransactionMatchLine;
@@ -73,7 +74,7 @@ class TransactionReview
                 $target = $this->guesser->termFor($target, $transaction, $leaves);
                 $before = $this->snapshot($transaction);
 
-                $transaction->fill(['flow_id' => $target->id, 'tax_payment_id' => null, 'guessed_as' => $target->direction]);
+                $transaction->fill(['flow_id' => $target->id, 'tax_payment_id' => null, 'counter_holding_id' => null, 'guessed_as' => $target->direction]);
 
                 if ($transaction->is_pending) {
                     $transaction->fill(['is_user_choice' => true, 'guess_reason' => 'Your choice'])->save();
@@ -119,7 +120,7 @@ class TransactionReview
             }
 
             foreach ($deposits as $deposit) {
-                $deposit->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'guessed_as' => 'income', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
+                $deposit->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'counter_holding_id' => null, 'guessed_as' => 'income', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
             }
         });
     }
@@ -144,7 +145,7 @@ class TransactionReview
             }
 
             foreach ($charges as $charge) {
-                $charge->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'tax_payment_id' => null, 'guessed_as' => 'expense', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
+                $charge->update(['transaction_match_id' => $match->id, 'flow_id' => null, 'tax_payment_id' => null, 'counter_holding_id' => null, 'guessed_as' => 'expense', 'guess_reason' => null, 'status' => 'approved', 'reviewed_at' => now(), 'is_user_choice' => true]);
             }
 
             foreach ($match->lines()->pluck('flow_id') as $flowId) {
@@ -295,18 +296,22 @@ class TransactionReview
     }
 
     /**
-     * Marks each transaction `transfer` or `ignored`.
+     * Marks each transaction `transfer` or `ignored`. A transfer's other end
+     * is `$counter` when the user said (`isSaid`), null being somewhere not
+     * tracked; else whatever can be told (TransactionGuesser::destinations()).
      *
      * @param  Collection<int, BankTransaction>  $transactions
      */
-    public function set(User $user, Collection $transactions, string $status): void
+    public function set(User $user, Collection $transactions, string $status, ?Holding $counter = null, bool $isSaid = false): void
     {
-        DB::transaction(function () use ($transactions, $status): void {
+        $counters = $status !== 'transfer' || $isSaid ? [] : $this->guesser->destinations($user, $transactions);
+
+        DB::transaction(function () use ($transactions, $status, $counter, $counters): void {
             foreach ($transactions as $transaction) {
                 $this->release($transaction);
                 $before = $this->snapshot($transaction);
 
-                $transaction->fill(['status' => $status, 'guessed_as' => $status, 'flow_id' => null, 'tax_payment_id' => null, 'reviewed_at' => now(), 'is_user_choice' => true])->save();
+                $transaction->fill(['status' => $status, 'guessed_as' => $status, 'flow_id' => null, 'tax_payment_id' => null, 'counter_holding_id' => $counter->id ?? $counters[$transaction->id] ?? null, 'reviewed_at' => now(), 'is_user_choice' => true])->save();
                 $this->rewriteAround($before, $transaction);
             }
         });

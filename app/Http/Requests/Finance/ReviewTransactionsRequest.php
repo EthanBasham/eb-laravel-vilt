@@ -7,6 +7,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 
 /**
  * A decision about some of the user's bank transactions: `approve` them as
@@ -31,6 +32,8 @@ class ReviewTransactionsRequest extends FinanceRequest
             // What some of them were picked to be for instead of their guess, by id.
             'picks' => ['nullable', 'array:'.implode(',', array_filter((array) $this->input('ids'), 'is_scalar')), Rule::prohibitedIf($this->input('action') !== 'approve' || $this->filled('flow_id'))],
             'picks.*' => ['integer', $this->owned(Flow::class)],
+            // The other end of transfers: null is somewhere not tracked, and leaving it out has it worked out.
+            'holding_id' => ['nullable', 'integer', Rule::prohibitedIf($this->input('action') !== 'transfer'), $this->owned(Holding::class)],
             'flow_id' => ['nullable', 'integer', Rule::prohibitedIf($this->input('action') !== 'approve'), $this->owned(Flow::class)],
         ];
     }
@@ -57,6 +60,10 @@ class ReviewTransactionsRequest extends FinanceRequest
                 }
 
                 $transactions = $this->transactions();
+
+                if ($this->filled('holding_id') && $transactions->load('account')->contains(fn (BankTransaction $transaction): bool => $transaction->account->holding_id === $this->integer('holding_id'))) {
+                    $validator->errors()->add('holding_id', 'A transfer goes between two accounts: pick the other one.');
+                }
 
                 foreach ($this->flows() as $flow) {
                     $this->validateFlow($validator, $flow, $this->filled('flow_id') ? $transactions : $transactions->whereIn('id', array_keys($this->picks(), $flow->id)));
@@ -108,6 +115,12 @@ class ReviewTransactionsRequest extends FinanceRequest
     public function transactions(): Collection
     {
         return BankTransaction::query()->whereKey((array) $this->input('ids'))->get();
+    }
+
+    /** The other end the user gave for transfers, if they did. */
+    public function counterHolding(): ?Holding
+    {
+        return $this->filled('holding_id') ? Holding::query()->find($this->input('holding_id')) : null;
     }
 
     public function flow(): ?Flow

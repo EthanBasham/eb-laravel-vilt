@@ -7,8 +7,7 @@ use App\Models\Finance\BankTransaction;
 
 /**
  * Finds the two sides of one transfer: money out of one of the user's
- * connected accounts and the same amount into another within days, both
- * still up for review and neither thought to be an expense or income.
+ * connected accounts and the same amount into another within days.
  */
 class TransferPairs
 {
@@ -16,15 +15,27 @@ class TransferPairs
     private const DAYS = 5;
 
     /**
-     * The incoming side's id by the outgoing one's.
+     * The pairs still up for review, neither side thought to be an expense or
+     * income: the incoming side's id by the outgoing one's.
      *
      * @param  Collection<int, BankTransaction>  $transactions
      * @return array<int, int>
      */
     public function in(Collection $transactions): array
     {
-        $sides = $transactions->filter(fn (BankTransaction $transaction): bool => $transaction->status === 'unreviewed' && $transaction->guessed_as === 'transfer' && ! $transaction->is_pending);
-        $arrivals = $sides->reject->is_spending->keyBy('id');
+        return $this->match($transactions->filter(fn (BankTransaction $transaction): bool => $transaction->status === 'unreviewed' && $transaction->guessed_as === 'transfer' && ! $transaction->is_pending));
+    }
+
+    /**
+     * The incoming side's id by the outgoing one's, among transactions that
+     * may be transfers.
+     *
+     * @param  Collection<int, BankTransaction>  $sides
+     * @return array<int, int>
+     */
+    public function match(Collection $sides): array
+    {
+        $arrivals = $sides->toBase()->reject->is_spending->keyBy('id');
         $pairs = [];
 
         foreach ($sides->filter->is_spending->sortBy([['on', 'asc'], ['id', 'asc']]) as $sent) {

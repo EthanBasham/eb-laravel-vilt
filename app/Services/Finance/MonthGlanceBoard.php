@@ -65,6 +65,7 @@ class MonthGlanceBoard
         private TaxBoard $taxes,
         private CardStatements $statements,
         private BalanceRecorder $recorder,
+        private LoanPayments $loanPayments,
     ) {}
 
     /**
@@ -149,13 +150,16 @@ class MonthGlanceBoard
         }
 
         // A flotilla's loans are one row, and every other loan one of its own.
-        // Paid on the loans, so nothing is recorded against them: once the
-        // month's spending is being recorded they count as paid as planned.
+        // Nothing is recorded against them: one checked against the bank is
+        // what the bank shows was paid, and any other counts as paid as planned
+        // once the month's spending is being recorded.
         $loans = $holdings->where('side', 'liability');
         $isRecordingExpenses = $rows->where('direction', 'expense')->contains(fn (array $row): bool => $row['actual'] !== null || $row['unreviewed'] !== null);
-        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['id' => "loans-{$flotilla->id}", 'name' => "{$flotilla->name} loan payments", 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
-            ->concat($loans->whereNull('flotilla_id')->map(fn (Holding $loan): array => ['id' => "loan-{$loan->id}", 'name' => "{$loan->name} payment", 'landings' => collect([$loan->landingIn($month, $inflationRate)])->where('amount', '>', 0)]))
-            ->filter(fn (array $row): bool => $row['landings']->isNotEmpty())
+        $paid = $this->loanPayments->between($user, $loans, $month, $month);
+        $loanRows = $flotillas->map(fn (Flotilla $flotilla): array => ['id' => "loans-{$flotilla->id}", 'loans' => $loans->where('flotilla_id', $flotilla->id), 'name' => "{$flotilla->name} loan payments", 'landings' => collect($flotilla->loanLandingsIn($month, $inflationRate))])
+            ->concat($loans->whereNull('flotilla_id')->map(fn (Holding $loan): array => ['id' => "loan-{$loan->id}", 'loans' => collect([$loan]), 'name' => "{$loan->name} payment", 'landings' => collect([$loan->landingIn($month, $inflationRate)])->where('amount', '>', 0)]))
+            ->map(fn (array $row): array => [...$row, ...$this->loansPaid($row['loans'], $paid, $month, $isRecordingExpenses, $inflationRate)])
+            ->filter(fn (array $row): bool => $row['landings']->isNotEmpty() || $row['transaction_count'] > 0)
             ->map(fn (array $loans): array => [
                 'id' => $loans['id'],
                 'name' => $loans['name'],
@@ -166,10 +170,12 @@ class MonthGlanceBoard
                 'household' => null,
                 'planned' => round((float) $loans['landings']->sum('amount'), 2),
                 'escrow' => round((float) $loans['landings']->sum('escrow'), 2),
-                'actual' => $isRecordingExpenses ? round((float) $loans['landings']->sum('amount'), 2) : null,
-                'unreviewed' => null,
-                'transaction_count' => 0,
-                'variance' => $isRecordingExpenses ? 0.0 : null,
+                'actual' => $loans['actual'],
+                'unreviewed' => $loans['unreviewed'],
+                'transaction_count' => $loans['transaction_count'],
+                'variance' => $loans['actual'] === null && $loans['unreviewed'] === null ? null : round((float) $loans['landings']->sum('amount') - ($loans['actual'] ?? 0.0) - ($loans['unreviewed'] ?? 0.0), 2),
+                // Paid once the bank shows it, rather than taken as planned.
+                'is_checked' => $loans['is_checked'],
                 'landings' => $loans['landings']->whereNotNull('on')->values()->all(),
                 // A loan with no payment day is spread over the month.
                 'spread' => round((float) $loans['landings']->whereNull('on')->sum('amount'), 2),
@@ -265,6 +271,24 @@ class MonthGlanceBoard
             // What the flow form offers as "belongs to".
             'holdings' => $this->fleet->flowOwners($user),
         ];
+    }
+
+    /**
+     * What was paid on some loans in a month: what the bank shows for those
+     * checked against it, and for the others what was planned, once the
+     * month's spending is being recorded.
+     *
+     * @param  Collection<int, Holding>  $loans
+     * @param  array<string, array{actual: float|null, unreviewed: float|null, count: int}>  $paid  LoanPayments::between().
+     * @return array{actual: float|null, unreviewed: float|null, transaction_count: int, is_checked: bool}
+     */
+    private function loansPaid(Collection $loans, array $paid, Carbon $month, bool $isRecordingExpenses, ?float $inflationRate): array
+    {
+        $rows = $loans->toBase()->map(fn (Holding $loan): array => $paid["{$loan->id}@{$month->format('Y-m')}"]
+            ?? ['actual' => $isRecordingExpenses ? $loan->landingIn($month, $inflationRate)['amount'] : null, 'unreviewed' => null, 'count' => 0, 'is_planned' => true]);
+        $sum = fn (string $key): ?float => $rows->whereNotNull($key)->isEmpty() ? null : round((float) $rows->sum($key), 2);
+
+        return ['actual' => $sum('actual'), 'unreviewed' => $sum('unreviewed'), 'transaction_count' => $rows->sum('count'), 'is_checked' => $rows->doesntContain('is_planned', true)];
     }
 
     /**

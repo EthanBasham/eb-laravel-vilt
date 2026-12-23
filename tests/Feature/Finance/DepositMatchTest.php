@@ -182,7 +182,7 @@ it('guesses a check to be a one-time income of the two weeks before, not a trans
 
     expect($first->refresh())->flow_id->toBe($november->id)->guess_reason->toBe('Matches Talk in November, $600.00 on Nov 29')
         ->and($second->refresh()->flow_id)->toBe($december->id)
-        ->and($other->refresh())->guessed_as->toBe('transfer')->flow_id->toBeNull();
+        ->and($other->refresh())->guessed_as->toBeNull()->flow_id->toBeNull();
 });
 
 it('does not take a one-time income as a precedent for the next check, nor offer it once paid', function () {
@@ -192,9 +192,9 @@ it('does not take a one-time income as a precedent for the next check, nor offer
 
     app(TransactionGuesser::class)->guess($this->user, collect([$next]));
 
-    expect($next->refresh()->guessed_as)->toBe('transfer');
+    expect($next->refresh()->guessed_as)->toBeNull();
 
-    $this->actingAs($this->user)->get(route('finance.transactions'))
+    $this->actingAs($this->user)->get(route('finance.transactions', ['tab' => 'deposits']))
         ->assertInertia(fn (Assert $page) => $page->where('dues.2026-12-18', fn ($dues) => collect($dues)->pluck('id')->doesntContain($talk->id)));
 });
 

@@ -162,7 +162,7 @@ class TransactionSync
             'transaction_id' => $plaid['transaction_id'],
             'status' => 'unreviewed',
             'is_user_choice' => false,
-            ...($pending?->only(['flow_id', 'counts_in', 'tax_payment_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
+            ...($pending?->only(['flow_id', 'counts_in', 'tax_payment_id', 'counter_holding_id', 'guessed_as', 'guess_reason', 'is_user_choice']) ?? []),
         ]);
 
         $pending?->delete();

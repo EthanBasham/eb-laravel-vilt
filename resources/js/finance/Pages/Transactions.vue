@@ -30,6 +30,11 @@ import { asDate, moneyExact } from '../lib/format';
  * a decision: a new price can be recorded, and the charge counted in the
  * month it was for. Bills with no charge at all are listed on top.
  *
+ * A transfer names the account at its other end. One nobody can tell it for
+ * needs a decision, and it is remembered for the merchant; money in that left
+ * none of the user's accounts is a deposit, not a transfer. A loan's payment
+ * is checked against what the loan was due, and listed on top when missing.
+ *
  * Deposits are only checked: each set against an income shows whether it
  * brought in what the income was expected to put in the bank (its
  * take-home, for a paycheck). Confirming one records nothing. Deposits that
@@ -55,13 +60,15 @@ const props = defineProps({
     // What a transaction can be put against: { id, name, category_label }.
     expenses: Array,
     incomes: Array,
+    // What a transfer can be to or from: { id, name }.
+    accounts: Array,
     // By day, what each income was due around then: { id, amount, payday? }, largest first.
     dues: Object,
     // Deposits that add up to several incomes: { ids, flow_ids, total }.
     suggestions: Array,
     // What bills were due, by expense: { is_exact, is_spaced, can_change, landings: [{ on, amount, charges }] }.
     bills: Object,
-    // Bills with no charge: { flow_id, name, on, amount }; and how many are never looked for.
+    // Bills and loan payments with no charge: { flow_id, holding_id, name, on, amount }; and how many are never looked for.
     missing: Array,
     skips: Number,
 });
@@ -78,10 +85,14 @@ const pickMonth = (event) => router.get(hrefOf(props.tab, event.target.value || 
 
 // What each row is set against, starting from its guess; and which are ticked.
 const picks = ref({});
+// The account at each transfer's other end: its id, 'none' for one not tracked, '' while not known.
+const ends = ref({});
+const endOf = (transaction) => transaction.counter_holding_id ?? (transaction.needs_end ? '' : 'none');
 const selected = ref([]);
 
 watch(() => props.transactions, (transactions) => {
     picks.value = Object.fromEntries(transactions.map((transaction) => [transaction.id, transaction.flow_id]));
+    ends.value = Object.fromEntries(transactions.map((transaction) => [transaction.id, endOf(transaction)]));
     selected.value = selected.value.filter((id) => transactions.some((transaction) => transaction.id === id && transaction.status === 'unreviewed'));
 }, { immediate: true });
 
@@ -166,7 +177,19 @@ const monthsFor = (transaction) => {
 };
 const countIn = (transaction, month) => visit('put', `/finance/transactions/${transaction.id}/month`, { month });
 const ask = (transaction, asks) => visit('put', `/finance/transactions/${transaction.id}/ask`, { asks });
-const skipBill = (bill, month) => visit('post', '/finance/bill-skips', { flow_id: bill.flow_id, month });
+const skipBill = (bill, month) => visit('post', '/finance/bill-skips', { ...(bill.holding_id ? { holding_id: bill.holding_id } : { flow_id: bill.flow_id }), month });
+
+// A transfer's other end, asked for when its other side isn't here to say.
+const isTransfer = (transaction) => (transaction.status === 'transfer' || (isOpen(transaction) && transaction.guessed_as === 'transfer' && !picks.value[transaction.id]));
+const endsFor = (transaction) => props.accounts.filter((account) => account.id !== transaction.holding_id);
+const isEndChanged = (transaction) => ends.value[transaction.id] !== endOf(transaction);
+const sendTransfer = (transaction) => visit('post', '/finance/transactions/review', {
+    action: 'transfer',
+    ids: idsOf(transaction),
+    // Left out unless it was said, and then worked out.
+    ...(!transaction.pair_id && isEndChanged(transaction) ? { holding_id: ends.value[transaction.id] === 'none' ? null : ends.value[transaction.id] } : {}),
+});
+const pickEnd = (transaction) => { if (transaction.status === 'transfer') sendTransfer(transaction); };
 
 // To review in groups; every other tab is one group with no heading.
 const opened = ref(new Set());
@@ -188,7 +211,7 @@ const groups = computed(() => {
 
     const byKey = new Map();
     rows.value.forEach((transaction) => {
-        const needsDeciding = transaction.split || needsLook(transaction) || (!transaction.flow_id && !kinds[transaction.guessed_as]);
+        const needsDeciding = transaction.split || transaction.needs_end || needsLook(transaction) || (!transaction.flow_id && !kinds[transaction.guessed_as]);
         const key = needsDeciding ? 'decide' : (transaction.flow_id ?? transaction.guessed_as);
         byKey.set(key, [...(byKey.get(key) ?? []), transaction]);
     });
@@ -196,7 +219,7 @@ const groups = computed(() => {
     const order = (group) => (group.key === 'decide' ? 0 : typeof group.key === 'number' ? 1 : 2 + Object.keys(kinds).indexOf(group.key));
 
     return Array.from(byKey, ([key, transactions]) => {
-        const ready = transactions.filter((transaction) => !transaction.is_pending && !isChanged(transaction));
+        const ready = transactions.filter((transaction) => !transaction.is_pending && !isChanged(transaction) && !isEndChanged(transaction));
 
         return {
             key,
@@ -253,7 +276,8 @@ const payerOf = (suggestion) => props.transactions.find((transaction) => transac
 const accept = ({ ids, flow_ids: flowIds }) => visit('post', '/finance/transactions/match', { ids, flow_ids: flowIds });
 
 // Approves one row: as guessed, or moved to what was picked on it.
-const approve = (transaction) => send('approve', [transaction.id], isChanged(transaction) ? picks.value[transaction.id] : null);
+const approve = (transaction) => (isTransfer(transaction) ? sendTransfer(transaction) : send('approve', [transaction.id], isChanged(transaction) ? picks.value[transaction.id] : null));
+const canApprove = (transaction) => !!picks.value[transaction.id] || transaction.guessed_as === 'tax_payment' || (isTransfer(transaction) && !transaction.is_pending && ends.value[transaction.id] !== '');
 
 const amountOf = (transaction) => (transaction.amount < 0 ? `+${moneyExact(-transaction.amount)}` : moneyExact(transaction.amount));
 const guessLabel = (transaction) => ({ transfer: 'Transfer', ignored: 'Ignore', tax_payment: 'Estimated tax payment' })[transaction.guessed_as] ?? null;
@@ -314,8 +338,8 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
             <section v-if="missing.length" class="rounded-2xl border border-fin-gold-300 bg-fin-gold-100 px-5 py-4 text-sm" aria-label="Bills not seen">
                 <p class="font-medium text-fin-black">{{ missing.length === 1 ? 'A bill was due with no charge for it' : `${missing.length} bills were due with no charge for them` }}</p>
                 <ul class="mt-2 flex flex-col gap-2">
-                    <li v-for="bill in missing" :key="`${bill.flow_id}@${bill.on}`" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                        <span class="text-fin-charcoal"><Link :href="`/finance/cashflow/expenses/${bill.flow_id}`" class="font-medium underline">{{ bill.name }}</Link>, {{ moneyExact(bill.amount) }} on {{ asDate(bill.on, { month: 'short', day: 'numeric' }) }}</span>
+                    <li v-for="bill in missing" :key="`${bill.flow_id ?? `loan-${bill.holding_id}`}@${bill.on}`" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                        <span class="text-fin-charcoal"><Link :href="bill.holding_id ? `/finance/fleet/${bill.holding_id}` : `/finance/cashflow/expenses/${bill.flow_id}`" class="font-medium underline">{{ bill.name }}</Link>, {{ moneyExact(bill.amount) }} on {{ asDate(bill.on, { month: 'short', day: 'numeric' }) }}</span>
                         <span class="flex gap-4">
                             <button type="button" class="font-medium text-fin-green-700 underline" :disabled="busy" :aria-label="`${bill.name} was paid another way`" @click="skipBill(bill, bill.on.slice(0, 7))">Paid another way</button>
                             <button type="button" class="font-medium text-fin-green-700 underline" :disabled="busy" :aria-label="`Never look for ${bill.name}`" @click="skipBill(bill, null)">Never look for it</button>
@@ -436,10 +460,21 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                     <span v-else class="block text-xs text-fin-grey-500">{{ transaction.amount > 0 ? 'Split' : 'Confirmed together' }}</span>
                                 </template>
                                 <template v-else>
-                                    <span class="text-fin-charcoal">{{ transaction.flow_name ?? (transaction.tax_payment ? paymentLabel(transaction.tax_payment) : '—') }}</span>
+                                    <span v-if="!isTransfer(transaction)" class="text-fin-charcoal">{{ transaction.flow_name ?? (transaction.tax_payment ? paymentLabel(transaction.tax_payment) : '—') }}</span>
                                     <span v-if="transaction.differs" class="block text-xs font-medium text-fin-red-600">Expected {{ moneyExact(transaction.expected) }}, got {{ moneyExact(-transaction.amount) }}</span>
                                     <span v-if="statusLabel(transaction)" class="block text-xs" :class="transaction.is_removed ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ statusLabel(transaction) }}</span>
                                 </template>
+                                <label v-if="isTransfer(transaction) && !transaction.pair_id" class="fin-field mt-2 flex max-w-80 items-center gap-2 text-xs text-fin-grey-500">
+                                    {{ transaction.amount > 0 ? 'To' : 'From' }}
+                                    <select v-model="ends[transaction.id]" class="min-w-0 flex-1" :disabled="busy" :aria-label="`Account ${transaction.merchant} went ${transaction.amount > 0 ? 'to' : 'from'}`" @change="pickEnd(transaction)">
+                                        <option v-if="transaction.needs_end" value="" disabled>Which account?</option>
+                                        <option v-for="account in endsFor(transaction)" :key="account.id" :value="account.id">{{ account.name }}</option>
+                                        <option value="none">Somewhere not tracked here</option>
+                                    </select>
+                                </label>
+                                <span v-if="transaction.loan && isTransfer(transaction)" class="mt-1 block text-xs font-medium text-fin-charcoal">
+                                    {{ moneyExact(Math.abs(transaction.amount - transaction.loan.planned)) }} {{ transaction.amount > transaction.loan.planned ? 'more' : 'less' }} than the {{ moneyExact(transaction.loan.planned) }} planned on <Link :href="`/finance/fleet/${transaction.loan.id}`" class="underline">{{ transaction.loan.name }}</Link>.
+                                </span>
                                 <template v-for="bill in [billOf(transaction)].filter(Boolean)" :key="bill.on">
                                     <span v-if="bill.month" class="mt-1 block text-xs font-medium text-fin-charcoal">
                                         Due {{ asDate(bill.on, { month: 'short', day: 'numeric' }) }}.
@@ -459,12 +494,12 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
                                         v-if="!transaction.split"
                                         type="button"
                                         class="fin-icon-btn"
-                                        :disabled="busy || (!picks[transaction.id] && transaction.guessed_as !== 'tax_payment')"
+                                        :disabled="busy || !canApprove(transaction)"
                                         :aria-label="transaction.is_pending ? `Keep this choice for ${transaction.merchant}` : `Approve ${transaction.merchant}`"
                                         :title="transaction.is_pending ? 'Keep this choice for when it posts' : 'Approve'"
                                         @click="approve(transaction)"
                                     ><IconCheck :size="16" /></button>
-                                    <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', idsOf(transaction))"><IconArrowsExchange :size="16" /></button>
+                                    <button v-if="!isTransfer(transaction)" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`${transaction.merchant} is a transfer`" title="Transfer" @click="send('transfer', idsOf(transaction))"><IconArrowsExchange :size="16" /></button>
                                     <button type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Ignore ${transaction.merchant}`" title="Ignore" @click="send('ignore', idsOf(transaction))"><IconEyeOff :size="16" /></button>
                                 </template>
                                 <button v-else-if="!transaction.is_removed" type="button" class="fin-icon-btn" :disabled="busy" :aria-label="`Put ${transaction.merchant} back up for review`" title="Undo" @click="send('undo', transaction.match ? transaction.match.transactions.map((deposit) => deposit.id) : [transaction.id])"><IconArrowBackUp :size="16" /></button>

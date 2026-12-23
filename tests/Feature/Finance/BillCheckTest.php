@@ -165,7 +165,7 @@ it('lists the bills due with no charge, but not ones paid, recorded, just due or
     Flow::factory()->for($this->user)->create(['name' => 'Budget', 'amount' => 400, 'frequency' => 'monthly', 'schedule' => null]);
     $this->insurance->recordExactActuals(null);
 
-    expect(pageProps()['missing'])->toEqual([['flow_id' => $this->insurance->id, 'name' => 'Car Insurance', 'on' => '2026-12-02', 'amount' => 98]]);
+    expect(pageProps()['missing'])->toEqual([['flow_id' => $this->insurance->id, 'holding_id' => null, 'name' => 'Car Insurance', 'on' => '2026-12-02', 'amount' => 98]]);
 
     // Nothing is missed when the bank has not been read since.
     $this->item->update(['refreshed_at' => '2026-12-05 09:00']);

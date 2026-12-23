@@ -126,7 +126,7 @@ class BankTransactionController extends Controller
         }
 
         $status = $request->validated('action') === 'transfer' ? 'transfer' : 'ignored';
-        $review->set($request->user(), $transactions, $status);
+        $review->set($request->user(), $transactions, $status, $request->counterHolding(), $request->has('holding_id'));
 
         return back()->with('success', "{$count} {$noun} ".($status === 'transfer' ? 'marked as transfers.' : 'ignored.'));
     }

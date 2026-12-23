@@ -2,11 +2,13 @@
 
 namespace App\Services\Finance;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TaxPayment;
 use App\Models\User;
@@ -26,7 +28,9 @@ use App\Models\User;
  *     that matches an income as in 6: that income.
  *  4. The expense its merchant is named like ("Belden Reserve").
  *  5. Plaid's category, when it is one that moves money between accounts
- *     (a card or loan payment): a transfer.
+ *     (a card or loan payment): a transfer. Money into a bank account only
+ *     when it left another of the user's: else it came from outside, and is
+ *     a deposit to place.
  *  6. Its amount and day: a charge within 2% (at least $1) of what an
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
@@ -38,13 +42,18 @@ use App\Models\User;
  *     exactly one landing that month fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
  *
+ * A transfer is also given its other end: see destinations().
+ *
  * Anything else is left unassigned, and so is every charge at a merchant
  * the user asked to decide each time (AskedMerchant), but a tax payment. A transaction the user has placed
  * (`is_user_choice`) is never guessed over, and nor is a reviewed one.
  */
 class TransactionGuesser
 {
-    public function __construct(private Fleet $fleet) {}
+    /** How far a payment can be from what a loan is due and still be taken for it, as a share. */
+    private const LOAN_LEEWAY = 0.1;
+
+    public function __construct(private Fleet $fleet, private TransferPairs $pairs) {}
 
     /**
      * Guesses each of the user's transactions given, saving what changed.
@@ -62,6 +71,7 @@ class TransactionGuesser
         $leaves = $this->leaves($user);
         $inflationRate = Profile::for($user)->inflation_rate;
         $decisions = $this->decisions($user);
+        $others = $this->otherSides($user, $transactions);
         $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
 
         foreach ($transactions as $transaction) {
@@ -69,7 +79,7 @@ class TransactionGuesser
             [$as, $flowId, $reason] = match (true) {
                 $payment !== null => ['tax_payment', null, 'Matches the estimated tax payment you recorded'],
                 $transaction->is_spending && $asked->contains($transaction->merchant_key) => [null, null, null],
-                default => $this->guessOne($transaction, $leaves, $decisions, $inflationRate),
+                default => $this->guessOne($transaction, $leaves, $decisions, $inflationRate, isFromOutside: $this->isMoneyIntoBank($transaction) && ! isset($others[$transaction->id])),
             };
 
             // Counted in another month, it may be for another term.
@@ -78,11 +88,105 @@ class TransactionGuesser
             }
 
             $transaction->fill(['guessed_as' => $as, 'flow_id' => $flowId, 'tax_payment_id' => $payment?->id, 'guess_reason' => $reason]);
+        }
+
+        $destinations = $this->destinations($user, $transactions->where('guessed_as', 'transfer'), $decisions, $others);
+
+        foreach ($transactions as $transaction) {
+            $transaction->fill(['counter_holding_id' => $destinations[$transaction->id] ?? null]);
 
             if ($transaction->isDirty()) {
                 $transaction->save();
             }
         }
+    }
+
+    /**
+     * The holding at the other end of each transfer, by transaction id, for
+     * those it can be told for: the account its other side is in; where the
+     * user said this merchant's went before; for cash taken out, the one
+     * holding that is cash; for a loan or card payment, the one paid from
+     * that account (a loan, about that much); and else the one account at
+     * the institution the merchant is named for.
+     *
+     * @param  Collection<int, BankTransaction>  $transfers
+     * @param  Collection<string, Collection<int, BankTransaction>>|null  $decisions
+     * @param  array<int, BankTransaction>|null  $others
+     * @return array<int, int>
+     */
+    public function destinations(User $user, Collection $transfers, ?Collection $decisions = null, ?array $others = null): array
+    {
+        if ($transfers->isEmpty()) {
+            return [];
+        }
+
+        $decisions ??= $this->decisions($user);
+        $others ??= $this->otherSides($user, $transfers);
+        $holdings = $this->fleet->leaves($this->fleet->holdings($user));
+        $only = fn (Collection $fits): ?int => $fits->count() === 1 ? $fits->first()->id : null;
+
+        return $transfers->toBase()->mapWithKeys(function (BankTransaction $transfer) use ($decisions, $others, $holdings, $only): array {
+            $ownId = $transfer->account->holding_id;
+
+            if (isset($others[$transfer->id])) {
+                return [$transfer->id => $others[$transfer->id]->account->holding_id];
+            }
+
+            $before = $this->isAnonymous($transfer) ? null : $decisions->get($transfer->merchant_key)?->first(fn (BankTransaction $decision): bool => $decision->status === 'transfer' && $decision->counter_holding_id !== null);
+
+            if ($before !== null && $before->counter_holding_id !== $ownId) {
+                return [$transfer->id => $before->counter_holding_id];
+            }
+
+            if (! $transfer->is_spending) {
+                return [$transfer->id => null];
+            }
+
+            $paidFromHere = $holdings->where('side', 'liability')->where('payment_account_id', $ownId)->whereNotNull('payment_account_id');
+
+            return [$transfer->id => match (true) {
+                $transfer->category_detailed === 'TRANSFER_OUT_WITHDRAWAL' => $only($holdings->where('type', 'cash')),
+                $transfer->category_detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' => $only($paidFromHere->filter->has_rewards),
+                $transfer->category === 'LOAN_PAYMENTS' => $only($paidFromHere->reject->has_rewards->filter(function (Holding $loan) use ($transfer): bool {
+                    $due = $loan->landingIn($transfer->month)['amount'];
+
+                    return $due > 0 && abs($transfer->amount - $due) <= $due * self::LOAN_LEEWAY;
+                })),
+                default => $only($holdings->filter(fn (Holding $holding): bool => $holding->id !== $ownId && $holding->holds_cash && filled($holding->institution)
+                    && str_contains(" {$transfer->merchant_key} ", ' '.BankTransaction::keyFor(null, $holding->institution).' '))),
+            }];
+        })->filter()->all();
+    }
+
+    /**
+     * The other side of each transaction that may be a transfer, from what
+     * else the user's accounts did within days, by its id.
+     *
+     * @param  Collection<int, BankTransaction>  $transactions
+     * @return array<int, BankTransaction>
+     */
+    private function otherSides(User $user, Collection $transactions): array
+    {
+        $sides = BankTransaction::query()->onlyOwnedBy($user)->whereNull('removed_at')->whereIn('status', ['unreviewed', 'transfer'])
+            ->where(fn (Builder $query) => $query->whereIn('category', config('finance.plaid_categories.transfers'))->orWhere('guessed_as', 'transfer'))
+            ->whereBetween('on', [$transactions->min('on')->copy()->subDays(10), $transactions->max('on')->copy()->addDays(10)])
+            ->with('account')->get()->keyBy('id');
+
+        return collect($this->pairs->match($sides))
+            ->flatMap(fn (int $inId, int $outId): array => [[$outId, $sides[$inId]], [$inId, $sides[$outId]]])
+            ->mapWithKeys(fn (array $side): array => [$side[0] => $side[1]])->all();
+    }
+
+    /** Money into a bank account, as against a payment a card or a loan took. */
+    private function isMoneyIntoBank(BankTransaction $transaction): bool
+    {
+        return $transaction->amount < 0 && $transaction->account->type === 'depository';
+    }
+
+    /** A check or cash: from or to anyone. */
+    private function isAnonymous(BankTransaction $transaction): bool
+    {
+        return $transaction->merchant_name === null && in_array($transaction->category_detailed, config('finance.plaid_categories.anonymous'), true);
     }
 
     /**
@@ -132,11 +236,10 @@ class TransactionGuesser
      * @param  Collection<string, Collection<int, BankTransaction>>  $decisions
      * @return array{0: string|null, 1: int|null, 2: string|null}
      */
-    private function guessOne(BankTransaction $transaction, Collection $leaves, Collection $decisions, ?float $inflationRate): array
+    private function guessOne(BankTransaction $transaction, Collection $leaves, Collection $decisions, ?float $inflationRate, bool $isFromOutside): array
     {
         $config = config('finance.plaid_categories');
-        $isAnonymous = $transaction->merchant_name === null && in_array($transaction->category_detailed, $config['anonymous'], true);
-        $before = $isAnonymous ? null : $decisions->get($transaction->merchant_key, collect())
+        $before = $this->isAnonymous($transaction) ? null : $decisions->get($transaction->merchant_key, collect())
             ->first(fn (BankTransaction $decision): bool => $this->isPrecedent($decision, $transaction, $leaves, $inflationRate));
 
         if ($before !== null && $before->status === 'transfer') {
@@ -171,7 +274,7 @@ class TransactionGuesser
         }
 
         // Before amounts: a $25 card payment is not the $25 phone bill due that week.
-        if (in_array($transaction->category, $config['transfers'], true)) {
+        if (! $isFromOutside && in_array($transaction->category, $config['transfers'], true)) {
             return ['transfer', null, 'Plaid: '.$this->categoryLabel($transaction->category)];
         }
 
@@ -415,9 +518,9 @@ class TransactionGuesser
         return BankTransaction::query()->onlyOwnedBy($user)
             ->whereIn('status', ['approved', 'transfer', 'ignored'])
             ->orderByDesc('reviewed_at')->orderByDesc('id')
-            ->get(['id', 'merchant_key', 'name', 'merchant_name', 'status', 'flow_id', 'amount'])
+            ->get(['id', 'merchant_key', 'name', 'merchant_name', 'status', 'flow_id', 'counter_holding_id', 'amount'])
             ->groupBy('merchant_key')
-            ->map(fn (Collection $decisions): Collection => $decisions->unique(fn (BankTransaction $decision): string => "{$decision->status}@{$decision->flow_id}")->values());
+            ->map(fn (Collection $decisions): Collection => $decisions->unique(fn (BankTransaction $decision): string => "{$decision->status}@{$decision->flow_id}@{$decision->counter_holding_id}")->values());
     }
 
     private function runsOn(Flow $flow, Carbon $on): bool

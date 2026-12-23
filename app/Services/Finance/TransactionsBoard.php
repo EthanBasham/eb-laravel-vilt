@@ -9,6 +9,7 @@ use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\BillSkip;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -37,7 +38,7 @@ class TransactionsBoard
 
     private const LIMIT = 500;
 
-    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher, private TransferPairs $pairs, private SplitSuggester $splits, private BillChecker $bills) {}
+    public function __construct(private TransactionGuesser $guesser, private TransactionSync $sync, private DepositMatcher $matcher, private TransferPairs $pairs, private SplitSuggester $splits, private BillChecker $bills, private LoanPayments $loans, private Fleet $fleet) {}
 
     /**
      * @return array<string, mixed>
@@ -57,6 +58,7 @@ class TransactionsBoard
         $pairs = $tab === 'review' ? $this->pairs->in($transactions) : [];
         $splits = $tab === 'review' ? $this->splits->for($transactions, $leaves, $inflationRate) : [];
 
+        $holdings = $this->fleet->leaves($this->fleet->holdings($user));
         $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
         $months = BankTransaction::query()->onlyOwnedBy($user)->get(['on', 'counts_in'])
             ->map(fn (BankTransaction $transaction): string => $transaction->month->format('Y-m'))->unique()->sortDesc()->values();
@@ -71,6 +73,7 @@ class TransactionsBoard
             'review_from' => $from->toDateString(),
             'transactions' => $transactions->map(fn (BankTransaction $transaction): array => [
                 ...$transaction->props,
+                'holding_id' => $transaction->account->holding_id,
                 'account' => trim(($transaction->account->item->institution_name ?? '').' '.$transaction->account->label),
                 'flow_name' => $transaction->flow === null ? null : ($names[$transaction->flow_id] ?? $transaction->flow->full_name),
                 'match' => $transaction->transactionMatch?->props,
@@ -79,6 +82,10 @@ class TransactionsBoard
                 'tax_payment' => $transaction->taxPayment?->props,
                 // Guessed from what the user decided about the merchant before.
                 'is_remembered' => $transaction->flow_id !== null && str_starts_with($transaction->guess_reason ?? '', 'You approved'),
+                // What the loan a payment went to was due, when it came to something else.
+                'loan' => $this->loans->check($transaction, $holdings, $inflationRate),
+                // A transfer whose other end nobody knows, nor has been asked about before.
+                'needs_end' => $transaction->status === 'unreviewed' && $transaction->guessed_as === 'transfer' && $transaction->counter_holding_id === null && ! in_array($transaction->id, [...array_keys($pairs), ...$pairs], true) && ! str_starts_with($transaction->guess_reason ?? '', 'You marked'),
                 'is_asked' => $asked->contains($transaction->merchant_key),
                 ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
@@ -87,7 +94,10 @@ class TransactionsBoard
             'dues' => $this->matcher->dues($user, $leaves, $transactions->filter(fn (BankTransaction $transaction): bool => $transaction->amount < 0 && $transaction->status === 'unreviewed')->map(fn (BankTransaction $transaction): string => $transaction->on->toDateString()), $inflationRate),
             // What each bill was due, to check its charges against; and those with no charge, not even part of one a split is suggested for.
             'bills' => in_array($tab, ['review', 'approved'], true) ? (object) $this->bills->bills($user, $leaves, $transactions, $inflationRate) : (object) [],
-            'missing' => $tab === 'review' ? $this->bills->missing($user, $leaves->whereNotIn('id', collect($splits)->flatten(1)->pluck('flow_id')), $from, $month, $inflationRate) : [],
+            'missing' => $tab !== 'review' ? [] : collect($this->bills->missing($user, $leaves->whereNotIn('id', collect($splits)->flatten(1)->pluck('flow_id')), $from, $month, $inflationRate))
+                ->concat($this->loans->missing($user, $holdings, $month, $inflationRate))->sortBy('on')->values()->all(),
+            // What a transfer can be to or from.
+            'accounts' => $holdings->filter(fn (Holding $holding): bool => $holding->holds_cash || ! $holding->is_asset)->map(fn (Holding $holding): array => ['id' => $holding->id, 'name' => $holding->full_name])->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all(),
             'skips' => BillSkip::query()->onlyOwnedBy($user)->whereNull('month')->count(),
             'suggestions' => $tab === 'deposits' ? $this->matcher->suggestions($user, $leaves, $transactions, $inflationRate) : [],
         ];

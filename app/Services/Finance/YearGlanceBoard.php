@@ -24,8 +24,9 @@ use App\Models\User;
  *   loan paid that month (a refinance changes it from its first payment).
  *   Cash taken out of a refinance is borrowed, not income, so it is left out.
  * - Actual income and expenses are the figures recorded per flow per month.
- *   Loan payments are paid on the loans, not recorded, so a month with
- *   expenses recorded counts its loan payments as paid as planned.
+ *   Loan payments are not recorded: those checked against the bank are what
+ *   it shows (LoanPayments), and a month with expenses recorded counts any
+ *   others as paid as planned.
  * - Actual net worth is the latest balance update in each month. The
  *   projection is FleetLedger's from today on; the "planned" line is the
  *   projection kept with the last balance update before the year began (or
@@ -38,6 +39,7 @@ class YearGlanceBoard
     public function __construct(
         private Fleet $fleet,
         private OutlookBoard $outlooks,
+        private LoanPayments $loanPayments,
     ) {}
 
     /**
@@ -57,8 +59,9 @@ class YearGlanceBoard
         $leaves->each->recordExactActuals($inflationRate);
 
         $months = collect(range(1, 12))->map(fn (int $month): Carbon => Carbon::create($year, $month, 1));
+        $paid = $this->loanPayments->between($user, $loans, $months->first(), $months->last());
 
-        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loans): array {
+        $planned = $months->mapWithKeys(function (Carbon $month) use ($leaves, $inflationRate, $retirementYear, $loans, $paid): array {
             $landed = $leaves->mapWithKeys(fn (Flow $flow): array => [$flow->id => array_sum(array_column($flow->occurrencesIn($month, $inflationRate, $retirementYear), 'amount'))]);
             // An unplanned income lands, but was never planned.
             $sum = fn (string $direction): float => (float) $leaves->where('direction', $direction)->reject->is_unplanned->sum(fn (Flow $flow): float => $landed[$flow->id]);
@@ -68,13 +71,17 @@ class YearGlanceBoard
                 'income' => $sum('income'),
                 'expenses' => $sum('expense') + $loanPayments,
                 'loan_payments' => $loanPayments,
+                // Those not checked against the bank, and what it shows of those that are.
+                'loans_as_planned' => (float) $loans->reject(fn (Holding $loan): bool => isset($paid["{$loan->id}@{$month->format('Y-m')}"]))->sum(fn (Holding $loan): float => $loan->landingIn($month, $inflationRate)['amount']),
+                'loans_paid' => $this->paidIn($paid, $month, 'actual'),
+                'loans_unreviewed' => $this->paidIn($paid, $month, 'unreviewed'),
                 // Matches Month at a Glance's rows: a line with something planned to land.
                 'landed_ids' => $landed->filter(fn (float $amount): bool => round($amount, 2) != 0.0)->keys(),
             ]];
         });
 
         $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
-        $actuals = $this->actuals($leaves, $recorded, $planned);
+        $actuals = $this->actuals($leaves, $recorded);
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
         // Bank charges counted but not yet approved, as Month at a Glance counts them.
         $unreviewed = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->where('status', 'unreviewed')
@@ -112,11 +119,8 @@ class YearGlanceBoard
                 'income' => round($planned[$key]['income'], 2),
                 'expenses' => round($planned[$key]['expenses'], 2),
                 'actual_income' => $actuals[$key]['income'] ?? null,
-                // Recorded, with unreviewed bank charges counted on top; loan payments count once either is there.
-                'actual_expenses' => isset($unreviewed[$key])
-                    ? round(($actuals[$key]['expenses'] ?? $planned[$key]['loan_payments']) + $unreviewed[$key], 2)
-                    : $actuals[$key]['expenses'] ?? null,
-                'unreviewed_expenses' => $unreviewed[$key] ?? null,
+                'actual_expenses' => $this->actualExpenses($actuals[$key]['expenses'] ?? null, $unreviewed[$key] ?? null, $planned[$key]),
+                'unreviewed_expenses' => ($unreviewed[$key] ?? null) === null && $planned[$key]['loans_unreviewed'] === null ? null : round(($unreviewed[$key] ?? 0.0) + ($planned[$key]['loans_unreviewed'] ?? 0.0), 2),
                 // Lines that landed with no actual, once the month is over; null until it is.
                 'unrecorded' => $isOver ? $planned[$key]['landed_ids']->diff($recordedIds[$key] ?? [])->count() : null,
                 'compare_income' => $compared ? round($compared['income'] / 12, 2) : null,
@@ -176,33 +180,56 @@ class YearGlanceBoard
     /**
      * What was recorded in each month of the year, by direction, for the
      * months with anything recorded; null for a direction with nothing.
-     * Recorded expenses take the month's loan payments with them.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Collection<int, Actual>  $recorded
-     * @param  Collection<string, array{loan_payments: float}>  $planned
      * @return Collection<string, array{income: float|null, expenses: float|null}>
      */
-    private function actuals(Collection $leaves, Collection $recorded, Collection $planned): Collection
+    private function actuals(Collection $leaves, Collection $recorded): Collection
     {
         $directions = $leaves->pluck('direction', 'id');
 
         return $recorded
             ->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))
-            ->map(function (Collection $inMonth, string $month) use ($directions, $planned): array {
+            ->map(function (Collection $inMonth) use ($directions): array {
                 $sum = function (string $direction) use ($inMonth, $directions): ?float {
                     $recorded = $inMonth->filter(fn (Actual $actual): bool => $directions[$actual->flow_id] === $direction);
 
                     return $recorded->isEmpty() ? null : round((float) $recorded->sum('amount'), 2);
                 };
 
-                $expenses = $sum('expense');
-
                 return [
                     'income' => $sum('income'),
-                    'expenses' => $expenses === null ? null : round($expenses + $planned[$month]['loan_payments'], 2),
+                    'expenses' => $sum('expense'),
                 ];
             });
     }
 
+    /**
+     * What a month's expenses came to: those recorded, unreviewed bank
+     * charges on top, and the loan payments the bank shows. Other loan
+     * payments count as planned once either of the first two is there. Null
+     * when there is nothing at all.
+     *
+     * @param  array{loans_as_planned: float, loans_paid: float|null, loans_unreviewed: float|null}  $loans
+     */
+    private function actualExpenses(?float $recorded, ?float $unreviewed, array $loans): ?float
+    {
+        $parts = [$recorded, $unreviewed, $loans['loans_paid'], $loans['loans_unreviewed'], $recorded === null && $unreviewed === null ? null : $loans['loans_as_planned']];
+        $known = array_filter($parts, fn (?float $part): bool => $part !== null);
+
+        return $known === [] ? null : round(array_sum($known), 2);
+    }
+
+    /**
+     * What the bank shows was paid on the loans in a month, or null.
+     *
+     * @param  array<string, array{actual: float|null, unreviewed: float|null, count: int}>  $paid
+     */
+    private function paidIn(array $paid, Carbon $month, string $key): ?float
+    {
+        $amounts = collect($paid)->filter(fn (array $loan, string $loanMonth): bool => str_ends_with($loanMonth, "@{$month->format('Y-m')}"))->pluck($key)->whereNotNull();
+
+        return $amounts->isEmpty() ? null : round((float) $amounts->sum(), 2);
+    }
 }

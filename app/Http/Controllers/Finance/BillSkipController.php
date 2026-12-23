@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SkipBillRequest;
 use App\Models\Finance\BillSkip;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 
 /**
  * Bills the Transactions page is not to report as missing.
@@ -16,12 +17,14 @@ class BillSkipController extends Controller
 {
     public function store(SkipBillRequest $request): RedirectResponse
     {
-        $flow = Flow::query()->findOrFail($request->validated('flow_id'));
+        $loan = Holding::query()->find($request->validated('holding_id'));
+        $flow = $loan === null ? Flow::query()->findOrFail($request->validated('flow_id')) : null;
+        $name = $loan->name ?? $flow->name;
         $month = $request->date('month', '!Y-m');
 
-        BillSkip::query()->create(['user_id' => $request->user()->id, 'flow_id' => $flow->series_key, 'month' => $month]);
+        BillSkip::query()->create(['user_id' => $request->user()->id, 'flow_id' => $flow?->series_key, 'holding_id' => $loan?->id, 'month' => $month]);
 
-        return back()->with('success', $month === null ? "{$flow->name} won't be looked for again." : "{$flow->name} won't be looked for in {$month->format('F')}.");
+        return back()->with('success', $month === null ? "{$name} won't be looked for again." : "{$name} won't be looked for in {$month->format('F')}.");
     }
 
     /** Looks again for every bill that was never to be reported. */

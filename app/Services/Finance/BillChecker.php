@@ -22,7 +22,7 @@ use App\Models\User;
 class BillChecker
 {
     /** How many days after a bill was due before its charge is missed. */
-    private const GRACE = 5;
+    public const GRACE = 5;
 
     /** Frequencies with few enough landings that each is one bill. */
     private const SPACED = ['monthly', 'quarterly', 'annual', 'once'];
@@ -65,7 +65,7 @@ class BillChecker
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Carbon  $reviewFrom  The first day charges are brought in from.
-     * @return list<array{flow_id: int, name: string, on: string, amount: float}>
+     * @return list<array{flow_id: int, holding_id: null, name: string, on: string, amount: float}>
      */
     public function missing(User $user, Collection $leaves, Carbon $reviewFrom, ?Carbon $month, ?float $inflationRate): array
     {
@@ -106,7 +106,7 @@ class BillChecker
 
                 foreach ($this->landings($flow, $each, $inflationRate) as $landing) {
                     if ($landing['on'] >= $from->toDateString() && $landing['on'] <= $lastRead->copy()->subDays(self::GRACE)->toDateString()) {
-                        $missing[] = ['flow_id' => $flow->id, 'name' => $flow->full_name, ...$landing];
+                        $missing[] = ['flow_id' => $flow->id, 'holding_id' => null, 'name' => $flow->full_name, ...$landing];
                     }
                 }
             }

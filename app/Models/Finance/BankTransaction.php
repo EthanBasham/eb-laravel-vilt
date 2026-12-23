@@ -25,6 +25,9 @@ use Database\Factories\Finance\BankTransactionFactory;
  * instead of a flow. One that is a recorded estimated tax payment is
  * `tax_payment`, names it, and counts as no expense.
  *
+ * A transfer names the holding at its other end, `counter_holding_id`, when
+ * it is known: where the money went, or came from.
+ *
  * It counts in the month it was charged unless `counts_in` names another
  * (January's rent, paid on December 31): read `month`, never `on`, for that.
  *
@@ -39,7 +42,7 @@ use Database\Factories\Finance\BankTransactionFactory;
  * @property-read string $merchant
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'tax_payment_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'counts_in', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
+#[Fillable(['user_id', 'plaid_account_id', 'flow_id', 'tax_payment_id', 'counter_holding_id', 'transaction_match_id', 'transaction_id', 'pending_transaction_id', 'on', 'posted_on', 'counts_in', 'amount', 'currency', 'name', 'merchant_name', 'merchant_key', 'category', 'category_detailed', 'is_pending', 'status', 'guessed_as', 'guess_reason', 'is_user_choice', 'reviewed_at', 'removed_at'])]
 class BankTransaction extends OwnedModel
 {
     /** @use HasFactory<BankTransactionFactory> */
@@ -135,6 +138,7 @@ class BankTransaction extends OwnedModel
             'is_pending' => $this->is_pending,
             'status' => $this->status,
             'flow_id' => $this->flow_id,
+            'counter_holding_id' => $this->counter_holding_id,
             'guessed_as' => $this->guessed_as,
             'guess_reason' => $this->guess_reason,
             'is_user_choice' => $this->is_user_choice,
@@ -189,6 +193,12 @@ class BankTransaction extends OwnedModel
     public function taxPayment(): BelongsTo
     {
         return $this->belongsTo(TaxPayment::class);
+    }
+
+    /** @return BelongsTo<Holding, $this> */
+    public function counterHolding(): BelongsTo
+    {
+        return $this->belongsTo(Holding::class);
     }
 
     /** @return BelongsTo<TransactionMatch, $this> */

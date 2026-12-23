@@ -323,11 +323,12 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         <td class="px-3 py-2.5 text-right text-fin-charcoal">{{ moneyExact(row.planned) }}</td>
                                         <td class="px-3 py-2.5">
                                             <Link v-if="row.is_unassigned" :href="reviewHref('review')" class="block text-right text-fin-gold-600 hover:underline" title="Charges with nothing guessed for them yet">{{ moneyExact(row.unreviewed) }} to place</Link>
-                                            <Link v-else-if="row.transaction_count" :href="reviewHref('approved')" class="block text-right text-fin-charcoal hover:underline" title="The total of its approved bank transactions; change them on Transactions">
+                                            <Link v-else-if="row.transaction_count && row.actual !== null" :href="reviewHref(row.is_loan ? 'other' : 'approved')" class="block text-right text-fin-charcoal hover:underline" title="The total of its approved bank transactions; change them on Transactions">
                                                 {{ moneyExact(row.actual) }}
                                                 <span class="block text-xs text-fin-grey-500">{{ row.transaction_count }} {{ row.transaction_count === 1 ? 'transaction' : 'transactions' }}</span>
                                             </Link>
                                             <ActualInput v-else-if="!row.is_loan" :row="row" :month="month" />
+                                            <span v-else-if="row.is_checked && row.actual === null" class="block text-right text-xs text-fin-grey-500" title="Counts once the payment is confirmed on Transactions">{{ row.unreviewed ? '' : 'Not seen yet' }}</span>
                                             <span v-else-if="row.actual === null" class="block text-right text-xs text-fin-grey-400" title="Paid on the loans; update their balances instead">—</span>
                                             <span v-else class="block text-right text-fin-charcoal" title="Paid on the loans, as planned">{{ moneyExact(row.actual) }}</span>
                                             <Link v-if="row.unreviewed && !row.is_unassigned" :href="reviewHref('review')" class="mt-0.5 block text-right text-xs text-fin-gold-600 hover:underline" title="Bank charges guessed to this and not yet approved: counted in the difference">+ {{ moneyExact(row.unreviewed) }} unreviewed</Link>
