@@ -13,6 +13,7 @@ use App\Models\Finance\Profile;
 use App\Models\User;
 use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\ConversionMonteCarlo;
+use App\Services\Finance\RetirementEngine;
 use App\Services\Finance\TaxCalculator;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
@@ -813,7 +814,7 @@ it('works out the taxable savings\' yield from what they hold, and from the flee
     Profile::query()->create(['user_id' => $user->id, 'birth_date' => '1958-03-01', 'retirement_age' => 65, 'life_expectancy' => 80]);
     $hold($user);
 
-    expect(app(ConversionBoard::class)->world($user)['taxable_yields'])->toEqual($yields);
+    expect(app(RetirementEngine::class)->world($user)['taxable_yields'])->toEqual($yields);
 })->with([
     // 60% in an index fund paying 1.5%, 40% in bonds paying all of their 4%.
     'positions' => [function (User $user) {
