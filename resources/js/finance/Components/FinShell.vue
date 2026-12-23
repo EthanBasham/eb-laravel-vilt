@@ -38,7 +38,7 @@ const groups = [
         { href: '/finance/outlooks', label: 'Outlooks', icon: IconTelescope },
         { href: '/finance/glance', label: 'At a glance', icon: IconCalendarStats },
         // Bank transactions reach outside the app (Plaid), so not for the shared guest sign-in.
-        { href: '/finance/transactions', label: 'Transactions', icon: IconReceipt, notForGuest: true, count: 'unreviewed_transactions' },
+        { href: '/finance/transactions', label: 'Transactions', icon: IconReceipt, notForGuest: true, count: 'unreviewed_transactions', also: '/finance/reconcile' },
     ],
     [
         { href: '/finance/projectors', label: 'Projectors', icon: IconTrendingUp },
@@ -52,7 +52,7 @@ const groups = [
 const shown = computed(() => groups.map((group) => group.filter((item) => !(item.notForGuest && user.value?.is_guest))));
 const countOf = (item) => (item.count ? page.props[item.count] ?? 0 : 0);
 const path = computed(() => page.url.split('?')[0]);
-const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.startsWith(item.href));
+const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.startsWith(item.href) || (item.also && path.value.startsWith(item.also)));
 </script>
 
 <template>

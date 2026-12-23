@@ -36,6 +36,7 @@ use App\Http\Controllers\Finance\PositionController;
 use App\Http\Controllers\Finance\ProjectorController;
 use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RealEstateStrategyController;
+use App\Http\Controllers\Finance\ReconcileController;
 use App\Http\Controllers\Finance\RetirementController;
 use App\Http\Controllers\Finance\RetirementRatesController;
 use App\Http\Controllers\Finance\SettingsController;
@@ -245,6 +246,8 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     Route::post('/transactions/{transaction}/price', [BankTransactionController::class, 'price'])->name('transactions.price');
     Route::put('/transactions/{transaction}/month', [BankTransactionController::class, 'month'])->name('transactions.month');
     Route::put('/transactions/{transaction}/ask', [BankTransactionController::class, 'ask'])->name('transactions.ask');
+    // Each account's balance against its transactions.
+    Route::get('/reconcile', [ReconcileController::class, 'index'])->name('reconcile');
     // Bills no charge has come in for: not to be reported, for a month or ever.
     Route::post('/bill-skips', [BillSkipController::class, 'store'])->name('bill-skips.store');
     Route::delete('/bill-skips', [BillSkipController::class, 'destroy'])->name('bill-skips.destroy');

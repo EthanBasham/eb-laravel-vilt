@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconArrowBackUp, IconArrowsExchange, IconArrowsSplit, IconCheck, IconChevronRight, IconEyeOff, IconLink, IconPlus, IconReceipt } from '@tabler/icons-vue';
+import { IconArrowBackUp, IconArrowsExchange, IconArrowsSplit, IconCheck, IconChevronRight, IconEyeOff, IconLink, IconPlus, IconReceipt, IconScale } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import FinShell from '../Components/FinShell.vue';
 import FlowPicker from '../Components/FlowPicker.vue';
@@ -288,6 +288,7 @@ const statusLabel = (transaction) => (transaction.is_removed ? 'Withdrawn by the
 <template>
     <FinShell title="Transactions" subtitle="What your banks report, guessed and counted as it comes in, made official as you approve it">
         <template #actions>
+            <Link href="/finance/reconcile" class="fin-btn fin-btn-quiet"><IconScale :size="16" /> Reconcile</Link>
             <Link href="/finance/connections" class="fin-btn fin-btn-quiet">Bank connections</Link>
         </template>
 

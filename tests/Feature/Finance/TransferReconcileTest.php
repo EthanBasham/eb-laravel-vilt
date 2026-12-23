@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Finance\Actual;
+use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\BillSkip;
 use App\Models\Finance\Flow;
@@ -62,6 +63,21 @@ function loanRow(Holding $loan, int $month = 12): array
 function transactionsPage(string $tab = 'review'): array
 {
     return test()->get(route('finance.transactions', ['tab' => $tab]))->inertiaProps();
+}
+
+/** Sets each account's balance as of the end of November. */
+function startedAt(array $balances): void
+{
+    $update = BalanceUpdate::factory()->for(test()->user)->create(['taken_at' => '2026-11-30 23:59:59']);
+
+    foreach ($balances as $holdingId => $balance) {
+        $update->lines()->create(['holding_id' => $holdingId, 'name' => 'Account', 'side' => 'asset', 'balance' => $balance, 'is_changed' => true]);
+    }
+}
+
+function reconciled(int $holdingId, array $query = []): array
+{
+    return collect(test()->get(route('finance.reconcile', $query))->assertOk()->inertiaProps('accounts'))->firstWhere('id', $holdingId);
 }
 
 it('gives each side of a transfer the other\'s account, and leaves money from outside to place as a deposit', function () {
@@ -185,4 +201,56 @@ it('refuses to skip another user\'s loan, or neither a bill nor a loan', functio
     $this->post(route('finance.bill-skips.store'), ['month' => null])->assertSessionHasErrors('flow_id');
 
     expect(BillSkip::query()->count())->toBe(0);
+});
+
+it('adds an account up from its last balance and what posted since', function () {
+    startedAt([$this->checking->holding_id => 1000, $this->savings->holding_id => 200]);
+    $this->checking->update(['current_balance' => 1250]);
+    $this->savings->update(['current_balance' => 190]);
+    moved($this->checking, -400, '2026-12-05', 'INCOME');
+    moved($this->checking, 150, '2026-12-06', 'FOOD_AND_DRINK');
+    // In November's balance already.
+    moved($this->checking, 99, '2026-11-29', 'FOOD_AND_DRINK');
+
+    expect(reconciled($this->checking->holding_id))->toMatchArray(['expected' => 1250, 'difference' => 0, 'state' => 'reconciled', 'unreviewed' => 2])
+        ->and(reconciled($this->savings->holding_id))->toMatchArray(['expected' => 200, 'difference' => -10, 'state' => 'off']);
+
+    $this->get(route('finance.reconcile'))->assertInertia(fn ($page) => $page->component('Reconcile', false)->where('reconciled', 1)->where('checkable', 2));
+});
+
+it('takes interest and escrow out of a loan\'s payments, and what is pending as the bank does', function () {
+    $loan = mortgage();
+    $account = PlaidAccount::factory()->create(['plaid_item_id' => $this->item->id, 'holding_id' => $loan->id, 'type' => 'loan', 'subtype' => 'mortgage', 'current_balance' => 99500]);
+    $card = heldAt('credit_card', 'Card', ['side' => 'liability'], ['type' => 'credit', 'subtype' => 'credit card', 'current_balance' => 60]);
+    startedAt([$loan->id => 100000, $card->holding_id => 0]);
+    moved($account, -1000, '2026-12-01', 'LOAN_PAYMENTS');
+    moved($card, 40, '2026-12-10', 'FOOD_AND_DRINK');
+    moved($card, 20, '2026-12-21', 'FOOD_AND_DRINK', ['is_pending' => true]);
+
+    // A month's interest at 6% on $100,000 is $500.
+    expect(reconciled($loan->id))->toMatchArray(['expected' => 99500, 'state' => 'reconciled'])
+        ->and(reconciled($card->holding_id))->toMatchArray(['expected' => 60, 'state' => 'reconciled']);
+
+    $card->update(['current_balance' => 40]);
+    expect(reconciled($card->holding_id))->toMatchArray(['expected' => 40, 'state' => 'reconciled']);
+});
+
+it('shows an investment account\'s transfers, and the rest as its change in value', function () {
+    $ira = heldAt('brokerage', 'Investing', ['institution' => 'Fidelity'], ['type' => 'investment', 'subtype' => 'brokerage', 'current_balance' => 1090]);
+    startedAt([$ira->holding_id => 1000]);
+    moved($this->checking, 80, '2026-12-17', attributes: ['name' => 'Fidelity', 'merchant_name' => 'Fidelity']);
+    guessAll();
+
+    expect(reconciled($ira->holding_id))->toMatchArray(['lines' => [['label' => 'Transferred in', 'amount' => 80]], 'expected' => 1080, 'difference' => 10, 'state' => 'value']);
+});
+
+it('has nothing to check with no balance to start from, and never shows another user\'s accounts', function () {
+    expect(reconciled($this->checking->holding_id))->toMatchArray(['start' => null, 'difference' => null, 'state' => 'unknown']);
+
+    $this->actingAs(User::factory()->create());
+    expect($this->get(route('finance.reconcile'))->inertiaProps('accounts'))->toBe([]);
+});
+
+it('refuses a month to come', function () {
+    $this->get(route('finance.reconcile', ['month' => '2027-01']))->assertSessionHasErrors('month');
 });
