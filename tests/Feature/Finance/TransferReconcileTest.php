@@ -154,6 +154,15 @@ it('counts a loan payment once the bank shows it, apart until confirmed', functi
         ->and(glance()['month_glance']['totals']['actual_expenses'])->toEqual(1500);
 });
 
+it('sees a pending loan payment, but counts its amount only once it posts', function () {
+    $loan = mortgage();
+    loanPaid(1000, '2026-12-02', ['is_pending' => true]);
+    guessAll();
+
+    expect(loanRow($loan))->toMatchArray(['actual' => null, 'unreviewed' => null, 'variance' => null, 'transaction_count' => 1])
+        ->and(glance()['year_glance']['months'][11]['unreviewed_expenses'])->toBeNull();
+});
+
 it('counts a payment seen from both its accounts once', function () {
     $loan = mortgage();
     $account = PlaidAccount::factory()->create(['plaid_item_id' => $this->item->id, 'holding_id' => $loan->id, 'type' => 'loan', 'subtype' => 'mortgage']);

@@ -35,6 +35,7 @@ class LoanPayments
     /**
      * What was paid in each month from one to another, for the loans checked
      * then, keyed "loan@Y-m": confirmed, unreviewed, and how many payments.
+     * A pending one is among those, but its amount waits until it posts.
      *
      * @param  Collection<int, Holding>  $loans
      * @return array<string, array{actual: float|null, unreviewed: float|null, count: int}>
@@ -68,7 +69,7 @@ class LoanPayments
 
                 $checked["{$loan->id}@{$month->format('Y-m')}"] = [
                     'actual' => $sum($made->where('is_confirmed', true)),
-                    'unreviewed' => $sum($made->where('is_confirmed', false)),
+                    'unreviewed' => $sum($made->where('is_confirmed', false)->where('is_pending', false)),
                     'count' => $made->count(),
                 ];
             }
@@ -132,7 +133,7 @@ class LoanPayments
      * Every payment the bank shows on the loans.
      *
      * @param  Collection<int, Holding>  $loans
-     * @return Collection<int, array{loan_id: int, month: string, amount: float, is_confirmed: bool}>
+     * @return Collection<int, array{loan_id: int, month: string, amount: float, is_confirmed: bool, is_pending: bool}>
      */
     private function payments(User $user, Collection $loans): Collection
     {
@@ -149,7 +150,7 @@ class LoanPayments
         return $transactions->toBase()->whereNotIn('id', $arrivals)->map(function (BankTransaction $payment) use ($loans): array {
             $loan = $loans->firstWhere('id', $payment->is_spending ? $payment->counter_holding_id : $payment->account->holding_id);
 
-            return ['loan_id' => $loan->id, 'month' => $this->monthOf($payment, $loan), 'amount' => abs($payment->amount), 'is_confirmed' => $payment->status === 'transfer'];
+            return ['loan_id' => $loan->id, 'month' => $this->monthOf($payment, $loan), 'amount' => abs($payment->amount), 'is_confirmed' => $payment->status === 'transfer', 'is_pending' => $payment->is_pending];
         })->values();
     }
 

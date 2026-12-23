@@ -93,7 +93,7 @@ class BankTransaction extends OwnedModel
         return Attribute::get(fn (): bool => $this->amount > 0);
     }
 
-    /** Counted on At a Glance: unreviewed or approved, and still at the bank. */
+    /** Unreviewed or approved, and still at the bank. At a Glance waits for a pending one to post. */
     protected function isCounted(): Attribute
     {
         return Attribute::get(fn (): bool => $this->removed_at === null && in_array($this->status, ['unreviewed', 'approved'], true));
@@ -148,7 +148,7 @@ class BankTransaction extends OwnedModel
 
     // Scopes
 
-    /** Unreviewed or approved and still at the bank: what At a Glance counts. */
+    /** Unreviewed or approved and still at the bank. At a Glance waits for a pending one to post. */
     public function scopeOnlyCounted(Builder $query): void
     {
         $query->whereNull('removed_at')->whereIn('status', ['unreviewed', 'approved']);

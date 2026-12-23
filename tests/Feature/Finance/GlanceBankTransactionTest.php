@@ -53,6 +53,26 @@ it('counts unreviewed charges beside the approved ones, and charges not placed y
             ->where('year_glance.summary.unreviewed_expenses', 82.5));
 });
 
+it('leaves pending charges out until they post', function () {
+    $placed = glanceCharge(['amount' => 30, 'flow_id' => $this->groceries->id, 'guessed_as' => 'expense', 'is_pending' => true]);
+    glanceCharge(['amount' => 12.5, 'is_pending' => true]);
+    $glance = fn () => $this->actingAs($this->user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]));
+
+    $glance()->assertInertia(fn (Assert $page) => $page
+        ->has('month_glance.expenses', 1)
+        ->where('month_glance.expenses.0.unreviewed', null)
+        ->where('month_glance.expenses.0.variance', null)
+        ->where('month_glance.totals.unreviewed_expenses', null)
+        ->where('year_glance.months.9.unreviewed_expenses', null)
+        ->where('year_glance.summary.unreviewed_expenses', null));
+
+    $placed->update(['is_pending' => false]);
+
+    $glance()->assertInertia(fn (Assert $page) => $page
+        ->where('month_glance.expenses.0.unreviewed', 30)
+        ->where('year_glance.months.9.unreviewed_expenses', 30));
+});
+
 it('takes a month made of approved transactions from them alone, while a month without can still be typed', function () {
     glanceCharge(['amount' => 50, 'status' => 'approved', 'flow_id' => $this->groceries->id, 'guessed_as' => 'expense']);
 

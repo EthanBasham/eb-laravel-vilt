@@ -83,8 +83,8 @@ class YearGlanceBoard
         $recorded = Actual::query()->onlyOwnedBy($user)->whereYear('month', $year)->whereIn('flow_id', $leaves->pluck('id'))->get();
         $actuals = $this->actuals($leaves, $recorded);
         $recordedIds = $recorded->groupBy(fn (Actual $actual): string => $actual->month->format('Y-m'))->map->pluck('flow_id');
-        // Bank charges counted but not yet approved, as Month at a Glance counts them.
-        $unreviewed = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->where('status', 'unreviewed')
+        // Bank charges posted but not yet approved, as Month at a Glance counts them.
+        $unreviewed = BankTransaction::query()->onlyOwnedBy($user)->onlyReviewable()
             ->onlyCountedBetween(Carbon::create($year), Carbon::create($year + 1))
             ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
             ->get(['on', 'counts_in', 'amount'])

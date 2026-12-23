@@ -286,7 +286,8 @@ class MonthGlanceBoard
      * The month's bank charges as they bear on its expenses: unreviewed ones
      * guessed to an expense, by flow id; unreviewed ones not placed at all
      * (money out only, as money in with no guess is a deposit); and how many
-     * approved ones make up each expense's actual.
+     * approved ones make up each expense's actual. A pending one counts once
+     * it posts: it can't be approved, and its amount can change, until then.
      *
      * @return array{unreviewed: array<int, float>, unassigned: float|null, approved: array<int, int>}
      */
@@ -294,11 +295,11 @@ class MonthGlanceBoard
     {
         $transactions = BankTransaction::query()->onlyOwnedBy($user)->onlyCounted()->onlyIn($month)
             ->where(fn ($query) => $query->where('guessed_as', 'expense')->orWhere(fn ($query) => $query->whereNull('guessed_as')->where('amount', '>', 0)))
-            ->get(['flow_id', 'status', 'amount', 'guessed_as']);
+            ->get(['flow_id', 'status', 'amount', 'guessed_as', 'is_pending']);
 
         // Each part of a charge split between expenses counts as one of its expense's.
         $parts = TransactionMatchLine::query()->whereRelation('transactionMatch', 'user_id', $user->id)->onlyApprovedIn($month)->pluck('flow_id');
-        $unreviewed = $transactions->where('status', 'unreviewed');
+        $unreviewed = $transactions->where('status', 'unreviewed')->where('is_pending', false);
         $unassigned = $unreviewed->whereNull('flow_id');
 
         return [

@@ -6542,3 +6542,5 @@ with local user 1's `fin_*` rows.
   cost: a bill Plaid files under a category the map doesn't know (AWS) needs approving once first.
 - Removed "Ask me about every … charge" with its table, `fin_asked_merchants`; every merchant is guessed
   again. A bill's new price is recorded from the Approved tab only: To review is for reviewing.
+- At a Glance leaves pending charges out (the "+ $x unreviewed" figures and the totals) until they post: they
+  can't be approved before then. A pending loan payment shows as "Pending", not "Not seen yet".
