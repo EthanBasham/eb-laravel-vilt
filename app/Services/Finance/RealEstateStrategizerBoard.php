@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\RealEstateStrategy;
@@ -25,9 +26,10 @@ use Carbon\CarbonImmutable;
  * exchange a rental for others (RealEstatePortfolio). The stress tests run
  * them all again on a worse market.
  *
- * A blank appreciation follows each owned property's own expected rate,
- * and the real estate type's for what is bought; a blank inflation the
- * profile's; a blank rent growth inflation for what is bought, and each
+ * Inflation is the outlook's the plan is run on, or with none the profile's.
+ * A blank appreciation follows each owned property's own expected rate (or
+ * the outlook's for it), and the real estate type's for what is bought; a
+ * blank rent growth inflation for what is bought, and each
  * rent's own yearly change for what is owned. The monthly contribution is
  * in today's dollars and rises with inflation.
  */
@@ -66,11 +68,13 @@ class RealEstateStrategizerBoard
                 'default_appreciation' => (float) config('finance.holding_types.real_estate.rate'),
                 'rent_growth' => round($run['rent_growth'], 2),
                 'inflation' => round($run['inflation'], 2),
-                'profile_inflation' => $profile->inflation_rate,
+                'outlook_name' => $plan->outlook?->name,
                 'opening_cash' => round($run['cash'], 2),
                 'rental_losses' => config("finance.real_estate.loss_treatments.{$profile->rental_losses}.label"),
                 'first_marginal_rate' => $run['marginal_rates'][$run['start']->year] ?? null,
             ],
+            'outlooks' => Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name', 'inflation_rate'])->values(),
+            'profile_inflation' => Profile::for($user)->inflation_rate,
             'fleet' => [
                 'flotillas' => $flotillas->map(fn (Flotilla $flotilla): array => [
                     'id' => $flotilla->id,
@@ -144,8 +148,8 @@ class RealEstateStrategizerBoard
      */
     private function start(User $user): array
     {
-        $profile = Profile::for($user);
-        $plan = RealEstatePlan::for($user);
+        $plan = RealEstatePlan::for($user)->loadMissing(['outlook.outlookFlows', 'outlook.outlookHoldings']);
+        $profile = Profile::for($user)->under($plan->outlook);
         $holdings = $this->fleet->holdings($user, $profile);
         $flows = $this->fleet->flows($user);
         $flotillas = $this->fleet->flotillas($user, $holdings, $flows)
@@ -159,14 +163,14 @@ class RealEstateStrategizerBoard
         $start = CarbonImmutable::now()->startOfMonth()->addMonth();
         $months = $plan->years * 12;
         $lastYear = $start->addMonths($months - 1)->year;
-        $inflation = $plan->inflation_rate ?? $profile->inflation_rate;
+        $inflation = $profile->inflation_rate;
         $appreciation = $plan->appreciation ?? (float) config('finance.holding_types.real_estate.rate');
         $rentGrowth = $plan->rent_growth ?? $inflation;
         $openingCash = $plan->starting_cash + (float) $drawn->sum(fn (Holding $holding): float => $holding->value);
 
         // The rest of the household: what the rentals' deductions come off.
         $keys = $included->map(fn (Flotilla $flotilla): string => "flotilla-{$flotilla->id}")->all();
-        $household = $this->inputs->household($flows->reject(fn (Flow $flow): bool => in_array($flow->property_key, $keys, true)), $profile, $start->year, $lastYear);
+        $household = $this->inputs->household($flows->reject(fn (Flow $flow): bool => in_array($flow->property_key, $keys, true)), $profile, $start->year, $lastYear, outlook: $plan->outlook);
 
         $run = [
             'start' => $start,
@@ -244,13 +248,15 @@ class RealEstateStrategizerBoard
         $run['lending']['second_rate'] += $dearer;
         $run['property']['vacancy'] = $vacancy($run['property']['vacancy']);
 
-        $ownedInputs = $start['included']->map(function (Flotilla $flotilla) use ($plan, $run, $slower, $vacancy): array {
+        $assetRates = $plan->outlook?->outlookHoldings->pluck('annual_rate', 'holding_id') ?? collect();
+
+        $ownedInputs = $start['included']->map(function (Flotilla $flotilla) use ($plan, $run, $slower, $vacancy, $assetRates): array {
             $vacant = $vacancy((float) $flotilla->vacancy_rate);
 
             return [
                 'flotilla' => $flotilla,
                 'vacancy' => $vacant,
-                'appreciation' => ($plan->appreciation ?? $flotilla->asset->expected_rate) - $slower,
+                'appreciation' => ($plan->appreciation ?? $assetRates->get($flotilla->asset->id) ?? $flotilla->asset->expected_rate) - $slower,
                 ...$this->inputs->forFlotilla($flotilla, $run['start'], $run['months'], $run['inflation'], $plan->rent_growth, $vacant),
             ];
         });

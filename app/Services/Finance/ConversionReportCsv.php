@@ -55,14 +55,14 @@ class ConversionReportCsv
      */
     public function for(User $user, bool $inTodaysDollars): string
     {
-        ['world' => $world, 'entries' => $entries, 'years' => $years] = $this->board->context($user);
+        ['worlds' => $worlds, 'entries' => $entries, 'years' => $years] = $this->board->context($user);
 
         $handle = fopen('php://temp', 'r+');
         fputcsv($handle, ['Column', 'Strategy', 'Outlook', 'Dollars', 'Inflation %', 'Growth %', 'Year', 'Age', ...array_keys(self::FIGURES)], escape: '');
 
         foreach ($entries as $entry) {
             /** @var ConversionReportEntry $entry */
-            $run = $this->board->simulate($entry->strategy, $world, $years[$entry->id], inTodaysDollars: $inTodaysDollars, outlook: $entry->outlook);
+            $run = $this->board->simulate($entry->strategy, $worlds[$entry->id], $years[$entry->id], inTodaysDollars: $inTodaysDollars, outlook: $entry->outlook);
 
             foreach ($run['rows'] as $row) {
                 fputcsv($handle, [

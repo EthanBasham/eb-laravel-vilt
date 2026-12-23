@@ -208,14 +208,14 @@ it('flags the years one person\'s IRAs together go over their limit, and sums th
             ->where('views.all.0.limit.total', 15000));
 });
 
-it('grows an IRA the outlook gives no rate of its own at the outlook\'s market return', function () {
+it('grows an IRA the outlook gives no rate at the outlook\'s market return if it follows the market, and at its own rate if not', function (bool $followsMarket, int $rate, int $balance) {
     $user = iraOwner();
-    $ira = ira($user);
+    $ira = ira($user, ['annual_rate' => 9, 'follows_market' => $followsMarket]);
     $outlook = Outlook::factory()->create(['user_id' => $user->id, 'market_return_rate' => 6]);
 
     $this->actingAs($user)->get(route('finance.projectors', ['tool' => 'ira', 'outlook' => $outlook->id, 'accounts' => [$ira->id => ['mode' => 'flat', 'amount' => 0]]]))
-        ->assertInertia(fn ($page) => $page->where('accounts.0.rate', 6)->where("views.{$ira->id}.0.balance", 10600));
-});
+        ->assertInertia(fn ($page) => $page->where('accounts.0.rate', $rate)->where("views.{$ira->id}.0.balance", $balance));
+})->with(['following the market' => [true, 6, 10600], 'at a rate of its own' => [false, 9, 10900]]);
 
 it('shows today\'s dollars at the outlook\'s inflation, or the profile\'s without one', function () {
     $user = iraOwner(['inflation_rate' => 10, 'projector_dollars' => 'today']);

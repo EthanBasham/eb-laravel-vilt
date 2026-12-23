@@ -5,6 +5,7 @@ namespace App\Models\Finance;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use App\Models\User;
 use Database\Factories\Finance\RealEstatePlanFactory;
 
@@ -16,16 +17,17 @@ use Database\Factories\Finance\RealEstatePlanFactory;
  * strategies decide, not of what each assumes.
  *
  * `flotilla_ids` null means every rental in the fleet; an empty list,
- * none. A blank appreciation, rent growth or inflation follows the fleet
- * and the profile (RealEstateStrategizerBoard).
+ * none. Inflation is the outlook's (`outlook_id`; null is as entered), and a
+ * blank appreciation or rent growth follows the fleet and inflation
+ * (RealEstateStrategizerBoard).
  *
  * @property-read array<string, mixed> $props
  */
 #[Fillable([
-    'user_id', 'years', 'flotilla_ids', 'account_ids', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months',
+    'user_id', 'outlook_id', 'years', 'flotilla_ids', 'account_ids', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months',
     'price', 'monthly_rent', 'property_tax', 'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate',
     'closing_percent', 'mortgage_rate', 'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent',
-    'appreciation', 'rent_growth', 'inflation_rate', 'stress_appreciation', 'stress_rates', 'stress_rent', 'metric',
+    'appreciation', 'rent_growth', 'stress_appreciation', 'stress_rates', 'stress_rent', 'metric',
 ])]
 class RealEstatePlan extends OwnedModel
 {
@@ -39,7 +41,7 @@ class RealEstatePlan extends OwnedModel
         'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax',
         'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate',
         'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation',
-        'rent_growth', 'inflation_rate', 'stress_appreciation', 'stress_rates', 'stress_rent',
+        'rent_growth', 'stress_appreciation', 'stress_rates', 'stress_rent',
     ];
 
     /**
@@ -75,7 +77,6 @@ class RealEstatePlan extends OwnedModel
             'selling_percent' => 'float',
             'appreciation' => 'float',
             'rent_growth' => 'float',
-            'inflation_rate' => 'float',
             'stress_appreciation' => 'float',
             'stress_rates' => 'float',
             'stress_rent' => 'float',
@@ -112,9 +113,18 @@ class RealEstatePlan extends OwnedModel
     {
         return Attribute::get(fn (): array => [
             ...collect(self::FIELDS)->mapWithKeys(fn (string $field): array => [$field => $this->{$field}])->all(),
+            'outlook_id' => $this->outlook_id,
             'flotilla_ids' => $this->flotilla_ids,
             'account_ids' => $this->account_ids ?? [],
             'metric' => $this->metric,
         ]);
+    }
+
+    // Relationships
+
+    /** @return BelongsTo<Outlook, $this> */
+    public function outlook(): BelongsTo
+    {
+        return $this->belongsTo(Outlook::class);
     }
 }

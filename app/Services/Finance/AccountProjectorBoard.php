@@ -20,8 +20,8 @@ use App\Models\User;
  * year: no first year is this one, no last year runs to the end of the plan.
  *
  * Each account grows at its own expected rate. Under an outlook it grows at
- * the rate the outlook gives it, or failing that the outlook's market
- * return, and the outlook's inflation is what today's dollars take out (the
+ * the rate the outlook gives it, or failing that, if it follows the market,
+ * the outlook's market return, and the outlook's inflation is what today's dollars take out (the
  * profile's when there is no outlook).
  *
  * A year's opening balance grows the whole year and its contribution half
@@ -112,13 +112,15 @@ class AccountProjectorBoard
         $holdingRates = $outlook
             ? $outlook->outlookHoldings()->whereNotNull('annual_rate')->pluck('annual_rate', 'holding_id')->map(fn (mixed $rate): float => (float) $rate)->all()
             : [];
-        $inflationRate = $outlook?->inflation_rate ?? $profile->inflation_rate;
+        $inflationRate = $profile->under($outlook)->inflation_rate;
+        // The same accounts read under the outlook, for what they grow at.
+        $assumed = $outlook ? $this->accountsIn($this->fleet->holdings($user, $profile->under($outlook)), $config)->keyBy('id') : $accounts;
         // The profile's choice for every projector (ProjectorController).
         $inTodaysDollars = ($input['dollars'] ?? null) === 'today';
         $rebalance = in_array($input['rebalance'] ?? null, ['1', 1, true], true);
 
         $settings = $accounts->map(fn (Holding $account): array => $this->settings($account, (array) ($input['accounts'][$account->id] ?? []), $thisYear, $lastYear, $hasSpouse, round(100 / $accounts->count(), 2)))->all();
-        $rates = $accounts->map(fn (Holding $account): float => $this->rate($account, $outlook, $holdingRates))->all();
+        $rates = $accounts->map(fn (Holding $account): float => $this->rate($assumed[$account->id], $holdingRates))->all();
         $birthYears = ['self' => $profile->birth_year, 'spouse' => $profile->spouse_birth_date?->year ?? $profile->birth_year];
 
         // Which limit each account counts against: its owner's, or under
@@ -280,28 +282,24 @@ class AccountProjectorBoard
     }
 
     /**
-     * The rate an account grows at. Without an outlook, its own expected rate.
-     * Under one, what the outlook says about it — or for an account holding
-     * accounts of its own, about each of those, weighted by value — and the
-     * outlook's market return wherever it says nothing.
+     * The rate an account grows at: what the outlook says about it — or for
+     * an account holding accounts of its own, about each of those, weighted
+     * by value — and its own expected rate wherever it says nothing.
      *
-     * @param  array<int, float>  $holdingRates  The outlook's rates, by holding id.
+     * @param  Holding  $account  As read under the outlook, so one that follows the market has its market return.
+     * @param  array<int, float>  $holdingRates  The outlook's rates, by holding id; none without one.
      */
-    private function rate(Holding $account, ?Outlook $outlook, array $holdingRates): float
+    private function rate(Holding $account, array $holdingRates): float
     {
-        if ($outlook === null) {
-            return $account->expected_rate;
-        }
-
         if (isset($holdingRates[$account->id])) {
             return $holdingRates[$account->id];
         }
 
         if ($account->is_compound && $account->value > 0) {
-            return $account->children->sum(fn (Holding $child): float => $child->value * ($holdingRates[$child->id] ?? $outlook->market_return_rate)) / $account->value;
+            return $account->children->sum(fn (Holding $child): float => $child->value * ($holdingRates[$child->id] ?? $child->expected_rate)) / $account->value;
         }
 
-        return $outlook->market_return_rate;
+        return $account->expected_rate;
     }
 
     /**

@@ -586,7 +586,7 @@ class Flow extends OwnedModel
     /**
      * What it grows at a year: the inflation rate in effect when it follows
      * inflation, otherwise its own. The inflation is the caller's to give —
-     * the profile's, or a retirement tab's own — since the flow cannot know
+     * the profile's, or an outlook's — since the flow cannot know
      * which tool is projecting it. Given none, an inflation-adjusted flow
      * falls back to the rate saved on it.
      */

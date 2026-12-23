@@ -1,5 +1,5 @@
 <script setup>
-import { Deferred, router, usePage } from '@inertiajs/vue3';
+import { Deferred, Link, router, usePage } from '@inertiajs/vue3';
 import { IconCopy, IconFileTypeCsv, IconFileTypePdf, IconPencil, IconPlus, IconSparkles, IconTableMinus, IconX } from '@tabler/icons-vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import Card from '../Components/Card.vue';
@@ -9,7 +9,6 @@ import FanChart from '../Components/FanChart.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import MonteCarloCard from '../Components/MonteCarloCard.vue';
-import RetirementRates from '../Components/RetirementRates.vue';
 import RetirementTabs from '../Components/RetirementTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyLibrary from '../Components/StrategyLibrary.vue';
@@ -32,10 +31,6 @@ const props = defineProps({
     profile: Object,
     balances: Object,
     growth_rate: Number,
-    // { inflation_rate, growth_rate }: the tab's own, which every column is
-    // run under. Null follows each outlook's inflation, or each bucket's
-    // own holdings' growth.
-    rates: Object,
     tax_year: Number,
     kinds: Object,
     fill_rates: Array,
@@ -298,13 +293,9 @@ const convertsWhen = (strategy) => {
                         {{ choice.label }}
                     </button>
                 </div>
-                <span v-if="report.length" class="h-6 w-px bg-fin-grey-300" aria-hidden="true" />
-
-                <RetirementRates
-                    tab="conversions" :rates="rates" :growth-rate="growth_rate"
-                    :inflation-placeholder="String(profile.inflation_rate)"
-                    :inflation-hint="`Raises the brackets and IRMAA tiers each year. Blank follows your profile's ${profile.inflation_rate}%.`"
-                />
+                <p class="max-w-md text-xs text-fin-grey-500">
+                    Each column runs at its outlook's inflation and market return, set on <Link href="/finance/outlooks" class="underline">Outlooks</Link>.
+                </p>
             </div>
 
             <div class="ml-auto flex flex-wrap items-center gap-2">
@@ -473,7 +464,7 @@ const convertsWhen = (strategy) => {
                                 <p class="mb-3 mt-0.5 text-xs text-fin-grey-500">
                                     Each line is where the tier named on it begins. Crossing one raises Medicare premiums two years later, and by the whole step, not a slice. Only years from 63 on can cost anything.
                                     <template v-if="inTodaysDollars">Income is shown in the prices of the year it sets the premium for, so it reads against today's tiers.</template>
-                                    <template v-else>The lines are the tiers of the year the income sets the premium for, two years on, raised by the report's inflation rate.</template>
+                                    <template v-else>The lines are the tiers of the year the income sets the premium for, two years on, raised by the outlook's inflation rate.</template>
                                 </p>
                                 <ThresholdChart :points="irmaaPoints" :thresholds="startsAt(irmaa_tiers, 'irmaa_lines')" :color="colorOf(selectedIndex)" :format-x="age" label="Income for IRMAA" />
                             </section>

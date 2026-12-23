@@ -3,6 +3,7 @@
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\RealEstateStrategy;
@@ -429,15 +430,32 @@ it('leaves the fleet\'s rentals out when the plan names none', function () {
         ->assertInertia(fn ($page) => $page->where('fleet.owned_equity', fn ($equity) => $equity == 0)->where('strategies.0.properties', []));
 });
 
+it('runs the plan at its outlook\'s inflation, and the profile\'s as entered', function () {
+    ['user' => $user] = strategizerFleet();
+    $outlook = Outlook::factory()->create(['user_id' => $user->id, 'name' => 'Dear', 'inflation_rate' => 6]);
+    $plan = RealEstatePlan::factory()->create(['user_id' => $user->id, 'outlook_id' => $outlook->id]);
+    $assumed = fn (): array => $this->actingAs($user)->get(route('finance.real-estate'))->inertiaProps('assumptions');
+
+    expect($assumed())->toMatchArray(['inflation' => 6, 'outlook_name' => 'Dear']);
+
+    $outlook->delete();
+
+    expect($plan->fresh()->outlook_id)->toBeNull()
+        ->and($assumed())->toMatchArray(['inflation' => 0, 'outlook_name' => null]);
+});
+
 it('saves the plan, taking only the user\'s own rentals and accounts', function () {
     ['user' => $user, 'flotilla' => $flotilla, 'savings' => $savings] = strategizerFleet();
     $theirs = strategizerFleet();
-    $plan = [...config('finance.real_estate_strategizer.plan'), 'flotilla_ids' => [$flotilla->id], 'account_ids' => [$savings->id], 'appreciation' => 4];
+    $plan = [...config('finance.real_estate_strategizer.plan'), 'outlook_id' => null, 'flotilla_ids' => [$flotilla->id], 'account_ids' => [$savings->id], 'appreciation' => 4];
 
     $this->actingAs($user)->put(route('finance.real-estate.plan'), [...$plan, 'account_ids' => [$theirs['savings']->id]])
         ->assertSessionHasErrors('account_ids.0');
     $this->actingAs($user)->put(route('finance.real-estate.plan'), [...$plan, 'flotilla_ids' => [$theirs['flotilla']->id]])
         ->assertSessionHasErrors('flotilla_ids.0');
+
+    $this->actingAs($user)->put(route('finance.real-estate.plan'), [...$plan, 'outlook_id' => Outlook::factory()->create()->id])
+        ->assertSessionHasErrors('outlook_id');
 
     $this->actingAs($user)->put(route('finance.real-estate.plan'), $plan)->assertSessionHasNoErrors();
 

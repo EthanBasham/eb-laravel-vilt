@@ -68,7 +68,7 @@ class GuestFleet
             $this->copySocialSecurityStrategies($source, $guest);
             $this->copySocialSecurityEarnings($source, $guest);
             $this->copyWithdrawalStrategies($source, $guest, $outlooks);
-            $this->copyRealEstatePlan($source, $guest, $flotillas, $holdings);
+            $this->copyRealEstatePlan($source, $guest, $flotillas, $holdings, $outlooks);
             $this->copyRealEstateStrategies($source, $guest);
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
@@ -499,7 +499,7 @@ class GuestFleet
      * @param  array<int, int>  $flotillas
      * @param  array<int, int>  $holdings
      */
-    private function copyRealEstatePlan(User $source, User $guest, array $flotillas, array $holdings): void
+    private function copyRealEstatePlan(User $source, User $guest, array $flotillas, array $holdings, array $outlooks): void
     {
         // A rental or account removed since the plan was saved is left out.
         $ids = fn (?string $json, array $map): ?string => $json === null
@@ -512,6 +512,7 @@ class GuestFleet
                 'user_id' => $guest->id,
                 'flotilla_ids' => $ids($row['flotilla_ids'], $flotillas),
                 'account_ids' => $ids($row['account_ids'], $holdings),
+                'outlook_id' => $this->mapped($outlooks, $row['outlook_id']),
                 ...collect(['starting_cash', 'monthly_contribution', 'price', 'monthly_rent', 'property_tax', 'insurance', 'monthly_hoa'])
                     ->mapWithKeys(fn (string $column): array => [$column => $this->money($row[$column])])->all(),
             ]);

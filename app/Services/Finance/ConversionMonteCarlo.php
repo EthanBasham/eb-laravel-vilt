@@ -18,7 +18,7 @@ use Random\Randomizer;
  *
  * Each market is a path of yearly returns and yearly inflation. A column's
  * growth and inflation rates (ConversionBoard::growthRate()/inflationRate():
- * the tab's own, or the holdings' and the profile's) are the averages; the
+ * its outlook's, or the holdings' and the profile's) are the averages; the
  * user's two volatility settings are the standard deviations either side,
  * drawn from a normal distribution — the plain "average plus volatility"
  * model, which ignores fat tails and the way bad years cluster.
@@ -158,20 +158,21 @@ class ConversionMonteCarlo
      * outlook whose strategy does not convert, if there is one: against
      * another outlook's it would measure the outlook, not the strategy.
      *
-     * @param  array{world: array<string, mixed>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context
+     * @param  array{world: array<string, mixed>, worlds: array<int, array<string, mixed>>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context
      * @return array{runs: int, strategies: array<int, array<string, mixed>>}
      */
     public function run(array $context, MonteCarloRun $settings): array
     {
         ['world' => $world, 'entries' => $entries, 'years' => $years] = $context;
 
+        $worlds = $context['worlds'];
         $steps = $world['ages']['last'] - $world['ages']['now'] + 1;
         $draws = $this->draws($settings->runs, $steps, $settings->seed);
 
         $outcomes = [];
 
         foreach ($entries as $entry) {
-            $inflation = $this->board->inflationRate($world);
+            $inflation = $this->board->inflationRate($worlds[$entry->id]);
 
             foreach ($draws as $run => [$returnScores, $inflationScores]) {
                 $path = [
@@ -182,7 +183,7 @@ class ConversionMonteCarlo
 
                 // In today's dollars: each market has its own inflation, so
                 // only one year's prices let them be ranked against each other.
-                ['rows' => $rows, 'summary' => $summary] = $this->board->simulate($entry->strategy, $world, $years[$entry->id], $path, inTodaysDollars: true, outlook: $entry->outlook);
+                ['rows' => $rows, 'summary' => $summary] = $this->board->simulate($entry->strategy, $worlds[$entry->id], $years[$entry->id], $path, inTodaysDollars: true, outlook: $entry->outlook);
 
                 // Only the figures describe() reads: a full summary for every
                 // run of every column is hundreds of megabytes at the most
@@ -354,7 +355,7 @@ class ConversionMonteCarlo
      * the report's columns and their outlooks. Stored results whose
      * fingerprint no longer matches are out of date.
      *
-     * @param  array{world: array<string, mixed>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context
+     * @param  array{world: array<string, mixed>, worlds: array<int, array<string, mixed>>, entries: Collection<int, ConversionReportEntry>, years: array<int, array<int, array<string, mixed>>>}  $context
      */
     private function hash(array $context, MonteCarloRun $settings): string
     {
@@ -363,8 +364,9 @@ class ConversionMonteCarlo
         return hash('sha256', json_encode([
             $settings->only(['runs', 'return_volatility', 'inflation_volatility', 'seed']),
             collect($world)->except(['profile', 'federal', 'tax_on'])->all(),
+            array_map(fn (array $under): array => [...Arr::only($under, ['contributions', 'employer_contributions', 'growth_rates', 'taxable_yields']), $this->board->inflationRate($under)], $context['worlds']),
             collect($world['profile']->getAttributes())->except(['id', 'created_at', 'updated_at'])->all(),
-            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id, 'inflation' => $this->board->inflationRate($world)])->all(),
+            $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id])->all(),
             $years,
             now()->year,
             self::RESULTS_VERSION,

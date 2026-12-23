@@ -16,7 +16,8 @@ use Database\Factories\Finance\OutlookFactory;
  *
  * Beyond what it changes about each flow (OutlookFlow) and holding
  * (OutlookHolding), it assumes two things about the world: `inflation_rate`
- * and `market_return_rate`. Only the account projectors (IRAs, 401(k)s, HSAs…) read them so far.
+ * and `market_return_rate`. Every tool run on an outlook uses them in place of
+ * the profile's, through Profile::under().
  *
  * @property-read array<string, mixed> $props
  */

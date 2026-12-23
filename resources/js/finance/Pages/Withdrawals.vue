@@ -1,11 +1,10 @@
 <script setup>
-import { router } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import { IconCopy, IconPencil, IconPlus, IconSparkles, IconTrash } from '@tabler/icons-vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
-import RetirementRates from '../Components/RetirementRates.vue';
 import RetirementTabs from '../Components/RetirementTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
@@ -24,10 +23,6 @@ const props = defineProps({
     profile: Object,
     balances: Object,
     growth_rate: Number,
-    // { inflation_rate, growth_rate }: the tab's own, which every strategy
-    // is run under. Null follows each strategy's outlook's inflation, or
-    // each bucket's own holdings' growth.
-    rates: Object,
     tax_year: Number,
     kinds: Object,
     spending_rules: Object,
@@ -101,14 +96,9 @@ const assumptions = (strategy) => [
 
         <RetirementTabs current="withdrawals" />
 
-        <!-- Below the tabs rather than in the page header: these belong to this tab alone. -->
-        <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
-            <RetirementRates
-                tab="withdrawals" :rates="rates" :growth-rate="growth_rate"
-                :inflation-placeholder="String(profile.inflation_rate)"
-                :inflation-hint="`Raises prices, tax brackets and IRMAA tiers each year. Blank follows your profile's ${profile.inflation_rate}%.`"
-            />
-        </div>
+        <p class="mb-5 text-xs text-fin-grey-500">
+            Each strategy runs at its outlook's inflation and market return, set on <Link href="/finance/outlooks" class="underline">Outlooks</Link>. As entered, that is {{ profile.inflation_rate }}% inflation from your settings and each account's own growth.
+        </p>
 
         <div class="flex flex-col gap-5">
             <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
