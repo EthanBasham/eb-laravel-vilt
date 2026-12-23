@@ -149,6 +149,7 @@ class CardRewards
                     'flow_id' => $flow->id,
                     'name' => $flow->name,
                     'category_label' => $flow->category_label,
+                    'is_essential' => $flow->is_essential,
                     'monthly_amount' => round($flow->current_monthly_amount, 2),
                     'card_name' => $flow->charged_card?->name,
                     'percent' => $now,

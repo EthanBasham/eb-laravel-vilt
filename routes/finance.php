@@ -7,6 +7,7 @@ use App\Http\Controllers\Finance\BalanceUpdateController;
 use App\Http\Controllers\Finance\BankTransactionController;
 use App\Http\Controllers\Finance\BillSkipController;
 use App\Http\Controllers\Finance\CalculatorController;
+use App\Http\Controllers\Finance\CardChargeController;
 use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
@@ -87,6 +88,8 @@ Route::delete('/loan-records/{loanRecord}', [LoanRecordController::class, 'destr
 Route::post('/fleet/{holding}/card-rewards', [CardRewardController::class, 'store'])->name('card-rewards.store');
 Route::patch('/card-rewards/{cardReward}', [CardRewardController::class, 'update'])->name('card-rewards.update');
 Route::delete('/card-rewards/{cardReward}', [CardRewardController::class, 'destroy'])->name('card-rewards.destroy');
+// An expense moved onto a card from the card's page.
+Route::post('/fleet/{holding}/charges', [CardChargeController::class, 'store'])->name('card-charges.store');
 
 Route::post('/fleet/{holding}/positions', [PositionController::class, 'store'])->name('positions.store');
 Route::patch('/positions/{position}', [PositionController::class, 'update'])->name('positions.update');

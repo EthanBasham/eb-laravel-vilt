@@ -6544,3 +6544,10 @@ with local user 1's `fin_*` rows.
   again. A bill's new price is recorded from the Approved tab only: To review is for reviewing.
 - At a Glance leaves pending charges out (the "+ $x unreviewed" figures and the totals) until they post: they
   can't be approved before then. A pending loan payment shows as "Pending", not "Not seen yet".
+
+## 2026-12-23 — Credit cards: add a suggested expense from the card's page
+
+- "Could earn more here" sits under Cashback, and each expense has a "+" button, "Add to <card>" on hover
+  (`finance.card-charges.store`, `CardChargeController`, `Flow::chargeTo()`). It moves "Paid from" to the
+  card at its best rate for the expense's category, dropping the old account, category or custom rate.
+- An expense already on the card, with a better category there, gets "Switch to <category>" instead.

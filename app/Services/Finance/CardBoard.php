@@ -47,10 +47,12 @@ class CardBoard
             ...$rewards,
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
-            // Expenses that would earn more here than where they are now.
+            // Expenses that would earn more here than where they are now, or
+            // in another category when they are already on this card.
             'suggestions' => collect($this->rewards->suggestions($leaves, $cards))
                 ->where('best_card_id', $card->id)
                 ->reject(fn (array $suggestion): bool => $chargedIds->contains($suggestion['flow_id']) && $suggestion['best_reward_name'] === null)
+                ->map(fn (array $suggestion): array => [...$suggestion, 'is_on_card' => $chargedIds->contains($suggestion['flow_id'])])
                 ->values()->all(),
             // Charges with no autopay pile up as debt.
             'is_carrying' => ! $card->is_autopaid && $rewards['monthly_spend'] > $card->contribution,

@@ -665,6 +665,20 @@ class Flow extends OwnedModel
     }
 
     /**
+     * Charges this expense to a credit card instead of whatever paid it, at
+     * one of the card's bonus categories or else its base rate. An item
+     * already on the card through the outer flow goes on following it.
+     */
+    public function chargeTo(Holding $card, ?CardReward $reward): void
+    {
+        $this->update([
+            ...($this->charged_card_id === $card->id ? [] : ['card_id' => $card->id, 'account_id' => null]),
+            'card_reward_id' => $reward?->id,
+            'cashback_rate' => null,
+        ]);
+    }
+
+    /**
      * Removes its paycheck's lines the long way, so the accounts they paid
      * into stop counting them, before the flow itself goes.
      */

@@ -223,13 +223,79 @@ it('earns a capped category\'s rate up to its cap and the base rate past it', fu
 it('suggests the card and category that would earn an expense more, and nothing for one already earning the most', function () {
     ['user' => $user, 'card' => $card] = rewardsCard();
     $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'dining', 'rate' => 4]);
-    Flow::factory()->create(['user_id' => $user->id, 'category' => 'dining', 'name' => 'Eating out', 'amount' => 250]);
+    Flow::factory()->create(['user_id' => $user->id, 'category' => 'dining', 'name' => 'Eating out', 'amount' => 250, 'is_essential' => false]);
     chargeTo($card, ['category' => 'dining', 'name' => 'Takeout', 'card_reward_id' => $dining->id]);
 
     $suggestions = app(CardRewards::class)->suggestions(app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), collect([$card->load('cardRewards')]));
 
     expect($suggestions)->toHaveCount(1)
-        ->and($suggestions[0])->name->toBe('Eating out')->card_name->toBeNull()->best_reward_name->toBe('Dining')->annual_gain->toBe(120.0);
+        ->and($suggestions[0])->name->toBe('Eating out')->is_essential->toBeFalse()->card_name->toBeNull()->best_reward_name->toBe('Dining')->annual_gain->toBe(120.0);
+});
+
+it('charges a suggested expense to the card at its best category, off the account that paid it', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'dining', 'rate' => 4]);
+    $eatingOut = Flow::factory()->create(['user_id' => $user->id, 'category' => 'dining', 'amount' => 250, 'account_id' => $checking->id]);
+    $power = Flow::factory()->create(['user_id' => $user->id, 'category' => 'utilities', 'amount' => 100, 'account_id' => $checking->id]);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))
+        ->assertInertia(fn ($page) => $page->has('card.suggestions', 2)->where('card.suggestions.0.is_on_card', false));
+
+    foreach ([$eatingOut, $power] as $flow) {
+        $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $flow->id])->assertSessionHasNoErrors();
+    }
+
+    expect($eatingOut->fresh())->card_id->toBe($card->id)->account_id->toBeNull()->card_reward_id->toBe($dining->id)->cashback_percent->toBe(4.0)
+        ->and($power->fresh())->card_id->toBe($card->id)->account_id->toBeNull()->card_reward_id->toBeNull()->cashback_percent->toBe(2.0);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))->assertInertia(fn ($page) => $page->has('card.suggestions', 0)->has('card.rows', 2));
+});
+
+it('moves an expense from another card, dropping that card\'s category and any custom rate', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $other = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'cashback_rate' => 1]);
+    $onCategory = chargeTo($other, ['card_reward_id' => CardReward::factory()->on($other)->create(['rate' => 1.5])->id]);
+    $onCustom = chargeTo($other, ['cashback_rate' => 0.5]);
+
+    foreach ([$onCategory, $onCustom] as $flow) {
+        $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $flow->id])->assertSessionHasNoErrors();
+
+        expect($flow->fresh())->card_id->toBe($card->id)->card_reward_id->toBeNull()->cashback_rate->toBeNull();
+    }
+});
+
+it('switches an item already on the card to the better category, still following the household expenses', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $dining = CardReward::factory()->on($card)->create(['name' => 'Dining', 'flow_category' => 'dining', 'rate' => 4]);
+    $household = chargeTo($card, ['category' => 'household']);
+    $item = Flow::factory()->create(['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'dining', 'amount' => 250]);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))->assertInertia(fn ($page) => $page->where('card.suggestions.0.is_on_card', true));
+    $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $item->id])->assertSessionHasNoErrors();
+
+    expect($item->fresh())->card_id->toBeNull()->charged_card_id->toBe($card->id)->card_reward_id->toBe($dining->id);
+
+    // The household expense itself is only its items.
+    $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $household->id])->assertSessionHasErrors('flow_id');
+});
+
+it('charges nothing that is not the user\'s own expense, nor to a holding that is not their card', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $expense = Flow::factory()->create(['user_id' => $user->id]);
+    $refused = [
+        Flow::factory()->create(),
+        Flow::factory()->create(['user_id' => $user->id, 'direction' => 'income', 'category' => 'salary']),
+        Flow::factory()->create(['user_id' => $user->id, 'is_escrow' => true]),
+    ];
+
+    foreach ($refused as $flow) {
+        $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $flow->id])->assertSessionHasErrors('flow_id');
+    }
+
+    $this->actingAs($user)->post(route('finance.card-charges.store', $checking), ['flow_id' => $expense->id])->assertNotFound();
+    $this->actingAs($user)->post(route('finance.card-charges.store', rewardsCard()['card']), ['flow_id' => $expense->id])->assertNotFound();
+
+    expect($expense->fresh()->card_id)->toBeNull();
 });
 
 // Statements

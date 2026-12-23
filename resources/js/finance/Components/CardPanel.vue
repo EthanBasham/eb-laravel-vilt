@@ -1,9 +1,10 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconAlertTriangle, IconBulb, IconCalendarDollar, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconCalendarDollar, IconPencil, IconPlus, IconSwitchHorizontal, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
 import CardRewardForm from './CardRewardForm.vue';
+import NeedWantMark from './NeedWantMark.vue';
 import StatTile from './StatTile.vue';
 import { asDate, money, moneyExact, percent } from '../lib/format';
 
@@ -28,6 +29,18 @@ const removeReward = (reward) => {
         router.delete(`/finance/card-rewards/${reward.id}`, { preserveScroll: true });
     }
 };
+
+// The expense being moved here, so a second click can't send another.
+const charging = ref(null);
+
+const chargeHere = (suggestion) => router.post(`/finance/fleet/${props.holding.id}/charges`, { flow_id: suggestion.flow_id }, {
+    preserveScroll: true,
+    onStart: () => { charging.value = suggestion.flow_id; },
+    onFinish: () => { charging.value = null; },
+});
+
+// One already on this card only has a better category to move to.
+const chargeLabel = (suggestion) => (suggestion.is_on_card ? `Switch to ${suggestion.best_reward_name}` : `Add to ${props.holding.name}`);
 
 const sources = {
     base: { label: 'Base', class: 'bg-fin-grey-100 text-fin-grey-600' },
@@ -68,47 +81,73 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
         </p>
 
         <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card title="Cashback" :subtitle="`${percent(holding.cashback_rate ?? 0)} on everything, ${rewardsGo}.`" flush>
-                <template #actions>
-                    <button type="button" class="fin-btn fin-btn-quiet" @click="rewardForm = { open: true, reward: null }"><IconPlus :size="16" /> Bonus category</button>
-                </template>
+            <div class="flex min-w-0 flex-col gap-5">
+                <Card title="Cashback" :subtitle="`${percent(holding.cashback_rate ?? 0)} on everything, ${rewardsGo}.`" flush>
+                    <template #actions>
+                        <button type="button" class="fin-btn fin-btn-quiet" @click="rewardForm = { open: true, reward: null }"><IconPlus :size="16" /> Bonus category</button>
+                    </template>
 
-                <p v-if="!card.rewards.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
-                    No bonus categories. Add the card's 3% on dining or 4% on groceries, and pick one for each expense it applies to.
-                </p>
-                <ul v-else>
-                    <li v-for="reward in card.rewards" :key="reward.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
-                        <span class="w-14 shrink-0 text-lg font-semibold text-fin-green-600">{{ percent(reward.rate, 2) }}</span>
-                        <span class="min-w-0 flex-1">
-                            <span class="block font-medium text-fin-black">{{ reward.name }}</span>
-                            <span class="block text-xs text-fin-grey-500">
-                                <template v-if="reward.cap_amount">Up to {{ money(reward.cap_amount) }} {{ reward.cap_period_label }}</template>
-                                <template v-else>No cap</template>
-                                <template v-if="reward.flow_category_label"> · {{ reward.flow_category_label }}</template>
-                                · {{ reward.charges_count }} {{ reward.charges_count === 1 ? 'expense' : 'expenses' }}
+                    <p v-if="!card.rewards.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
+                        No bonus categories. Add the card's 3% on dining or 4% on groceries, and pick one for each expense it applies to.
+                    </p>
+                    <ul v-else>
+                        <li v-for="reward in card.rewards" :key="reward.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                            <span class="w-14 shrink-0 text-lg font-semibold text-fin-green-600">{{ percent(reward.rate, 2) }}</span>
+                            <span class="min-w-0 flex-1">
+                                <span class="block font-medium text-fin-black">{{ reward.name }}</span>
+                                <span class="block text-xs text-fin-grey-500">
+                                    <template v-if="reward.cap_amount">Up to {{ money(reward.cap_amount) }} {{ reward.cap_period_label }}</template>
+                                    <template v-else>No cap</template>
+                                    <template v-if="reward.flow_category_label"> · {{ reward.flow_category_label }}</template>
+                                    · {{ reward.charges_count }} {{ reward.charges_count === 1 ? 'expense' : 'expenses' }}
+                                </span>
                             </span>
-                        </span>
-                        <span class="whitespace-nowrap">
-                            <button type="button" class="fin-icon-btn" :aria-label="`Edit ${reward.name}`" @click="rewardForm = { open: true, reward }"><IconPencil :size="16" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${reward.name}`" @click="removeReward(reward)"><IconTrash :size="16" /></button>
-                        </span>
-                    </li>
-                </ul>
+                            <span class="whitespace-nowrap">
+                                <button type="button" class="fin-icon-btn" :aria-label="`Edit ${reward.name}`" @click="rewardForm = { open: true, reward }"><IconPencil :size="16" /></button>
+                                <button type="button" class="fin-icon-btn" :aria-label="`Remove ${reward.name}`" @click="removeReward(reward)"><IconTrash :size="16" /></button>
+                            </span>
+                        </li>
+                    </ul>
 
-                <div v-if="card.caps.length" class="border-t border-fin-grey-100 px-5 py-4">
-                    <p class="mb-2 text-xs font-medium text-fin-grey-600">Caps, over a year at today's spending</p>
-                    <div v-for="cap in card.caps" :key="cap.id" class="mb-2 last:mb-0">
-                        <div class="flex justify-between text-xs">
-                            <span class="text-fin-charcoal">{{ cap.name }}</span>
-                            <span :class="cap.is_over ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ money(cap.annual_spend) }} of {{ money(cap.annual_cap) }}</span>
+                    <div v-if="card.caps.length" class="border-t border-fin-grey-100 px-5 py-4">
+                        <p class="mb-2 text-xs font-medium text-fin-grey-600">Caps, over a year at today's spending</p>
+                        <div v-for="cap in card.caps" :key="cap.id" class="mb-2 last:mb-0">
+                            <div class="flex justify-between text-xs">
+                                <span class="text-fin-charcoal">{{ cap.name }}</span>
+                                <span :class="cap.is_over ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ money(cap.annual_spend) }} of {{ money(cap.annual_cap) }}</span>
+                            </div>
+                            <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-fin-grey-100">
+                                <div class="h-full rounded-full" :class="cap.is_over ? 'bg-fin-red-600' : 'bg-fin-green-600'" :style="{ width: `${cap.used}%` }" />
+                            </div>
+                            <p v-if="cap.is_over" class="mt-1 text-[11px] text-fin-grey-500">Past the cap, the rest earns the base rate.</p>
                         </div>
-                        <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-fin-grey-100">
-                            <div class="h-full rounded-full" :class="cap.is_over ? 'bg-fin-red-600' : 'bg-fin-green-600'" :style="{ width: `${cap.used}%` }" />
-                        </div>
-                        <p v-if="cap.is_over" class="mt-1 text-[11px] text-fin-grey-500">Past the cap, the rest earns the base rate.</p>
                     </div>
-                </div>
-            </Card>
+                </Card>
+
+                <Card v-if="card.suggestions.length" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
+                    <ul class="max-h-96 overflow-y-auto">
+                        <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2.5 text-sm">
+                            <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
+                            <span class="min-w-0 flex-1">
+                                <span class="block font-medium text-fin-black">{{ suggestion.name }}</span>
+                                <span class="block text-xs text-fin-grey-500">
+                                    {{ moneyExact(suggestion.monthly_amount) }}/mo ·
+                                    <template v-if="suggestion.card_name">{{ percent(suggestion.percent) }} on {{ suggestion.card_name }}</template>
+                                    <template v-else>no card</template>
+                                    → {{ percent(suggestion.best_percent) }}<template v-if="suggestion.best_reward_name"> in {{ suggestion.best_reward_name }}</template>
+                                </span>
+                            </span>
+                            <span class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
+                            <button
+                                type="button" class="fin-icon-btn shrink-0" :disabled="charging !== null"
+                                :title="chargeLabel(suggestion)" :aria-label="`${suggestion.name}: ${chargeLabel(suggestion)}`" @click="chargeHere(suggestion)"
+                            >
+                                <component :is="suggestion.is_on_card ? IconSwitchHorizontal : IconPlus" :size="16" />
+                            </button>
+                        </li>
+                    </ul>
+                </Card>
+            </div>
 
             <Card class="xl:col-span-2" title="Charged to this card" subtitle="Expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
                 <p v-if="!card.rows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
@@ -128,6 +167,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                         <tbody>
                             <tr v-for="row in card.rows" :key="row.id" class="border-b border-fin-grey-100 last:border-0">
                                 <td class="px-5 py-3">
+                                    <NeedWantMark :essential="row.flow.is_essential" class="mr-2" />
                                     <button type="button" class="text-left font-medium text-fin-black hover:text-fin-green-600 hover:underline" @click="emit('edit-flow', row.flow)">{{ row.name }}</button>
                                     <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in {{ row.parent_name }}</template></span>
                                 </td>
@@ -154,24 +194,6 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                 </div>
             </Card>
         </div>
-
-        <Card v-if="card.suggestions.length" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
-            <ul>
-                <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-fin-grey-100 px-5 py-3 text-sm">
-                    <IconBulb :size="18" class="shrink-0 text-fin-gold-600" aria-hidden="true" />
-                    <span class="min-w-48 flex-1">
-                        <span class="font-medium text-fin-black">{{ suggestion.name }}</span>
-                        <span class="block text-xs text-fin-grey-500">
-                            {{ moneyExact(suggestion.monthly_amount) }} a month ·
-                            <template v-if="suggestion.card_name">{{ percent(suggestion.percent) }} on {{ suggestion.card_name }}</template>
-                            <template v-else>on no card</template>
-                            → {{ percent(suggestion.best_percent) }}<template v-if="suggestion.best_reward_name"> in {{ suggestion.best_reward_name }}</template>
-                        </span>
-                    </span>
-                    <span class="font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }} a year</span>
-                </li>
-            </ul>
-        </Card>
 
         <div class="grid items-start gap-5 xl:grid-cols-3">
             <Card class="xl:col-span-2" title="Statements" flush>
