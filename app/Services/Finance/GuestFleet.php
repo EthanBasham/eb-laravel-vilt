@@ -65,9 +65,9 @@ class GuestFleet
             $outlooks = $this->copyOutlooks($source, $guest);
             $this->copyOutlookAdjustments($outlooks, $flows, $holdings);
 
-            $this->copySocialSecurityStrategies($source, $guest);
+            $claims = $this->copySocialSecurityStrategies($source, $guest);
             $this->copySocialSecurityEarnings($source, $guest);
-            $this->copyWithdrawalStrategies($source, $guest, $outlooks);
+            $this->copyWithdrawalStrategies($source, $guest, $outlooks, $claims);
             $this->copyRealEstatePlan($source, $guest, $flotillas, $holdings, $outlooks);
             $this->copyRealEstateStrategies($source, $guest);
             $strategies = $this->copyConversionStrategies($source, $guest);
@@ -458,15 +458,22 @@ class GuestFleet
         }
     }
 
-    private function copySocialSecurityStrategies(User $source, User $guest): void
+    /**
+     * @return array<int, int> New id by old.
+     */
+    private function copySocialSecurityStrategies(User $source, User $guest): array
     {
+        $ids = [];
+
         foreach ($this->rowsOf('fin_social_security_strategies', 'user_id', [$source->id]) as $row) {
-            $this->insert('fin_social_security_strategies', [
+            $ids[$row['id']] = $this->insert('fin_social_security_strategies', [
                 ...$row,
                 'user_id' => $guest->id,
                 'name' => $this->numbered('social_security', 'Strategy', always: true),
             ]);
         }
+
+        return $ids;
     }
 
     private function copySocialSecurityEarnings(User $source, User $guest): void
@@ -478,14 +485,16 @@ class GuestFleet
 
     /**
      * @param  array<int, int>  $outlooks
+     * @param  array<int, int>  $claims  Social Security strategies.
      */
-    private function copyWithdrawalStrategies(User $source, User $guest, array $outlooks): void
+    private function copyWithdrawalStrategies(User $source, User $guest, array $outlooks, array $claims): void
     {
         foreach ($this->rowsOf('fin_withdrawal_strategies', 'user_id', [$source->id]) as $row) {
             $this->insert('fin_withdrawal_strategies', [
                 ...$row,
                 'user_id' => $guest->id,
                 'outlook_id' => $this->mapped($outlooks, $row['outlook_id']),
+                'social_security_strategy_id' => $this->mapped($claims, $row['social_security_strategy_id']),
                 'name' => $this->numbered('withdrawals', config("finance.withdrawal_strategies.{$row['kind']}.label") ?? 'Strategy'),
                 'spending_amount' => $this->money($row['spending_amount']),
             ]);
