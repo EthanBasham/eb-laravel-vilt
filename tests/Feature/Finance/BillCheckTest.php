@@ -149,7 +149,7 @@ it('moves a split charge\'s parts to the month chosen for it', function () {
 });
 
 it('guesses next month\'s bill paid days early', function () {
-    $charge = billCharge(98, '2026-12-31');
+    $charge = billCharge(98, '2026-12-31', ['category' => 'GENERAL_SERVICES', 'category_detailed' => 'GENERAL_SERVICES_INSURANCE']);
     app(TransactionGuesser::class)->guess($this->user, collect([$charge]));
 
     expect($charge->refresh()->flow_id)->toBe($this->insurance->id);

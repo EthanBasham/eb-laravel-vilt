@@ -34,9 +34,9 @@ use App\Models\User;
  *     expense lands, within three days of the day it lands on, or of what an
  *     expense with no day lands in the month; a deposit, of what an income
  *     puts in the bank — its take-home, for a paycheck. A one-time income
- *     can take two weeks to be deposited. When Plaid's category is not one
- *     the expense's fits, only to the cent: a $20.49 grocery run is not the
- *     $20.79 Spotify.
+ *     can take two weeks to be deposited. An amount alone never says what a
+ *     charge was for, however exact: Plaid's category has to be one the
+ *     expense's fits. A $20.79 grocery run is not the $20.79 Spotify.
  *  7. Plaid's category (config finance.plaid_categories): an expense when
  *     exactly one landing that month fits it; a deposit Plaid
  *     calls wages, when there is exactly one running planned income.
@@ -299,7 +299,6 @@ class TransactionGuesser
     private function byAmount(BankTransaction $transaction, Collection $leaves, ?float $inflationRate): ?array
     {
         $amount = abs($transaction->amount);
-        $isExact = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) < 0.005;
         $isClose = fn (float $expected): bool => $expected > 0 && abs($amount - $expected) <= max(1.0, $expected * 0.02);
         $map = config('finance.plaid_categories.map');
         // A bill's last payment can post days after the bill ended, and its first be paid days before it starts.
@@ -307,9 +306,8 @@ class TransactionGuesser
         $soon = $transaction->is_spending ? $transaction->on->copy()->addDays(3) : $lately;
 
         $matches = $leaves
-            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && ($this->runsOn($flow, $transaction->on) || $this->runsOn($flow, $lately) || $this->runsOn($flow, $soon)))
-            ->map(function (Flow $flow) use ($transaction, $inflationRate, $isExact, $isClose, $map): ?array {
-                $fits = ! $flow->is_income && $this->contradicts($flow, $transaction, $map) ? $isExact : $isClose;
+            ->filter(fn (Flow $flow): bool => $flow->is_income === ! $transaction->is_spending && ($flow->is_income || $this->suits($flow, $transaction, $map)) && ($this->runsOn($flow, $transaction->on) || $this->runsOn($flow, $lately) || $this->runsOn($flow, $soon)))
+            ->map(function (Flow $flow) use ($transaction, $inflationRate, $isClose): ?array {
                 $share = $flow->is_income ? $flow->take_home_share : 1.0;
 
                 $daysLate = $flow->is_income && $flow->frequency === 'once' ? DepositMatcher::DAYS_LATE : 3;
@@ -319,7 +317,7 @@ class TransactionGuesser
                     $daysAfter = $landing['on'] === null ? 0 : (int) Carbon::parse($landing['on'])->diffInDays($transaction->on, false);
                     $isNear = $daysAfter >= -3 && $daysAfter <= $daysLate;
 
-                    if ($isNear && $fits($expected)) {
+                    if ($isNear && $isClose($expected)) {
                         $when = $landing['on'] === null ? 'this month' : 'on '.(Carbon::parse($landing['on'])->isSameMonth($transaction->on) ? 'the '.Carbon::parse($landing['on'])->format('jS') : Carbon::parse($landing['on'])->format('M j'));
 
                         return [$flow, "Matches {$flow->name}, \$".number_format($expected, 2)." {$when}"];
@@ -393,6 +391,20 @@ class TransactionGuesser
         $rule = $map[$transaction->category_detailed] ?? $map[$transaction->category] ?? null;
 
         return $rule !== null && ! in_array($flow->category, $rule['categories'], true);
+    }
+
+    /**
+     * Whether Plaid's category says a charge can be this expense: it is one
+     * the map knows, and the expense's own category is among its. One the map
+     * does not know neither suits an expense nor contradicts it.
+     *
+     * @param  array<string, array{categories: list<string>, words?: list<string>}>  $map
+     */
+    private function suits(Flow $flow, BankTransaction $transaction, array $map): bool
+    {
+        $rule = $map[$transaction->category_detailed] ?? $map[$transaction->category] ?? null;
+
+        return $rule !== null && in_array($flow->category, $rule['categories'], true);
     }
 
     /**

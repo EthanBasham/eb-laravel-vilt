@@ -6537,5 +6537,8 @@ with local user 1's `fin_*` rows.
   they are too rare for one). Approving records a `TaxPayment` from the charge, or links the one
   already recorded (same amount and details, within 10 days). Undoing leaves it recorded and says so: nothing
   tells one made here from one the user recorded on the Taxes page.
+- Guesses: a charge is never matched to an expense by its amount alone, however exact; Plaid's category has
+  to suit the expense. A $9 Taco Bell had been guessed as a $9 subscription, a Publix trip as Spotify. The
+  cost: a bill Plaid files under a category the map doesn't know (AWS) needs approving once first.
 - Removed "Ask me about every … charge" with its table, `fin_asked_merchants`; every merchant is guessed
   again. A bill's new price is recorded from the Approved tab only: To review is for reviewing.

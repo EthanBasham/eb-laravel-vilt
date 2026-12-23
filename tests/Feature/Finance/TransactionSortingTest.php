@@ -141,6 +141,17 @@ it('guesses by name first, and by amount only where the bank\'s category allows 
         ->and(guessed(charge('Card Payment', 50, '2026-12-20', 'LOAN_PAYMENTS__CREDIT_CARD_PAYMENT'))->guessed_as)->toBe('transfer');
 });
 
+it('never takes a charge for a bill by its amount alone, however exact', function (string $merchant, string $category, ?string $expected) {
+    $flows = ['Groceries' => bill('Groceries', 600, null, 'food'), 'Eat Out' => bill('Eat Out', 400, null, 'dining'), 'Spotify' => bill('Spotify', 20.79, 6, 'subscriptions')];
+
+    expect(guessed(charge($merchant, 20.79, '2026-12-06', $category))->flow_id)->toBe($expected === null ? null : $flows[$expected]->id);
+})->with([
+    'groceries' => ['Publix', 'FOOD_AND_DRINK__GROCERIES', 'Groceries'],
+    'fast food' => ['Taco Bell', 'FOOD_AND_DRINK__FAST_FOOD', 'Eat Out'],
+    'a category that says nothing' => ['Publix', 'GENERAL_MERCHANDISE__SUPERSTORES', null],
+    'a category the bill fits' => ['PayPal', 'ENTERTAINMENT__MUSIC_AND_AUDIO', 'Spotify'],
+]);
+
 it('does not take a small subscription for every charge at its merchant', function () {
     $subscription = bill('WOT+', 9, 8, 'subscriptions');
     charge('Wargaming', 9, '2026-12-08', 'ENTERTAINMENT__VIDEO_GAMES', ['status' => 'approved', 'guessed_as' => 'expense', 'flow_id' => $subscription->id, 'reviewed_at' => now()]);
