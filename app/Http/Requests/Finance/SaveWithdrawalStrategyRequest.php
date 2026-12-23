@@ -4,10 +4,12 @@ namespace App\Http\Requests\Finance;
 
 use Illuminate\Validation\Rule;
 use App\Models\Finance\Outlook;
+use App\Models\Finance\Profile;
+use App\Models\Finance\SocialSecurityStrategy;
 
 /**
- * A withdrawal strategy, created or edited. The blanks fall back as a
- * conversion strategy's do: the projection's inflation, the fleet's growth.
+ * A withdrawal strategy, created or edited. A blank retirement age or
+ * claiming strategy is as entered: the profile's age, the income's benefit.
  */
 class SaveWithdrawalStrategyRequest extends FinanceRequest
 {
@@ -30,6 +32,9 @@ class SaveWithdrawalStrategyRequest extends FinanceRequest
             // balance, by the rule. The projection rule reads neither.
             'spending_amount' => ['nullable', 'required_if:spending_rule,fixed', 'numeric', 'min:0', 'max:999999999'],
             'spending_percent' => ['nullable', 'required_if:spending_rule,percent', 'numeric', 'between:0,100'],
+            // To try, in this strategy's run alone. The plan needs a year after it.
+            'retirement_age' => ['nullable', 'integer', 'min:30', 'max:'.min(90, Profile::for($this->user())->life_expectancy - 1)],
+            'social_security_strategy_id' => ['nullable', 'integer', $this->owned(SocialSecurityStrategy::class)],
         ];
     }
 

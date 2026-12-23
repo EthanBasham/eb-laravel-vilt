@@ -44,14 +44,14 @@ class Profile extends OwnedModel
         'rental_losses' => 'active',
     ];
 
-    /** Whether these are an outlook's assumptions rather than the user's own: see under(). */
+    /** Whether some of these are assumed for a projection rather than the user's own: see under(). */
     private bool $isAssumed = false;
 
     protected static function booted(): void
     {
         static::saving(function (self $profile): void {
             if ($profile->isAssumed) {
-                throw new LogicException('A profile under an outlook is for projecting with, not for saving.');
+                throw new LogicException('A profile carrying assumptions is for projecting with, not for saving.');
             }
         });
     }
@@ -100,22 +100,26 @@ class Profile extends OwnedModel
     /**
      * The profile as a projection under an outlook reads it: the outlook's
      * inflation and market return in place of its own, everything else as it
-     * is. With no outlook, the profile itself ("As entered").
+     * is. With no outlook, the profile itself ("As entered"). A retirement
+     * age, if given, stands in for the profile's, to try one out.
      *
      * Load the holdings with it (Fleet::holdings($user, $profile)) and every
      * account that follows the market grows at the outlook's return. For
      * working things out only: it cannot be saved.
      */
-    public function under(?Outlook $outlook): self
+    public function under(?Outlook $outlook, ?int $retirementAge = null): self
     {
-        if ($outlook === null) {
+        if ($outlook === null && $retirementAge === null) {
             return $this;
         }
 
         $assumed = clone $this;
         $assumed->isAssumed = true;
 
-        return $assumed->forceFill($outlook->only(['inflation_rate', 'market_return_rate']));
+        return $assumed->forceFill([
+            ...$outlook?->only(['inflation_rate', 'market_return_rate']) ?? [],
+            ...$retirementAge === null ? [] : ['retirement_age' => $retirementAge],
+        ]);
     }
 
     /**

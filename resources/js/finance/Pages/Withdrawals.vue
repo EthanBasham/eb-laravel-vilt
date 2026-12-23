@@ -1,5 +1,6 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import { IconCopy, IconPencil, IconPlus, IconSparkles, IconTrash } from '@tabler/icons-vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
@@ -30,6 +31,8 @@ const props = defineProps({
     default_percent: Number,
     default_spending_amount: Number,
     outlooks: Array,
+    social_security_strategies: Array,
+    has_benefit: Boolean,
     strategies: Array,
 });
 
@@ -56,7 +59,7 @@ const figures = [
     { key: 'from_taxable', label: 'of it, from savings' },
     { key: 'from_traditional', label: 'of it, from traditional', note: (summary) => (summary.total_rmd ? `${moneyBrief(summary.total_rmd)} as RMDs` : '') },
     { key: 'from_roth', label: 'of it, from Roth' },
-    { key: 'spendable', label: 'To spend, once retired', best: 'high', note: (summary) => (summary.least_spendable === null ? '' : `${moneyBrief(summary.least_spendable)} in the leanest year`) },
+    { key: 'spendable', label: 'To spend, once retired', best: 'high', retiredOnly: true, note: (summary) => (summary.least_spendable === null ? '' : `${moneyBrief(summary.least_spendable)} in the leanest year`) },
     { key: 'lifetime_tax', label: 'Tax you pay', best: 'low' },
     { key: 'irmaa', label: 'IRMAA surcharges', best: 'low' },
     { key: 'tax_and_irmaa', label: 'Tax and IRMAA together', best: 'low', strong: true },
@@ -66,8 +69,13 @@ const figures = [
     { key: 'ending_balance', label: 'Left at the end', best: 'high', strong: true },
 ];
 
+// Whether every strategy retires at the same age. If not, a total over the
+// retired years is larger for having more of them, not for being better.
+const isSameRetirement = computed(() => new Set(props.strategies.map((strategy) => strategy.assumptions.retirement_age ?? props.profile.retirement_age)).size === 1);
+
 const bestOf = (figure) => {
     if (!figure.best || props.strategies.length < 2) return null;
+    if (figure.retiredOnly && !isSameRetirement.value) return null;
 
     const values = props.strategies.map((strategy) => strategy.summary[figure.key]);
 
@@ -85,7 +93,9 @@ const assumptions = (strategy) => [
     strategy.assumptions.outlook_name ?? 'As entered',
     `${strategy.assumptions.inflation_rate}% inflation`,
     `${strategy.assumptions.growth_rate}% growth`,
-].join(' · ');
+    strategy.assumptions.retirement_age && `retiring at ${strategy.assumptions.retirement_age}`,
+    strategy.assumptions.social_security_name,
+].filter(Boolean).join(' · ');
 </script>
 
 <template>
@@ -97,7 +107,7 @@ const assumptions = (strategy) => [
         <RetirementTabs current="withdrawals" />
 
         <p class="mb-5 text-xs text-fin-grey-500">
-            Each strategy runs at its outlook's inflation and market return, set on <Link href="/finance/outlooks" class="underline">Outlooks</Link>. As entered, that is {{ profile.inflation_rate }}% inflation from your settings and each account's own growth.
+            Each strategy runs at its outlook's inflation and market return, set on <Link href="/finance/outlooks" class="underline">Outlooks</Link>. As entered, that is {{ profile.inflation_rate }}% inflation from your settings and each account's own growth. A strategy can also try its own retirement age and Social Security claim without changing your records.
         </p>
 
         <div class="flex flex-col gap-5">
@@ -242,6 +252,7 @@ const assumptions = (strategy) => [
 
         <WithdrawalStrategyForm
             :open="form.open" :strategy="form.strategy" :kinds="kinds" :spending-rules="spending_rules" :fill-rates="fill_rates" :outlooks="outlooks"
+            :social-security-strategies="social_security_strategies" :has-benefit="has_benefit" :retirement-age="profile.retirement_age" :life-expectancy="profile.life_expectancy"
             :balance="balances.total" :default-amount="default_spending_amount" :default-percent="default_percent" @close="form.open = false"
         />
     </FinShell>

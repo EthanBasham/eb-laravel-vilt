@@ -29,6 +29,8 @@ class WithdrawalStrategyFactory extends Factory
             'spending_rule' => 'projection',
             'spending_amount' => null,
             'spending_percent' => null,
+            'retirement_age' => null,
+            'social_security_strategy_id' => null,
         ];
     }
 

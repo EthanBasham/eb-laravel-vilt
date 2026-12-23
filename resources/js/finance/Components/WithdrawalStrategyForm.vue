@@ -10,8 +10,9 @@ import { money } from '../lib/format';
  * how much a retired year takes, and the outlook it is run on. Blanks show
  * what they fall back to.
  *
- * The inflation and growth it is run under are not its own: they are the
- * tab's, set below the tabs, so every strategy assumes the same.
+ * The inflation and growth it is run under are its outlook's. A retirement
+ * age or claiming strategy chosen here is tried in this strategy alone:
+ * nothing on the profile or Income & expenses changes.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -20,6 +21,12 @@ const props = defineProps({
     spendingRules: { type: Object, required: true },
     fillRates: { type: Array, required: true },
     outlooks: { type: Array, required: true },
+    socialSecurityStrategies: { type: Array, required: true },
+    // Whether the profile has a monthly benefit for a claiming strategy to pay.
+    hasBenefit: { type: Boolean, required: true },
+    // The profile's, which a blank follows.
+    retirementAge: { type: Number, required: true },
+    lifeExpectancy: { type: Number, required: true },
     // What the three buckets hold today, for the "4% of it" suggestion.
     balance: { type: Number, required: true },
     // The classic figure on today's balance, to the nearest $100.
@@ -39,7 +46,16 @@ const blank = {
     spending_rule: 'projection',
     spending_amount: null,
     spending_percent: null,
+    retirement_age: null,
+    social_security_strategy_id: null,
 };
+
+const claimingHint = computed(() => {
+    if (!props.socialSecurityStrategies.length) return 'Build claiming strategies on the Social Security tab to try them here.';
+    if (!props.hasBenefit) return 'Enter a monthly benefit on the Social Security tab first: without one, a claim pays nothing.';
+
+    return 'As entered is the Social Security on Income & expenses, if any.';
+});
 
 const form = useForm({ ...blank });
 
@@ -135,10 +151,19 @@ const save = () => {
             <fieldset>
                 <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Run it on</legend>
                 <div class="grid gap-4 sm:grid-cols-3">
-                    <Field label="Outlook" hint="From Outlooks & outlooks." :error="form.errors.outlook_id">
+                    <Field label="Outlook" hint="Its inflation, returns and income." :error="form.errors.outlook_id">
                         <select v-model="form.outlook_id">
                             <option :value="null">As entered</option>
                             <option v-for="outlook in outlooks" :key="outlook.id" :value="outlook.id">{{ outlook.name }}</option>
+                        </select>
+                    </Field>
+                    <Field label="Retire at" hint="Pay with no end date stops that year. Your Social Security benefit is not recalculated for fewer working years." :error="form.errors.retirement_age">
+                        <input v-model.number="form.retirement_age" type="number" min="30" :max="Math.min(90, lifeExpectancy - 1)" step="1" :placeholder="`${retirementAge}, as entered`">
+                    </Field>
+                    <Field label="Claim Social Security" :hint="claimingHint" :error="form.errors.social_security_strategy_id">
+                        <select v-model="form.social_security_strategy_id">
+                            <option :value="null">As entered</option>
+                            <option v-for="claiming in socialSecurityStrategies" :key="claiming.id" :value="claiming.id">{{ claiming.name }}</option>
                         </select>
                     </Field>
                 </div>

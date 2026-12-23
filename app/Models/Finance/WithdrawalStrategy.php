@@ -17,12 +17,16 @@ use Database\Factories\Finance\WithdrawalStrategyFactory;
  * The inflation and growth it is run under are that outlook's, or the
  * profile's and the accounts' own as entered.
  *
+ * It can also try a retirement age and a Social Security claiming strategy
+ * of its own. Those apply to its own run and nowhere else: the profile and
+ * the Social Security income on Income & expenses stay as they are.
+ *
  * Settings only; the figures are worked out by WithdrawalBoard.
  *
  * @property-read string $kind_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'outlook_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent'])]
+#[Fillable(['user_id', 'outlook_id', 'name', 'kind', 'fill_rate', 'spending_rule', 'spending_amount', 'spending_percent', 'retirement_age', 'social_security_strategy_id'])]
 class WithdrawalStrategy extends OwnedModel
 {
     /** @use HasFactory<WithdrawalStrategyFactory> */
@@ -50,6 +54,8 @@ class WithdrawalStrategy extends OwnedModel
             'fill_rate' => 'float',
             'spending_amount' => 'float',
             'spending_percent' => 'float',
+            'retirement_age' => 'integer',
+            'social_security_strategy_id' => 'integer',
         ];
     }
 
@@ -93,6 +99,9 @@ class WithdrawalStrategy extends OwnedModel
             'spending_rule' => $this->spending_rule,
             'spending_amount' => $this->spending_amount,
             'spending_percent' => $this->spending_percent,
+            // Null on either is as entered.
+            'retirement_age' => $this->retirement_age,
+            'social_security_strategy_id' => $this->social_security_strategy_id,
         ]);
     }
 
@@ -110,5 +119,11 @@ class WithdrawalStrategy extends OwnedModel
     public function outlook(): BelongsTo
     {
         return $this->belongsTo(Outlook::class);
+    }
+
+    /** @return BelongsTo<SocialSecurityStrategy, $this> */
+    public function socialSecurityStrategy(): BelongsTo
+    {
+        return $this->belongsTo(SocialSecurityStrategy::class);
     }
 }

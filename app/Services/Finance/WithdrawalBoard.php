@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use App\Models\Finance\Outlook;
+use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 
@@ -13,7 +14,9 @@ use App\Models\User;
  * A strategy chooses the order the three buckets are emptied in
  * (WithdrawalStrategy::kind), how much a retired year takes (its spending
  * rule), and the outlook it is run on, whose inflation and growth it runs at
- * (the profile's and the holdings' own with none).
+ * (the profile's and the holdings' own with none). It can also try a
+ * retirement age and a claiming strategy of its own, in place of the
+ * profile's age and the Social Security income entered.
  *
  * It is the conversion tab's model with the conversions taken out, and reads
  * the same household (ConversionBoard::world()), so the two tabs agree:
@@ -64,6 +67,7 @@ class WithdrawalBoard
         private Fleet $fleet,
         private ConversionBoard $conversions,
         private OutlookBoard $outlooks,
+        private SocialSecurityFlows $socialSecurity,
     ) {}
 
     /**
@@ -76,18 +80,28 @@ class WithdrawalBoard
         $flows = $this->fleet->flows($user);
         $holdings = $this->fleet->holdings($user);
 
-        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['outlook.outlookFlows', 'outlook.outlookHoldings'])->get();
+        $strategies = WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['outlook.outlookFlows', 'outlook.outlookHoldings', 'socialSecurityStrategy'])->get();
 
-        // Each outlook is worked out once, however many strategies build
-        // on it. 0 is the flows as entered.
-        $worlds = [$world];
-        $outlooks = [];
+        // Each outlook, retirement age and claiming strategy is worked out
+        // once, however many strategies share them.
+        $keyOf = fn (WithdrawalStrategy $strategy): string => implode('|', [$strategy->outlook_id, $strategy->retirement_age, $strategy->social_security_strategy_id]);
+        $worlds = [];
+        $years = [];
 
         foreach ($strategies as $strategy) {
-            $key = $strategy->outlook_id ?? 0;
-            $worlds[$key] ??= $this->conversions->world($user, $strategy->outlook);
-            $outlooks[$key] ??= $this->outlooks->yearly(
-                $this->outlooks->plan($flows, $holdings, $strategy->outlook, $worlds[$key]['profile']),
+            $key = $keyOf($strategy);
+
+            if (isset($worlds[$key])) {
+                continue;
+            }
+
+            $worlds[$key] = $this->conversions->world($user, $strategy->outlook, $strategy->retirement_age);
+            $claiming = $strategy->socialSecurityStrategy;
+            $years[$key] = $this->outlooks->yearly(
+                $this->outlooks->plan(
+                    $claiming === null ? $flows : $this->socialSecurity->claimedUnder($flows, $claiming, $worlds[$key]['profile']),
+                    $holdings, $strategy->outlook, $worlds[$key]['profile'],
+                ),
                 socialSecurityWhole: true,
             );
         }
@@ -116,9 +130,12 @@ class WithdrawalBoard
             // what a fixed-amount strategy opens on.
             'default_spending_amount' => round($total * $defaultPercent / 100, -2),
             'outlooks' => Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
+            'social_security_strategies' => SocialSecurityStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
+            // Claiming nothing changes nothing, and the form says so.
+            'has_benefit' => $profile->ss_monthly_benefit > 0 || $profile->spouse_ss_monthly_benefit > 0,
             'strategies' => $strategies->map(fn (WithdrawalStrategy $strategy): array => [
                 ...$strategy->props,
-                ...$this->simulate($strategy, $worlds[$strategy->outlook_id ?? 0], $outlooks[$strategy->outlook_id ?? 0]),
+                ...$this->simulate($strategy, $worlds[$keyOf($strategy)], $years[$keyOf($strategy)]),
             ])->values(),
         ];
     }
@@ -391,6 +408,9 @@ class WithdrawalBoard
                 'inflation_rate' => $inflationRate,
                 'growth_rate' => $this->conversions->growthRate($world),
                 'outlook_name' => $strategy->outlook?->name,
+                // Null when it is the profile's age, or the benefit entered.
+                'retirement_age' => $strategy->retirement_age,
+                'social_security_name' => $strategy->socialSecurityStrategy?->name,
             ],
             'rows' => $rows,
             'summary' => [
