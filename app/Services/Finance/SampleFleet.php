@@ -123,7 +123,7 @@ class SampleFleet
 
             // A compound account: one Roth IRA, split across two custodians.
             // Its own balance stays at zero — it is worth what is inside it.
-            $roth = $holding('retirement', 'Roth IRA', 0, ['plan_type' => 'ira', 'tax_type' => 'roth', 'armada_id' => $retirement]);
+            $roth = $holding('retirement', 'Roth IRA', 0, ['plan_type' => 'ira', 'tax_type' => 'roth', 'contributed' => 52000, 'armada_id' => $retirement]);
             $holding('brokerage', 'Index funds', 71000, ['parent_id' => $roth->id, 'institution' => 'Northfield', 'annual_rate' => 7.2, 'monthly_contribution' => 480]);
             $holding('brokerage', 'Stock picks', 25000, ['parent_id' => $roth->id, 'institution' => 'Tidewater', 'annual_rate' => 8.5, 'monthly_contribution' => 100]);
             $holding('hsa', 'HSA', 31500, ['institution' => 'HealthBridge', 'monthly_contribution' => 350, 'armada_id' => $retirement]);

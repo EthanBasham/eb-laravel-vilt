@@ -10,6 +10,7 @@ import RetirementTabs from '../Components/RetirementTabs.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import WithdrawalStrategyForm from '../Components/WithdrawalStrategyForm.vue';
+import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
 import { age, bucketLines, useStrategyBoard } from '../composables/useStrategyBoard';
 import { colorOf, money, moneyBrief } from '../lib/format';
 import { plansWarning } from '../lib/plans';
@@ -22,6 +23,8 @@ import { plansWarning } from '../lib/plans';
  * and its summary already worked out (WithdrawalBoard).
  */
 const props = defineProps({
+    // Names of Roth accounts whose contributions are not recorded.
+    unknown_roth: Array,
     profile: Object,
     balances: Object,
     growth_rate: Number,
@@ -132,6 +135,8 @@ const assumptions = (strategy) => [
             </EmptyState>
 
             <template v-else>
+                <UnknownRothNotice :accounts="unknown_roth" :runs="strategies" />
+
                 <Card title="Side by side" subtitle="Over the whole plan, in today's dollars. A green figure is the best in its row." flush>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm">
@@ -243,10 +248,10 @@ const assumptions = (strategy) => [
 
                 <p class="text-xs text-fin-grey-500">
                     A planning model, not tax advice, and the same one the Roth conversions tab runs with the conversions taken out: the {{ tax_year }} federal brackets, your standard deduction (plus the additional deduction from 65), your state and local brackets and the IRMAA tiers, all raised each year by the strategy's inflation rate, and the IRS Uniform Lifetime Table for RMDs.
-                    While you are working a year covers its expenses, tax and contributions from income, saves what is spare and draws any shortfall in the strategy's order. Money taken from traditional before 59½ pays the 10% penalty.
+                    While you are working a year covers its expenses, tax and contributions from income, saves what is spare and draws any shortfall in the strategy's order. Before 59½ money that owes no penalty is used first, whatever the order: what you paid into a Roth, conversions over five years old, and once retired a 457(b) or the 401(k) or 403(b) of a job left at 55 or later. The rest of traditional pays 10%, Roth growth is taxed and pays 10%, and an HSA, kept for medical costs, is touched last before 65 and pays 20%.
                     Taxable savings are taxed as they go: their interest and dividends each year, and the gain on whatever is sold from them, with what you hold today counted as all cost basis.
                     Social Security is taxed by the IRS's provisional-income test each year, so a draw from traditional can make more of it taxable.
-                    It leaves out the net investment income tax, a survivor moving to single brackets and the Roth five-year rules. Those bear on every order alike, so the comparison holds up better than any single figure does.
+                    It leaves out the net investment income tax, a survivor moving to single brackets and the age of the Roth itself. Those bear on every order alike, so the comparison holds up better than any single figure does.
                 </p>
             </template>
         </div>

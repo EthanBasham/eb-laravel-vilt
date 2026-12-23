@@ -17,6 +17,7 @@ paths:
   - app/Services/Finance/CardStatements.php
   - app/Services/Finance/RealEstatePortfolio.php
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard,OutlookBoard}.php'
+  - app/Services/Finance/RetirementEngine.php
 ---
 
 # Finance
@@ -132,3 +133,6 @@ To project with another retirement age use Profile::under($outlook, $retirementA
 
 ## RetirementEngine::run() is the only retirement simulation
 Since 2026-12-23 ConversionBoard and WithdrawalBoard are views of RetirementEngine::run($world, $years, ?ConversionStrategy, ?WithdrawalStrategy, ...), each leaving the other's strategy null. Change the model there, never in a board, and add a new tool as another view. Conversions are optional: null converts nothing, and nothing may assume a user has traditional money. RetirementEngineTest checks every dollar is accounted for across every order, spending rule and conversion tax payment; add new kinds to its datasets.
+
+## Early withdrawals: penalty-free money first, unknown Roth contributions count as none
+Since 2026-12-23 RetirementEngine tracks what can be taken before 59½ in $world['access'] (earlyAccess → rothLayers/fromLayers → accessAfter), beside the three buckets and always within them. allocateEarly() draws what owes no penalty first whatever the strategy's order, HSA last until 65. A draw's cash is $fromRoth/$fromTraditional; what it adds to income is $rothTaxed too, so any new use of the year's income must include it. Holding.contributed null means not known and counts as none (pages warn through unknown_roth); never default it to the balance.

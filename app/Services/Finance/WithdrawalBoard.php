@@ -36,12 +36,12 @@ class WithdrawalBoard
     /** What a year is shown as, of all the engine gives. */
     private const ROW = [
         'age', 'year', 'is_retired', 'income', 'expenses', 'spendable', 'rmd', 'from_taxable', 'from_roth', 'withdrawn', 'savings_income', 'realised_gain',
-        'unmet', 'tax', 'irmaa', 'tax_and_irmaa', 'marginal_rate', 'traditional', 'roth', 'taxable', 'total_balance',
+        'unmet', 'tax', 'penalty', 'irmaa', 'tax_and_irmaa', 'marginal_rate', 'traditional', 'roth', 'taxable', 'total_balance',
     ];
 
     /** The same for the whole plan. */
     private const SUMMARY = [
-        'withdrawn', 'from_taxable', 'from_traditional', 'from_roth', 'total_rmd', 'spendable', 'least_spendable', 'lifetime_tax', 'irmaa', 'tax_and_irmaa',
+        'withdrawn', 'from_taxable', 'from_traditional', 'from_roth', 'total_rmd', 'spendable', 'least_spendable', 'lifetime_tax', 'penalties', 'irmaa', 'tax_and_irmaa',
         'peak_marginal_rate', 'ending_traditional', 'ending_roth', 'ending_taxable', 'ending_balance', 'short_at_age',
     ];
 
@@ -93,6 +93,8 @@ class WithdrawalBoard
         $defaultPercent = (float) config('finance.defaults.withdrawal_percent');
 
         return [
+            // Roth accounts whose contributions are not known, for early draws.
+            'unknown_roth' => $world['access']['unknown'],
             'profile' => [
                 'age' => $profile->age,
                 'has_birth_date' => $profile->birth_date !== null,

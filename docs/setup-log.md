@@ -6673,3 +6673,19 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   is about 4 ms; five plans took 1.6 s, nearly all of it building rows.
 - `loses_all_pay` is its own column so that deleting the one income a scenario stops doesn't turn it into "all pay".
 - A plan short of money for a while and then not reads "Short at 36, then recovers", not "Runs out".
+
+## 2026-12-23 — Finance: early-withdrawal rules (Operation Plans phase 3, step 1)
+
+- **In the one engine**, so plans and both retirement tabs follow them. Until 59½ (counted from the year of turning 60):
+  Roth contributions are free; conversions are free after five years, 10% before; Roth growth is income plus 10%. Traditional
+  pays 10%, except once retired a 457(b), or the 401(k)/403(b) of a job left in the year of turning 55 or later. An HSA before 65
+  is income plus 20%.
+- **What owes no penalty is drawn first, whatever the strategy's order**, and an HSA last until 65. So "traditional first" doesn't
+  begin until 59½ while there is anything free to take.
+- **`fin_holdings.contributed`**: what was paid into a Roth, on the account itself, not one inside it. Null is *not known* and
+  counts as none, the cautious way round; the pages name those accounts when a penalty is being paid. My call, open to change.
+- Which 401(k) belongs to the job being left is not recorded: taken to be any being paid into, or all of them if already retired.
+- Left out: 72(t) payments, the age of the Roth itself, HSA money spent on medical costs before 65, and that a plan is often
+  closed to someone still in the job.
+- Checked on 2,976 runs from before: the Roth tab is unchanged. Withdrawals moved only for retiring at 58, and for one test
+  account that draws on an HSA at 62 to 64.

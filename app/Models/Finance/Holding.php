@@ -77,7 +77,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read ?int $armada_key
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'balance_on', 'credit_limit', 'cashback_rate', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'statement_day', 'pays_in_full', 'payment_account_id', 'rewards_account_id', 'secured_by_id', 'notes'])]
+#[Fillable(['user_id', 'armada_id', 'parent_id', 'flotilla_id', 'side', 'type', 'plan_type', 'tax_type', 'name', 'institution', 'balance', 'contributed', 'balance_on', 'credit_limit', 'cashback_rate', 'is_liquid', 'annual_rate', 'follows_market', 'monthly_contribution', 'payment_day', 'statement_day', 'pays_in_full', 'payment_account_id', 'rewards_account_id', 'secured_by_id', 'notes'])]
 class Holding extends OwnedModel
 {
     /** @use HasFactory<HoldingFactory> */
@@ -105,6 +105,7 @@ class Holding extends OwnedModel
     {
         return [
             'balance' => 'float',
+            'contributed' => 'float',
             'balance_on' => 'date',
             'credit_limit' => 'float',
             'cashback_rate' => 'float',
@@ -1137,6 +1138,8 @@ class Holding extends OwnedModel
             'institution' => $this->institution,
             'balance' => $this->balance,
             'value' => $this->value,
+            // Of a Roth account, how much was paid in; null is not known.
+            'contributed' => $this->contributed,
             'credit_limit' => $this->credit_limit,
             'available_credit' => $this->available_credit,
             'credit_utilization' => $this->credit_utilization,

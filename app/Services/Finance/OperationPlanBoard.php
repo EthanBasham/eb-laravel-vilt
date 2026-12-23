@@ -73,6 +73,8 @@ class OperationPlanBoard
             // Without traditional money, held or paid in, there is nothing
             // to convert, and the page does not bring conversions up.
             'has_traditional' => $world['balances']['deferred'] > 0 || $world['contributions']['deferred'] > 0,
+            // Roth accounts whose contributions are not known, for early draws.
+            'unknown_roth' => $world['access']['unknown'],
             'flat_expenses' => $this->flatExpenses($user),
             'max' => (int) config('finance.operation_plans.max'),
             'outlooks' => Outlook::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
@@ -245,6 +247,8 @@ class OperationPlanBoard
                 'conversion' => $row['conversion'],
                 'tax' => $row['tax'],
                 'irmaa' => $row['irmaa'],
+                // Counted in the tax.
+                'penalty' => $row['penalty'],
                 'traditional' => $row['traditional'],
                 'roth' => $row['roth'],
                 'taxable' => $row['taxable'],
@@ -276,6 +280,7 @@ class OperationPlanBoard
                 'yearly_spending' => $retired === [] ? null : round(array_sum(array_column($retired, 'spent')) / count($retired)),
                 'leanest_year' => $retired === [] ? null : min(array_column($retired, 'spent')),
                 'tax_and_irmaa' => $run['summary']['tax_and_irmaa'],
+                'penalties' => $run['summary']['penalties'],
                 // As work ends, or today for someone already retired.
                 'net_worth_at_retirement' => $working === []
                     ? round(array_sum($world['balances']) + $world['reserve'] + (float) $assets->sum->value - (float) $debts->sum->value)
