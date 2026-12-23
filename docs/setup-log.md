@@ -6551,3 +6551,5 @@ with local user 1's `fin_*` rows.
   (`finance.card-charges.store`, `CardChargeController`, `Flow::chargeTo()`). It moves "Paid from" to the
   card at its best rate for the expense's category, dropping the old account, category or custom rate.
 - An expense already on the card, with a better category there, gets "Switch to <category>" instead.
+- The past year's approved charges say where a suggested expense is really paid from: those all on this card
+  come first as "Already charged here", with no gain shown, since only their "Paid from" is behind.

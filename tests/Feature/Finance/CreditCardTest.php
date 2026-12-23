@@ -1,10 +1,14 @@
 <?php
 
 use Illuminate\Support\Carbon;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PlaidAccount;
+use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
+use App\Models\Finance\TransactionMatch;
 use App\Models\User;
 use App\Services\Finance\CardRewards;
 use App\Services\Finance\CardStatements;
@@ -296,6 +300,41 @@ it('charges nothing that is not the user\'s own expense, nor to a holding that i
     $this->actingAs($user)->post(route('finance.card-charges.store', rewardsCard()['card']), ['flow_id' => $expense->id])->assertNotFound();
 
     expect($expense->fresh()->card_id)->toBeNull();
+});
+
+it('says where approved charges show a suggested expense is paid from, those already on the card first', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $item = PlaidItem::factory()->create(['user_id' => $user->id]);
+    [$atCard, $atBank] = collect([$card, $checking])->map(fn (Holding $holding): PlaidAccount => PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'holding_id' => $holding->id]))->all();
+    $expense = fn (string $name, float $amount): Flow => Flow::factory()->create(['user_id' => $user->id, 'name' => $name, 'amount' => $amount]);
+    [$none, $bank, $mixed, $here, $split] = [$expense('None', 500), $expense('Bank', 400), $expense('Mixed', 300), $expense('Here', 200), $expense('Split', 100)];
+    $charge = fn (PlaidAccount $account, ?Flow $flow, array $with = []): BankTransaction => BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'flow_id' => $flow?->id, 'status' => 'approved', ...$with]);
+
+    $charge($atBank, $bank);
+    $charge($atBank, $mixed);
+    $charge($atCard, $mixed);
+    $charge($atCard, $here, ['on' => '2026-09-10']);
+    $charge($atCard, $here, ['on' => '2026-10-10']);
+    $match = TransactionMatch::query()->create(['user_id' => $user->id]);
+    $match->lines()->create(['flow_id' => $split->id, 'amount' => 12.5]);
+    $charge($atCard, null, ['transaction_match_id' => $match->id]);
+
+    // None of these says anything: a guess, a refund, one withdrawn, one long ago.
+    $charge($atCard, $none, ['status' => 'unreviewed']);
+    $charge($atCard, $none, ['amount' => -20]);
+    $charge($atCard, $none, ['removed_at' => now()]);
+    $charge($atCard, $none, ['on' => '2025-10-01']);
+
+    $suggestions = collect($this->actingAs($user)->get(route('finance.fleet.show', $card))->inertiaProps('card.suggestions'));
+
+    expect($suggestions->pluck('name')->all())->toBe(['Here', 'Split', 'None', 'Bank', 'Mixed'])
+        ->and($suggestions->pluck('evidence', 'name')->all())->toBe([
+            'Here' => ['count' => 2, 'here' => 2, 'is_all_here' => true, 'last_on' => '2026-10-10', 'paid_from' => 'Cashback card'],
+            'Split' => ['count' => 1, 'here' => 1, 'is_all_here' => true, 'last_on' => '2026-10-15', 'paid_from' => 'Cashback card'],
+            'None' => null,
+            'Bank' => ['count' => 1, 'here' => 0, 'is_all_here' => false, 'last_on' => null, 'paid_from' => 'Checking'],
+            'Mixed' => ['count' => 2, 'here' => 1, 'is_all_here' => false, 'last_on' => '2026-10-15', 'paid_from' => null],
+        ]);
 });
 
 // Statements

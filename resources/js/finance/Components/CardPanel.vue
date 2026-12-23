@@ -39,8 +39,15 @@ const chargeHere = (suggestion) => router.post(`/finance/fleet/${props.holding.i
     onFinish: () => { charging.value = null; },
 });
 
+// Every charge the bank has for it is on this card: it earns this already, and only its Paid from is behind.
+const isChargedHere = (suggestion) => !suggestion.is_on_card && Boolean(suggestion.evidence?.is_all_here);
+
 // One already on this card only has a better category to move to.
-const chargeLabel = (suggestion) => (suggestion.is_on_card ? `Switch to ${suggestion.best_reward_name}` : `Add to ${props.holding.name}`);
+const chargeLabel = (suggestion) => {
+    if (suggestion.is_on_card) return `Switch to ${suggestion.best_reward_name}`;
+
+    return isChargedHere(suggestion) ? `Set Paid from to ${props.holding.name}` : `Add to ${props.holding.name}`;
+};
 
 const sources = {
     base: { label: 'Base', class: 'bg-fin-grey-100 text-fin-grey-600' },
@@ -130,14 +137,18 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                             <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
                             <span class="min-w-0 flex-1">
                                 <span class="block font-medium text-fin-black">{{ suggestion.name }}</span>
-                                <span class="block text-xs text-fin-grey-500">
+                                <span v-if="isChargedHere(suggestion)" class="block text-xs text-fin-green-700">
+                                    Already charged here: {{ suggestion.evidence.count }} {{ suggestion.evidence.count === 1 ? 'charge' : 'charges' }}, last {{ dayOfMonth(suggestion.evidence.last_on) }}
+                                </span>
+                                <span v-else class="block text-xs text-fin-grey-500">
                                     {{ moneyExact(suggestion.monthly_amount) }}/mo ·
                                     <template v-if="suggestion.card_name">{{ percent(suggestion.percent) }} on {{ suggestion.card_name }}</template>
-                                    <template v-else>no card</template>
+                                    <template v-else>{{ suggestion.evidence?.paid_from ? `paid from ${suggestion.evidence.paid_from}` : 'no card' }}</template>
                                     → {{ percent(suggestion.best_percent) }}<template v-if="suggestion.best_reward_name"> in {{ suggestion.best_reward_name }}</template>
+                                    <template v-if="!suggestion.is_on_card && suggestion.evidence?.here"> · {{ suggestion.evidence.here }} of {{ suggestion.evidence.count }} charges are here</template>
                                 </span>
                             </span>
-                            <span class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
+                            <span v-if="!isChargedHere(suggestion)" class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
                             <button
                                 type="button" class="fin-icon-btn shrink-0" :disabled="charging !== null"
                                 :title="chargeLabel(suggestion)" :aria-label="`${suggestion.name}: ${chargeLabel(suggestion)}`" @click="chargeHere(suggestion)"

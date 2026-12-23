@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -38,6 +39,7 @@ class CardBoard
         $rewards = $this->rewards->forCard($card, $leaves);
         $statements = $this->statements->upcoming($card, $leaves, $profile);
         $chargedIds = collect($rewards['rows'])->pluck('id');
+        $payments = $this->paymentsByFlow($user);
 
         return [
             'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => [
@@ -48,11 +50,17 @@ class CardBoard
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
             // Expenses that would earn more here than where they are now, or
-            // in another category when they are already on this card.
+            // in another category when they are already on this card. First,
+            // those the bank shows are charged here already.
             'suggestions' => collect($this->rewards->suggestions($leaves, $cards))
                 ->where('best_card_id', $card->id)
                 ->reject(fn (array $suggestion): bool => $chargedIds->contains($suggestion['flow_id']) && $suggestion['best_reward_name'] === null)
-                ->map(fn (array $suggestion): array => [...$suggestion, 'is_on_card' => $chargedIds->contains($suggestion['flow_id'])])
+                ->map(fn (array $suggestion): array => [
+                    ...$suggestion,
+                    'is_on_card' => $chargedIds->contains($suggestion['flow_id']),
+                    'evidence' => $this->evidenceFor($card, $payments->get($suggestion['flow_id'], collect())),
+                ])
+                ->sortByDesc(fn (array $suggestion): bool => ! $suggestion['is_on_card'] && ($suggestion['evidence']['is_all_here'] ?? false))
                 ->values()->all(),
             // Charges with no autopay pile up as debt.
             'is_carrying' => ! $card->is_autopaid && $rewards['monthly_spend'] > $card->contribution,
@@ -93,6 +101,48 @@ class CardBoard
             'annual_cashback' => round($cashback * 12, 2),
             'effective_rate' => $spend > 0 ? round($cashback / $spend * 100, 2) : null,
             'suggestions' => array_slice($this->rewards->suggestions($leaves, $cards), 0, 8),
+        ];
+    }
+
+    /**
+     * The past year's approved charges by the expense they were for, newest
+     * first. A split charge is under each of its expenses. Unreviewed ones
+     * are left out: what they were for is only a guess.
+     *
+     * @return Collection<int, Collection<int, BankTransaction>>
+     */
+    private function paymentsByFlow(User $user): Collection
+    {
+        return BankTransaction::query()->onlyOwnedBy($user)
+            ->where('status', 'approved')->whereNull('removed_at')->where('amount', '>', 0)->where('on', '>=', today()->subYear()->toDateString())
+            ->with(['account.holding', 'transactionMatch.lines'])->inDefaultOrder()->get()->toBase()
+            ->flatMap(fn (BankTransaction $charge): Collection => collect($charge->flow_id !== null ? [$charge->flow_id] : $charge->transactionMatch?->lines->pluck('flow_id'))
+                ->unique()->map(fn (int $flowId): array => ['flow_id' => $flowId, 'charge' => $charge]))
+            ->groupBy('flow_id')->map->pluck('charge');
+    }
+
+    /**
+     * Where an expense's charges say it is paid from: how many were on this
+     * card, and the one account they were all on, when there is just one.
+     * Null with no charges to go by.
+     *
+     * @param  Collection<int, BankTransaction>  $charges
+     * @return array{count: int, here: int, is_all_here: bool, last_on: string|null, paid_from: string|null}|null
+     */
+    private function evidenceFor(Holding $card, Collection $charges): ?array
+    {
+        if ($charges->isEmpty()) {
+            return null;
+        }
+
+        $here = $charges->filter(fn (BankTransaction $charge): bool => $charge->account->holding_id === $card->id);
+
+        return [
+            'count' => $charges->count(),
+            'here' => $here->count(),
+            'is_all_here' => $here->count() === $charges->count(),
+            'last_on' => $here->first()?->on->toDateString(),
+            'paid_from' => $charges->unique('plaid_account_id')->count() === 1 ? $charges->first()->account->holding?->name : null,
         ];
     }
 
