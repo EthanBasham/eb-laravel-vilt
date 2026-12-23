@@ -22,6 +22,8 @@ const props = defineProps({
     series: { type: Array, required: true },
     height: { type: Number, default: 280 },
     formatY: { type: Function, default: moneyShort },
+    // How the tooltip writes a value, when the axis's rounding is too coarse for it.
+    formatTip: { type: Function, default: null },
     formatX: { type: Function, default: (x) => String(x) },
     // How many x labels to aim for along the bottom.
     xTicks: { type: Number, default: 6 },
@@ -83,6 +85,10 @@ const xLabels = computed(() => {
 
     return xs.value.filter((x, index) => index % every === 0);
 });
+
+// Centred under its point, or nudged in where a long label would be cut off at
+// the right edge. About 3.2px either side of centre per character at 11px.
+const labelX = (x) => Math.min(px(x), width.value - props.formatX(x).length * 3.2);
 
 /*
  * Where each line crosses zero: between two points either side of it, at the
@@ -161,7 +167,7 @@ const hovered = computed(() => {
                     <text :x="pad.left - 8" :y="py(tick) + 4" text-anchor="end" class="fill-fin-grey-500 text-[11px] tabular-nums">{{ formatY(tick) }}</text>
                 </g>
 
-                <text v-for="x in xLabels" :key="x" :x="px(x)" :y="height - 8" text-anchor="middle" class="fill-fin-grey-500 text-[11px] tabular-nums">
+                <text v-for="x in xLabels" :key="x" :x="labelX(x)" :y="height - 8" text-anchor="middle" class="fill-fin-grey-500 text-[11px] tabular-nums">
                     {{ formatX(x) }}
                 </text>
 
@@ -219,7 +225,7 @@ const hovered = computed(() => {
                         <span class="h-2 w-2 rounded-full" :style="{ backgroundColor: row.line.color }" />
                         {{ row.line.label }}
                     </span>
-                    <span class="font-medium tabular-nums text-fin-black">{{ formatY(row.point.y) }}</span>
+                    <span class="font-medium tabular-nums text-fin-black">{{ (formatTip ?? formatY)(row.point.y) }}</span>
                 </p>
             </div>
         </div>

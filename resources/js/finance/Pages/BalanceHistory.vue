@@ -5,7 +5,8 @@ import { computed } from 'vue';
 import BalanceUpdateList from '../Components/BalanceUpdateList.vue';
 import Card from '../Components/Card.vue';
 import FinShell from '../Components/FinShell.vue';
-import { asDate, asMonth, money, moneySigned, signTone } from '../lib/format';
+import LineChart from '../Components/LineChart.vue';
+import { asDate, asMonth, chartColors, money, moneySigned, signTone } from '../lib/format';
 
 /**
  * Every balance update kept, a month to a row by the last taken in it. A
@@ -33,6 +34,22 @@ const years = computed(() => {
     return Array.from(byYear, ([year, rows]) => ({ year, rows }));
 });
 
+// Months counted from year 0, so one with no update leaves its gap along the bottom.
+const monthIndex = (month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1;
+const indexLabel = (index) => asMonth(`${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}-01`);
+
+// Coloured as on the Overview's net worth chart.
+const lines = computed(() => {
+    const oldestFirst = props.months.toReversed();
+    const points = (key) => oldestFirst.map((row) => ({ x: monthIndex(row.month), y: row[key] }));
+
+    return [
+        { label: 'Net worth', color: chartColors[0], area: true, points: points('net_worth') },
+        { label: 'Assets', color: chartColors[1], points: points('assets') },
+        { label: 'Liabilities', color: chartColors[4], points: points('liabilities') },
+    ];
+});
+
 const toggle = (month) => router.get('/finance/fleet/history', month === props.month ? {} : { month }, {
     only: ['month', 'updates'], preserveState: true, preserveScroll: true, replace: true,
 });
@@ -50,6 +67,11 @@ const monthName = (month) => asDate(`${month}-01`, { month: 'long' });
             <p v-if="!months.length" class="rounded-2xl border border-fin-grey-200 bg-fin-white px-5 py-6 text-sm text-fin-grey-500">
                 No balance updates yet. A quick balance update on <Link href="/finance/glance" class="text-fin-green-600 hover:underline">Month at a Glance</Link> saves one.
             </p>
+
+            <!-- One month alone is a dot, not a trend. -->
+            <Card v-if="months.length > 1" title="Net worth over time" subtitle="What you own, what you owe and the difference, at each month's last update.">
+                <LineChart :series="lines" :height="260" :x-ticks="6" :format-x="indexLabel" :format-tip="money" />
+            </Card>
 
             <Card v-for="{ year, rows } in years" :key="year" :title="year" flush>
                 <div class="overflow-x-auto">
