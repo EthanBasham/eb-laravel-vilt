@@ -3,6 +3,8 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use App\Models\Finance\Actual;
 use App\Models\Finance\Flow;
 use App\Models\Finance\IncomeAdjustment;
 use App\Models\Finance\IncomeDeferral;
@@ -12,7 +14,8 @@ use App\Models\User;
 /**
  * A recurring income's page: when it lands in a year, month by month, with
  * what its deferrals hold back and when that is paid; the year's total as it
- * lands beside the run rate; the next payment; the deferrals themselves; and
+ * lands beside the run rate; what was recorded for it on Month at a Glance,
+ * beside what landed, that year and in every other; the next payment; the deferrals themselves; and
  * its changes in pay, with how far the lasting ones have moved it.
  */
 class IncomeBoard
@@ -33,16 +36,24 @@ class IncomeBoard
 
         $held = $income->incomeDeferrals->mapWithKeys(fn (IncomeDeferral $deferral): array => [$deferral->id => $income->heldByMonth($deferral, $inflationRate, $retirementYear)]);
 
-        $months = collect(range(1, 12))->map(function (int $number) use ($income, $year, $held, $inflationRate, $retirementYear): array {
+        $actuals = Actual::query()->onlyOwnedBy($user)->where('flow_id', $income->id)->orderBy('month')->get()
+            ->mapWithKeys(fn (Actual $actual): array => [$actual->month->format('Y-m') => $actual->amount]);
+
+        $months = collect(range(1, 12))->map(function (int $number) use ($income, $year, $held, $actuals, $inflationRate, $retirementYear): array {
             $month = Carbon::create($year, $number, 1);
             $key = $month->format('Y-m');
             $holding = $income->incomeDeferrals->first(fn (IncomeDeferral $deferral): bool => ($held[$deferral->id][$key] ?? 0.0) > 0);
             $landings = $income->occurrencesIn($month, $inflationRate, $retirementYear);
+            $landed = round(array_sum(array_column($landings, 'amount')), 2);
+            $actual = $actuals->get($key);
 
             return [
                 'month' => $key,
                 'landings' => $landings,
-                'landed' => round(array_sum(array_column($landings, 'amount')), 2),
+                'landed' => $landed,
+                'actual' => $actual,
+                // Positive is good news: more came in than planned.
+                'variance' => $actual === null ? null : round($actual - $landed, 2),
                 // What a deferral holds back of this month's pay, and when it is paid.
                 'held' => $holding ? round($held[$holding->id][$key], 2) : 0.0,
                 'held_until' => $holding?->paid_on->toDateString(),
@@ -56,11 +67,14 @@ class IncomeBoard
             'months' => $months->all(),
             'summary' => [
                 'landed' => round((float) $months->sum('landed'), 2),
+                'actual' => $months->whereNotNull('actual')->isEmpty() ? null : round((float) $months->sum('actual'), 2),
+                'variance' => $months->whereNotNull('variance')->isEmpty() ? null : round((float) $months->sum('variance'), 2),
                 'held' => round((float) $months->sum('held'), 2),
                 // The run rate a year, as Income & expenses counts it.
                 'run_rate' => round($income->current_monthly_amount * 12, 2),
                 'next' => $this->nextLanding($income, $inflationRate, $retirementYear),
             ],
+            'recorded' => $this->recorded($income, $actuals, $inflationRate, $retirementYear),
             'adjustments' => $income->incomeAdjustments->map(fn (IncomeAdjustment $adjustment): array => $adjustment->props)->values()->all(),
             'history' => $this->history($income),
             'deferrals' => $income->incomeDeferrals->map(fn (IncomeDeferral $deferral): array => [
@@ -70,6 +84,30 @@ class IncomeBoard
             // What it can belong to, for editing it here.
             'holdings' => $this->fleet->flowOwners($user),
         ];
+    }
+
+    /**
+     * What was recorded for it each year, newest first, beside what those
+     * same months planned: a year partly recorded is compared with only the
+     * months that were.
+     *
+     * @param  Collection<string, float>  $actuals  By month, "Y-m".
+     * @return list<array{year: int, actual: float, planned: float, variance: float, months: int}>
+     */
+    private function recorded(Flow $income, Collection $actuals, float $inflationRate, int $retirementYear): array
+    {
+        return $actuals->groupBy(fn (float $actual, string $month): string => substr($month, 0, 4), preserveKeys: true)
+            ->map(function (Collection $year, string $number) use ($income, $inflationRate, $retirementYear): array {
+                $planned = $year->keys()->sum(fn (string $month): float => array_sum(array_column($income->occurrencesIn(Carbon::createFromFormat('!Y-m', $month), $inflationRate, $retirementYear), 'amount')));
+
+                return [
+                    'year' => (int) $number,
+                    'actual' => round((float) $year->sum(), 2),
+                    'planned' => round($planned, 2),
+                    'variance' => round($year->sum() - $planned, 2),
+                    'months' => $year->count(),
+                ];
+            })->sortKeysDesc()->values()->all();
     }
 
     /**

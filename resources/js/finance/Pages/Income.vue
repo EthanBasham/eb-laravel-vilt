@@ -8,22 +8,26 @@ import FlowForm from '../Components/FlowForm.vue';
 import IncomeAdjustmentForm from '../Components/IncomeAdjustmentForm.vue';
 import IncomeDeferralForm from '../Components/IncomeDeferralForm.vue';
 import StatTile from '../Components/StatTile.vue';
-import { asDate, asMonth, heldMonths, money, moneyExact, percent, percentSigned } from '../lib/format';
+import { asDate, asMonth, heldMonths, money, moneyExact, moneySigned, percent, percentSigned } from '../lib/format';
 
 /**
  * A recurring income's own page: when it lands in a year, month by month;
  * its changes in pay — raises, rent increases, hours cut for a while — and
  * how far they have moved it; and its deferrals — payments held back and
  * paid together later, such as quarterly contract pay taken in December.
+ * What was recorded for it on Month at a Glance shows beside what was
+ * planned, and each year's total beside the others.
  * Month and Year at a Glance and the year's tax follow what lands here.
  */
 const props = defineProps({
     income: Object,
     year: Number,
     is_current: Boolean,
-    // Each month of the year: its landings, what a deferral holds of it and until when.
+    // Each month of the year: its landings, what was recorded for it, what a deferral holds of it and until when.
     months: Array,
     summary: Object,
+    // What was recorded each year, newest first: { year, actual, planned, variance, months }.
+    recorded: Array,
     // Its changes in pay, oldest first.
     adjustments: Array,
     // How far the lasting changes in effect have moved its pay, or null.
@@ -67,6 +71,11 @@ const removeDeferral = (deferral) => {
 };
 
 const yearHref = (year) => `/finance/cashflow/incomes/${props.income.id}?year=${year}`;
+const varianceClass = (variance) => {
+    if (variance === null || Math.abs(variance) < 0.005) return 'text-fin-grey-500';
+
+    return variance > 0 ? 'text-fin-green-700' : 'text-fin-red-600';
+};
 const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
 </script>
 
@@ -102,7 +111,9 @@ const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
                                 <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
                                     <th class="px-5 py-2.5 font-medium">Month</th>
                                     <th class="px-3 py-2.5 font-medium">Lands</th>
-                                    <th class="px-5 py-2.5 text-right font-medium">Amount</th>
+                                    <th class="px-3 py-2.5 text-right font-medium">Planned</th>
+                                    <th class="px-3 py-2.5 text-right font-medium">Actual</th>
+                                    <th class="px-5 py-2.5 text-right font-medium">Difference</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -118,13 +129,17 @@ const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
                                             {{ changeLabel(adjustment) }} from {{ dayOf(adjustment.starts_on) }}
                                         </span>
                                     </td>
-                                    <td class="px-5 py-2.5 text-right font-medium" :class="month.landed ? 'text-fin-black' : ''">{{ month.landed ? moneyExact(month.landed) : '—' }}</td>
+                                    <td class="px-3 py-2.5 text-right" :class="month.landed ? 'text-fin-charcoal' : ''">{{ month.landed ? moneyExact(month.landed) : '—' }}</td>
+                                    <td class="px-3 py-2.5 text-right font-medium" :class="month.actual === null ? 'text-fin-grey-400' : 'text-fin-black'">{{ month.actual === null ? '—' : moneyExact(month.actual) }}</td>
+                                    <td class="px-5 py-2.5 text-right" :class="varianceClass(month.variance)">{{ month.variance === null ? '—' : moneySigned(month.variance) }}</td>
                                 </tr>
                             </tbody>
                             <tfoot>
                                 <tr class="border-t border-fin-grey-200 bg-fin-cream-50">
                                     <td colspan="2" class="px-5 py-3 font-medium text-fin-black">{{ year }}</td>
-                                    <td class="px-5 py-3 text-right font-semibold text-fin-black">{{ moneyExact(summary.landed) }}</td>
+                                    <td class="px-3 py-3 text-right font-medium text-fin-charcoal">{{ moneyExact(summary.landed) }}</td>
+                                    <td class="px-3 py-3 text-right font-semibold text-fin-black">{{ summary.actual === null ? '—' : moneyExact(summary.actual) }}</td>
+                                    <td class="px-5 py-3 text-right" :class="varianceClass(summary.variance)" title="Over the months recorded">{{ summary.variance === null ? '—' : moneySigned(summary.variance) }}</td>
                                 </tr>
                             </tfoot>
                         </table>
@@ -132,6 +147,22 @@ const dayOf = (on) => asDate(on, { month: 'short', day: 'numeric' });
                 </Card>
 
                 <div class="flex flex-col gap-5">
+                    <Card title="Recorded by year" subtitle="What really came in, as recorded on Month at a Glance, against what those months planned." flush>
+                        <p v-if="!recorded.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">Nothing recorded yet. Record what came in each month on <Link href="/finance/glance" class="text-fin-green-600 hover:underline">Month at a Glance</Link>.</p>
+                        <ul v-else>
+                            <li v-for="row in recorded" :key="row.year" class="flex items-center justify-between gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                                <span>
+                                    <Link :href="yearHref(row.year)" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline" :aria-current="row.year === year ? 'page' : undefined" preserve-scroll>{{ row.year }}</Link>
+                                    <span class="block text-xs text-fin-grey-500">{{ row.months }} {{ row.months === 1 ? 'month' : 'months' }} recorded</span>
+                                </span>
+                                <span class="text-right tabular-nums">
+                                    <span class="block font-medium text-fin-black">{{ moneyExact(row.actual) }}</span>
+                                    <span class="block text-xs" :class="varianceClass(row.variance)">{{ Math.abs(row.variance) < 0.005 ? 'As planned' : `${moneySigned(row.variance)} against plan` }}</span>
+                                </span>
+                            </li>
+                        </ul>
+                    </Card>
+
                     <Card title="Changes in pay" subtitle="Raises, rent increases, hours cut for a while. Payments before a change land at what it paid then, so the glance pages plan what was really due." flush>
                         <template #actions>
                             <button type="button" class="fin-btn fin-btn-quiet" @click="adjustmentForm = { open: true, adjustment: null }"><IconTrendingUp :size="16" /> Record a change</button>

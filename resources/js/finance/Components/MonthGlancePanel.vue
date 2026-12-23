@@ -313,6 +313,7 @@ const timeOf = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'num
                                         <td class="py-2.5" :class="row.household ? 'pl-8 pr-5' : 'px-5'">
                                             <NeedWantMark v-if="section.key === 'expenses'" :essential="row.is_essential" class="mr-2" />
                                             <Link v-if="row.direction === 'expense' && row.flow && !row.flow.is_itemized" :href="`/finance/cashflow/expenses/${row.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
+                                            <Link v-else-if="row.flow && row.direction === 'income' && row.flow.frequency !== 'once'" :href="`/finance/cashflow/incomes/${row.id}?year=${year}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ row.name }}</Link>
                                             <span v-else class="font-medium text-fin-black">{{ row.name }}</span>
                                             <!-- Past one-time pay is off Income & expenses, so its paycheck is reached from here. -->
                                             <Link v-if="row.flow?.frequency === 'once' && row.flow.has_paycheck" :href="`/finance/paychecks/${row.id}`" class="block text-xs text-fin-green-600 hover:underline">Taxes withheld</Link>
