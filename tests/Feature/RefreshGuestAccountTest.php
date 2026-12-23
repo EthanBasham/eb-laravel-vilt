@@ -20,6 +20,7 @@ use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\SocialSecurityEarning;
+use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\TaxPayment;
 use App\Models\Finance\Transfer;
@@ -81,7 +82,8 @@ function ownerFleet(User $owner): array
     RealEstatePlan::factory()->create(['user_id' => $owner->id, 'outlook_id' => $outlook->id]);
     $claim = SocialSecurityStrategy::factory()->create(['user_id' => $owner->id, 'name' => 'Wait for BRI']);
     $withdrawal = WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
-    OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id]);
+    OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id])
+        ->scenarios()->attach(Scenario::factory()->home(400000)->create(['user_id' => $owner->id, 'name' => 'Move by the lake', 'upfront_cost' => 1000, 'monthly_cost' => 100, 'interim_monthly_income' => 100, 'windfall_amount' => 1000, 'replaces_flow_id' => Flow::query()->onlyOwnedBy($owner)->where('direction', 'expense')->firstOrFail()->id]));
 
     LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
 
@@ -209,6 +211,10 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and(Flotilla::query()->onlyOwnedBy($guest)->sole()->name)->toBe('Real Estate 1')
         ->and(OutlookFlow::query()->where('outlook_id', $outlook->id)->value('flow_id'))->toBe($flows['salary']->id)
         ->and(RealEstatePlan::query()->onlyOwnedBy($guest)->sole()->outlook_id)->toBe($outlook->id)
+        ->and($scenario = OperationPlan::query()->onlyOwnedBy($guest)->sole()->scenarios->sole())->name->toBe('Scenario 1')
+        ->and($scenario->user_id)->toBe($guest->id)
+        ->and($scenario->replacesFlow->user_id)->toBe($guest->id)
+        ->and($scenario->only(['price', 'upfront_cost', 'monthly_cost', 'interim_monthly_income', 'windfall_amount']))->toEqual(array_map(fn (int $amount): float => round($amount * config('guest.finance.scale'), 2), ['price' => 400000, 'upfront_cost' => 1000, 'monthly_cost' => 100, 'interim_monthly_income' => 100, 'windfall_amount' => 1000]))
         ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->only(['name', 'outlook_id', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id']))->toBe([
             'name' => 'Plan 1',
             'outlook_id' => $outlook->id,

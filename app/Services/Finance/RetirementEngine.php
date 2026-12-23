@@ -290,7 +290,7 @@ class RetirementEngine
         $overrides = $strategy->overrides ?? [];
         $taxations = config('finance.flow_taxations');
         $oldestDivisor = array_key_last($divisors);
-        $contributions = $world['contributions'];
+        $plannedContributions = $world['contributions'];
         $bracketCeilings = array_column($this->bracketLines($world), 'value');
         $irmaaCeilings = array_column($this->irmaaLines($world), 'value');
 
@@ -334,6 +334,10 @@ class RetirementEngine
             $isPenalised = $age < self::PENALTY_FREE_AGE;
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+
+            // Less of them in a year some of the pay they come from is lost.
+            $contributionShare = $years[$year]['contribution_share'] ?? 1.0;
+            $contributions = array_map(fn (float $amount): float => $amount * $contributionShare, $plannedContributions);
 
             // Premiums and the like, gone from a paycheck before it arrives.
             $expenses += $years[$year]['payroll_spending'] ?? 0.0;
@@ -438,13 +442,13 @@ class RetirementEngine
             // state may exclude some of, as it may Social Security — whose
             // taxed part moves with the rest.
             $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
-            $taxOnYear = function (float $extra, float $realised) use ($taxOn, $taxed, $kinds, $taxedBenefit, $index, $age): float {
+            $taxOnYear = function (float $extra, float $realised, array $less = []) use ($taxOn, $taxed, $kinds, $taxedBenefit, $index, $age): float {
                 $fromBenefit = $taxedBenefit($extra, $realised);
 
                 return $taxOn([
                     ...$taxed,
-                    'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit,
-                    'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised,
+                    'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit - ($less['income_only'] ?? 0.0),
+                    'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised - ($less['capital_gains'] ?? 0.0),
                 ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
             };
 
@@ -458,7 +462,7 @@ class RetirementEngine
 
             // What a working year's income pays into the accounts, before
             // anything is spare. What an employer adds costs it nothing.
-            $saving = $topUp + ($isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions']);
+            $saving = $topUp + ($isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions'] * $contributionShare);
 
             // What a retired year is to take from the accounts, RMD
             // included, when the strategy sets it; null takes what the year
@@ -468,6 +472,18 @@ class RetirementEngine
                 'fixed' => ($withdrawals->spending_amount ?? 0.0) * $index,
                 default => null,
             };
+
+            // A scenario's costs, and what a windfall leaves after the tax
+            // it adds. An amount set to be spent is for living on: these are
+            // paid on top of it, or saved.
+            $windfall = 0.0;
+
+            if ($target !== null) {
+                $received = $years[$year]['windfall'] ?? [];
+                $taxedPart = array_filter($received, fn (string $taxation): bool => $taxation !== '', ARRAY_FILTER_USE_KEY);
+                $windfall = array_sum($received) - ($taxedPart === [] ? 0.0 : $taxOnYear($rmd, 0.0) - $taxOnYear($rmd, 0.0, $taxedPart));
+                $target += ($years[$year]['scenario_costs'] ?? 0.0) - $windfall;
+            }
 
             // How much traditional money still fits under the top of the
             // bracket a bracket-filling order draws up to, counting the
@@ -625,11 +641,12 @@ class RetirementEngine
             }
 
             // A year with money to spare saves it, unless a rule says how
-            // much is taken to be spent: then the spare is spent too.
-            $saved = $target === null ? max(0.0, -$shortfall) : 0.0;
+            // much is taken to be spent: then the spare is spent too, but for
+            // what is left of a windfall.
+            $saved = $target === null ? max(0.0, -$shortfall) : min($windfall, max(0.0, $rmd - $target));
             $spendable = $target === null
                 ? $expenses - $unmet
-                : $cashIncome + $rmd + $fromTaxable + $fromTraditional + $fromRoth + $fromReserve + $withheld - $tax - $irmaa - $topUp;
+                : $cashIncome + $rmd + $fromTaxable + $fromTraditional + $fromRoth + $fromReserve + $withheld - $tax - $irmaa - $topUp - $saved;
 
             // Money taken out takes its share of the basis with it — its
             // share of the balance at mid-year, when it is taken; money

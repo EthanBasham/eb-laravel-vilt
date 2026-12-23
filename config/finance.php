@@ -930,6 +930,40 @@ return [
     // How many Operation Plans a user keeps: every one kept is run and compared.
     'operation_plans' => ['max' => 6],
 
+    'scenarios' => ['max' => 12],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Scenario kinds
+    |--------------------------------------------------------------------------
+    |
+    | Something that might happen to an Operation Plan. `fields` are the
+    | fin_scenarios columns the kind asks for, all the form shows and all that
+    | is saved; `defaults` are what a new one starts from.
+    |
+    */
+
+    'scenario_kinds' => [
+        'home' => [
+            'label' => 'Buy a home',
+            'fields' => ['price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'replaces_flow_id'],
+            'defaults' => ['down_percent' => 20, 'loan_rate' => 6.5, 'loan_months' => 360, 'value_growth_rate' => 3.5],
+        ],
+        'vehicle' => [
+            'label' => 'Buy a car',
+            'fields' => ['price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'replaces_flow_id'],
+            'defaults' => ['down_percent' => 20, 'loan_rate' => 7, 'loan_months' => 60, 'value_growth_rate' => -12],
+        ],
+        'child' => ['label' => 'Have a child', 'fields' => ['upfront_cost', 'monthly_cost', 'months'], 'defaults' => ['months' => 216]],
+        'job' => [
+            'label' => 'Lose a job or take a break',
+            'fields' => ['lost_flow_id', 'months', 'interim_monthly_income', 'pay_after_percent'],
+            'defaults' => ['months' => 6, 'pay_after_percent' => 100],
+        ],
+        'windfall' => ['label' => 'Receive a windfall', 'fields' => ['windfall_amount', 'windfall_taxation'], 'defaults' => []],
+        'other' => ['label' => 'Another cost', 'fields' => ['upfront_cost', 'monthly_cost', 'months', 'replaces_flow_id'], 'defaults' => []],
+    ],
+
     /*
      * Where the tax on a conversion is paid from. `outside` is the year's own
      * surplus — income less expenses, other tax and IRMAA — and caps the

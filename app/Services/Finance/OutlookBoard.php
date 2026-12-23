@@ -686,6 +686,8 @@ class OutlookBoard
 
         return [
             'id' => $flow->id,
+            // Shared by every term of its history.
+            'series_key' => $flow->series_key,
             'parent_id' => $flow->parent_id,
             'name' => $flow->name,
             'direction' => $flow->direction,
@@ -704,6 +706,7 @@ class OutlookBoard
             'is_group' => false,
             // A share of an income, which grows as the income does.
             'percent' => $flow->is_share ? $flow->percent : null,
+            'percent_of_id' => $flow->is_share ? $flow->percent_of_id : null,
             'percent_of_name' => $flow->is_share ? $flow->percentOf->name : null,
             // A one-time amount lands once; no rate has anything to compound.
             'is_one_time' => $flow->frequency === 'once',

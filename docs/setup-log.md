@@ -6644,3 +6644,32 @@ spending rules moved in; both boards are now views of `run()` with the other's s
   A card with no payment set stays at today's balance, since what is charged to it is already an expense.
 - Outlooks and strategies carry `plans`, the names of the plans using them, for the removal warning (`plansWarning()`).
 - The page says how many expenses never rise: at 0% growth they shrink against prices and flatter every plan.
+
+## 2026-12-23 — Finance: scenarios, the design (Operation Plans phase 2)
+
+A **scenario** is one dated event tried on a plan: buy a house, buy a car, have a child, lose a job or take a break, a windfall,
+or another cost. The user said to carry on, so these are my calls, open to change:
+
+- **Saved once, switched on per plan** (`fin_scenarios`, pivot `fin_operation_plan_scenario`), from a grid on the Operation Plans
+  page. Live like strategies: an edit reaches every plan it is on.
+- **In today's dollars**, raised with the plan's inflation to the date. A loan's payment is then fixed. Resale value grows from the
+  date at the scenario's own rate.
+- **They enter as projection rows** (`ScenarioEvents`), not as saved flows or holdings: no other tool sees them. The down payment is
+  an expense of its year, so the plan's withdrawal order finds it; what was bought and what is owed join net worth.
+- **A set spending rule pays for them on top** of the amount it sets, and saves a windfall instead of spending it. Otherwise a house
+  bought in retirement would cost nothing.
+- **"Spent" leaves scenario costs out** (they have their own column), so plans still compare the same standard of living.
+- **Losing pay stops the same share of account contributions**, the employer's included, until the pay is back.
+- **A scenario whose month has passed is left out** and says so: by then it is in the fleet, or it did not happen.
+- **Not here:** selling a home you own, or renting out the new one (phase 4); early-withdrawal rules for Roth money (phase 3).
+
+## 2026-12-23 — Finance: scenarios, built
+
+- `Scenario`, `ScenarioEvents`, `ScenarioController`; `ScenarioGrid.vue` and `ScenarioForm.vue` on the Operation Plans page.
+  `finance.scenario_kinds` says which columns each kind asks for: the form shows those, the request checks and keeps only those.
+- The engine reads three more keys on a year, all absent for the retirement tabs: `scenario_costs`, `windfall` and
+  `contribution_share`. The tabs are unchanged (0 of 2,976 runs).
+- Each plan with scenarios is run a second time without them (`without`) to show what they change. The rows are shared and a run
+  is about 4 ms; five plans took 1.6 s, nearly all of it building rows.
+- `loses_all_pay` is its own column so that deleting the one income a scenario stops doesn't turn it into "all pay".
+- A plan short of money for a while and then not reads "Short at 36, then recovers", not "Runs out".
