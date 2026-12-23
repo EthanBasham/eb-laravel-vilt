@@ -177,6 +177,9 @@ class WithdrawalBoard
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
 
+            // Premiums and the like, gone from a paycheck before it arrives.
+            $expenses += $years[$year]['payroll_spending'] ?? 0.0;
+
             // The year's interest and dividends, income like any other.
             $interest = $balances['taxable'] * $yields['interest'] / 100;
             $dividends = $balances['taxable'] * $yields['dividends'] / 100;
@@ -266,7 +269,7 @@ class WithdrawalBoard
                 $room = $top === null ? INF : $this->conversions->fitUnder($balances['deferred'], $top - $ordinary - $rmd - $benefitTaxed, $benefit, $ordinary + $gains + $rmd, $world);
             }
 
-            $saving = $isRetired ? 0.0 : array_sum($contributions);
+            $saving = $isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions'];
             $rule = $isRetired ? $strategy->spending_rule : 'projection';
             $saved = 0.0;
             $shortfall = 0.0;

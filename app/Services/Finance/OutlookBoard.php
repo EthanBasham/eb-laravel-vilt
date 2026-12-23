@@ -704,6 +704,8 @@ class OutlookBoard
             'pretax' => $flow->pretax_shares,
             // What its paycheck deductions take before it reaches the bank.
             'deduction_share' => $flow->deduction_share,
+            // The part of them that reaches no account: premiums, an FSA.
+            'spent_deduction_share' => $flow->spent_deduction_share,
             // Whose Social Security record it builds, and how much of it
             // counts there (SocialSecurityProjectorBoard).
             'earner' => $flow->earner,
@@ -746,6 +748,11 @@ class OutlookBoard
      * `fixed_expenses` is the part of `expenses` no inflation moves: what is
      * paid on the loans.
      *
+     * `payroll_spending` is what paychecks lose to deductions that reach no
+     * account (premiums, an FSA). It is in neither `income`, which is gross,
+     * nor `expenses`: a caller working out what a year has to spare takes it
+     * off too, as the retirement tabs do.
+     *
      * With `$socialSecurityWhole`, a taxed Social Security benefit is left out
      * of `taxed`, `indexed_taxed` and `kinds` and given in full as
      * `social_security` (`indexed_social_security` the part of it that rises
@@ -756,7 +763,7 @@ class OutlookBoard
      * flow is not taxed at all is still left untaxed.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @return array<int, array{year: int, age: int, income: float, expenses: float, fixed_expenses: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, social_security: float, indexed_social_security: float}>
+     * @return array<int, array{year: int, age: int, income: float, expenses: float, fixed_expenses: float, payroll_spending: float, taxed: array<string, float>, indexed_income: float, indexed_taxed: array<string, float>, kinds: array{social_security: float, retirement: float, qualified_business: float, spouse_wages?: float, spouse_self_employed?: float}, social_security: float, indexed_social_security: float}>
      */
     public function yearly(Collection $rows, bool $socialSecurityWhole = false): array
     {
@@ -794,8 +801,9 @@ class OutlookBoard
             $isWholeBenefit = $socialSecurityWhole && $row['direction'] === 'income' && $row['category'] === 'social_security' && $row['taxation'] !== null;
 
             foreach ($row['series'] as $point) {
-                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'fixed_expenses' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0, 'qualified_business' => 0.0], 'social_security' => 0.0, 'indexed_social_security' => 0.0];
+                $years[$point['year']] ??= ['year' => $point['year'], 'age' => $point['age'], 'income' => 0.0, 'expenses' => 0.0, 'fixed_expenses' => 0.0, 'payroll_spending' => 0.0, 'taxed' => [], 'indexed_income' => 0.0, 'indexed_taxed' => [], 'kinds' => ['social_security' => 0.0, 'retirement' => 0.0, 'qualified_business' => 0.0], 'social_security' => 0.0, 'indexed_social_security' => 0.0];
                 $years[$point['year']][$row['direction'] === 'income' ? 'income' : 'expenses'] += $point['amount'];
+                $years[$point['year']]['payroll_spending'] += $point['amount'] * ($row['spent_deduction_share'] ?? 0.0);
 
                 if ($row['is_loan'] ?? false) {
                     $years[$point['year']]['fixed_expenses'] += $point['amount'];

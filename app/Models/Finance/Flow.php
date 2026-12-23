@@ -92,6 +92,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read Collection<int, Holding> $property_loans
  * @property-read array{income: float, both: float} $pretax_shares
  * @property-read float $deduction_share
+ * @property-read float $spent_deduction_share
  * @property-read float $covered_share
  * @property-read float $annual_amount
  * @property-read float $monthly_amount
@@ -1174,6 +1175,25 @@ class Flow extends OwnedModel
                 ->sum(fn (PaycheckLine $line): float => $line->setRelation('flow', $this)->annual_amount);
 
             return min(1.0, $taken / $this->annual_amount);
+        });
+    }
+
+    /**
+     * The part of deduction_share that reaches no account of the fleet:
+     * premiums, an FSA, a 401(k) naming no account. Spent, as far as a
+     * projection can tell, where the rest is a contribution.
+     */
+    protected function spentDeductionShare(): Attribute
+    {
+        return Attribute::get(function (): float {
+            if (! $this->has_paycheck || ! $this->relationLoaded('paycheckLines') || $this->annual_amount <= 0) {
+                return 0.0;
+            }
+
+            $spent = (float) $this->paycheckLines->where('section', 'deduction')->whereNull('account_id')
+                ->sum(fn (PaycheckLine $line): float => $line->setRelation('flow', $this)->annual_amount);
+
+            return min(1.0, $spent / $this->annual_amount);
         });
     }
 

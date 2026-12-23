@@ -1,13 +1,18 @@
 <?php
 
+use App\Models\Finance\ConversionReportEntry;
+use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
+use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
+use App\Services\Finance\ConversionBoard;
 use App\Services\Finance\OutlookBoard;
 use App\Services\Finance\TaxBoard;
 use App\Services\Finance\TaxCalculator;
+use App\Services\Finance\WithdrawalBoard;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
 
@@ -160,6 +165,56 @@ it('projects a 401(k)\'s share of a wage as taxed for payroll alone', function (
 
     expect($year['taxed'])->toEqualWithDelta(['w2' => 51840, TaxCalculator::PAYROLL_ONLY => 5760], 0.01)
         ->and($year['income'])->toEqualWithDelta(57600, 0.01);
+});
+
+/** What the first projected year of each retirement tab adds to taxable savings. */
+function retirementTabSavings(User $user): array
+{
+    $withdrawal = WithdrawalStrategy::factory()->ofKind('conventional')->create(['user_id' => $user->id]);
+    $conversion = ConversionStrategy::factory()->create(['user_id' => $user->id, 'kind' => 'none']);
+    ConversionReportEntry::query()->create(['user_id' => $user->id, 'conversion_strategy_id' => $conversion->id]);
+
+    return [
+        'withdrawals' => app(WithdrawalBoard::class)->for($user)['strategies']->firstWhere('id', $withdrawal->id)['rows'][0]['taxable'],
+        'conversions' => app(ConversionBoard::class)->for($user)['report'][0]['rows'][0]['taxable'],
+    ];
+}
+
+it('does not make a year\'s income pay for an employer\'s match on the retirement tabs', function () {
+    [$user, $job, $plan] = salaried();
+    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    $before = retirementTabSavings($user);
+
+    PaycheckLine::saveFor($job, ['type' => 'employer_match', 'basis' => 'percent', 'amount' => 5, 'account_id' => $plan->id]);
+
+    expect($plan->fresh()->monthly_contribution)->toEqual(240)
+        ->and(retirementTabSavings($user))->toEqual($before);
+});
+
+it('takes deductions that reach no account off what the retirement tabs save', function () {
+    [$user, $job] = salaried();
+    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    $before = retirementTabSavings($user);
+
+    PaycheckLine::saveFor($job, ['type' => 'life_insurance', 'basis' => 'annual', 'amount' => 1200]);
+    $after = retirementTabSavings($user);
+
+    // An after-tax deduction, so the tax is what it was.
+    expect($before['withdrawals'] - $after['withdrawals'])->toEqualWithDelta(1200, 1)
+        ->and($before['conversions'] - $after['conversions'])->toEqualWithDelta(1200, 1);
+});
+
+it('counts a deduction paid into an account once, as its contribution', function () {
+    [$user, $job, $plan] = salaried();
+    Profile::query()->update(['inflation_rate' => 0, 'withdrawal_growth_rate' => 0, 'conversion_growth_rate' => 0]);
+    $roth = Holding::factory()->for($user)->retirement('roth', '401k')->create(['monthly_contribution' => 0, 'balance' => 0]);
+    $before = retirementTabSavings($user);
+
+    PaycheckLine::saveFor($job, ['type' => 'roth_401k', 'basis' => 'annual', 'amount' => 2400, 'account_id' => $roth->id]);
+    $after = retirementTabSavings($user);
+
+    expect($before['withdrawals'] - $after['withdrawals'])->toEqualWithDelta(2400, 1)
+        ->and($before['conversions'] - $after['conversions'])->toEqualWithDelta(2400, 1);
 });
 
 it('sets this year\'s estimate against what the paychecks withhold', function () {

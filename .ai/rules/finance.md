@@ -16,6 +16,7 @@ paths:
   - 'app/Services/Finance/{BalanceRecorder,MonthGlanceBoard}.php'
   - app/Services/Finance/CardStatements.php
   - app/Services/Finance/RealEstatePortfolio.php
+  - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard,OutlookBoard}.php'
 ---
 
 # Finance
@@ -122,3 +123,6 @@ Since 2026-12-22 a strategy can borrow against equity (equity_source refinance|s
 - For 12 months after a covered month there is no borrowing and no return-triggered exchange. Without this, a losing rental is bailed out by the next loan for ever.
 - An exchange keeps the old depreciation schedules (RentalUnit::carriedDepreciation) and cost basis; only cost beyond the net sale price starts a new schedule. Boot = net sale price − (replacement price + closing), taxed recapture first. tax_deferred on a replacement stops a re-deferred gain being counted twice.
 - Loan terms (refinance_percent, second_rate, second_term_years, minimum_dscr) are the plan's; decisions are the strategy's.
+
+## Employer money costs income nothing; paycheck premiums are payroll_spending
+Since 2026-12-23: a holding's monthly_contribution includes what an employer pays (benefit PaycheckLines with an account). Anything that funds contributions out of the household's income must subtract world()['employer_contributions'], while the account still receives the whole contribution. Paycheck deductions that reach no account (premiums, FSA) are in neither `income` (gross) nor `expenses` of OutlookBoard::yearly(); they come as `payroll_spending`, which a caller working out a year's surplus must add to expenses. Deductions with an account are already contributions, so never count deduction_share as well.
