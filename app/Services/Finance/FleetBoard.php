@@ -5,7 +5,9 @@ namespace App\Services\Finance;
 use Illuminate\Support\Collection;
 use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BalanceUpdateLine;
+use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
 use App\Models\User;
@@ -26,6 +28,7 @@ class FleetBoard
     public function __construct(
         private Fleet $fleet,
         private FleetProjector $projector,
+        private TaxCalculator $tax,
     ) {}
 
     /**
@@ -40,7 +43,7 @@ class FleetBoard
         $standalone = $holdings->whereNull('flotilla_id');
         $totals = $this->fleet->totals($holdings);
         $breakdown = $this->fleet->netWorthBreakdown($holdings);
-        $cashflow = $this->fleet->cashflow($flows, $holdings);
+        $cashflow = $this->fleet->cashflow($flows, $holdings, $this->tax->monthlyRunRateTax($this->fleet->flowLeaves($flows), $profile));
         $leaves = $this->fleet->leaves($holdings);
         $flotillas = $this->fleet->flotillas($user, $holdings, $flows);
 
@@ -59,7 +62,7 @@ class FleetBoard
                 ...$this->sinceLastUpdate($user, $totals),
                 'runway' => $this->runway($breakdown['liquid'], $cashflow['expenses']),
                 'debt' => $this->debt($leaves->where('side', 'liability'), $cashflow['income'] - (float) $flotillas->sum->vacancy_loss),
-                'momentum' => $this->momentum($leaves, $profile),
+                'momentum' => $this->momentum($leaves, $flows, $cashflow['net'], $profile),
             ],
         ];
     }
@@ -154,7 +157,8 @@ class FleetBoard
      *
      * - `controlled` — what you put in: each asset's monthly contribution
      *   plus the principal this month's loan payments pay down
-     *   (Holding::monthly_principal);
+     *   (Holding::monthly_principal), and what is left over (leftOver()),
+     *   which is negative when more goes out than comes in;
      * - `growth` — what the assets earn on their own: a month of each one's
      *   expected rate, as FleetProjector grows it. An account that follows
      *   the market grows at the profile's market return (`market_rate`);
@@ -163,23 +167,49 @@ class FleetBoard
      * Read off the leaves, so an account inside another counts once.
      *
      * @param  Collection<int, Holding>  $leaves
-     * @return array{contributed: float, principal: float, controlled: float, growth: float, market_rate: float}
+     * @param  Collection<int, Flow>  $flows
+     * @param  float  $net  The month's income less tax, expenses and loan payments.
+     * @return array{contributed: float, principal: float, left_over: float, controlled: float, growth: float, market_rate: float}
      */
-    private function momentum(Collection $leaves, Profile $profile): array
+    private function momentum(Collection $leaves, Collection $flows, float $net, Profile $profile): array
     {
         $assets = $leaves->where('side', 'asset');
 
         $contributed = (float) $assets->sum->monthly_contribution;
         $principal = (float) $leaves->sum->monthly_principal;
+        $leftOver = $this->leftOver($flows, $net, $contributed);
         $growth = (float) $assets->sum(fn (Holding $asset): float => max(0.0, $asset->value) * Amortization::monthlyGrowth($asset->expected_rate));
 
         return [
             'contributed' => round($contributed, 2),
             'principal' => round($principal, 2),
-            'controlled' => round($contributed + $principal, 2),
+            'left_over' => round($leftOver, 2),
+            'controlled' => round($contributed + $principal + $leftOver, 2),
             'growth' => round($growth, 2),
             'market_rate' => (float) $profile->market_return_rate,
         ];
+    }
+
+    /**
+     * What is left of a month's income at today's run rate once everything
+     * is paid and saved: the net less what a paycheck spends before it
+     * arrives (premiums, an FSA) and less what is paid into the accounts.
+     * What an employer pays into them never was income, so it is not taken
+     * off.
+     *
+     * @param  Collection<int, Flow>  $flows
+     */
+    private function leftOver(Collection $flows, float $net, float $contributed): float
+    {
+        $lines = $this->fleet->flowLeaves($flows)->where('direction', 'income')->filter->has_paycheck
+            // Each line works out its month from its job, which is already in hand.
+            ->flatMap(fn (Flow $flow): Collection => $flow->paycheckLines->each->setRelation('flow', $flow));
+        $spent = (float) $lines->where('section', 'deduction')
+            ->reject(fn (PaycheckLine $line): bool => (bool) config("finance.paycheck_line_types.{$line->type}.account"))
+            ->sum->current_monthly_amount;
+        $fromEmployer = (float) $lines->where('section', 'benefit')->whereNotNull('account_id')->sum->current_monthly_amount;
+
+        return $net - $spent - ($contributed - $fromEmployer);
     }
 
     /**

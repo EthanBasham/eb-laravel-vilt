@@ -3,9 +3,12 @@
 use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Position;
+use App\Models\Finance\Profile;
 use App\Models\User;
 use App\Services\Finance\Fleet;
+use App\Services\Finance\TaxCalculator;
 use Carbon\CarbonInterface;
 
 /**
@@ -510,7 +513,9 @@ it('sums up the balance sheet: change since the last update, cash runway, debt a
             ->where('summary.momentum', [
                 'contributed' => 500,
                 'principal' => 580,
-                'controlled' => 1080,
+                // $8,000 untaxed, less $2,000 of spending and loan payments and the $500 saved.
+                'left_over' => 5500,
+                'controlled' => 6580,
                 'growth' => 772.08,
                 'market_rate' => 8,
             ]));
@@ -526,6 +531,36 @@ it('leaves out what it cannot measure: no updates, no debt, no spending', functi
             ->where('summary.since', null)
             ->where('summary.runway.months', null)
             ->where('summary.debt', null));
+});
+
+it('counts what is left over after tax, premiums and savings, without taking off the employer\'s match', function () {
+    $user = User::factory()->create();
+    $plan = Holding::factory()->for($user)->retirement('traditional', '401k')->create();
+    $job = Flow::factory()->for($user)->income()->create(['amount' => 5000]);
+    PaycheckLine::saveFor($job, ['type' => 'traditional_401k', 'basis' => 'percent', 'amount' => 10, 'account_id' => $plan->id]);
+    PaycheckLine::saveFor($job, ['type' => 'employer_match', 'basis' => 'percent', 'amount' => 5, 'account_id' => $plan->id]);
+    PaycheckLine::saveFor($job, ['type' => 'medical', 'basis' => 'annual', 'amount' => 1200]);
+
+    $fleet = app(Fleet::class);
+    $taxes = app(TaxCalculator::class)->monthlyRunRateTax($fleet->flowLeaves($fleet->flows($user)), Profile::for($user));
+    expect($taxes)->toBeGreaterThan(0);
+
+    // $5,000 less tax, $100 of premiums and the $500 deferred; the $250 match was never income.
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.momentum.contributed', 750)
+            ->where('summary.momentum.left_over', fn ($leftOver) => abs($leftOver - (4400 - $taxes)) < 0.01));
+});
+
+it('takes a shortfall off what is added a month', function () {
+    $user = User::factory()->create();
+    Holding::factory()->for($user)->ofType('savings')->create(['balance' => 5000, 'monthly_contribution' => 100]);
+    Flow::factory()->for($user)->create(['amount' => 400]);
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('summary.momentum.left_over', -500)
+            ->where('summary.momentum.controlled', -400));
 });
 
 it('gives no debt-to-income ratio when no income is recorded', function () {

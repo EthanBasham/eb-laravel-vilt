@@ -35,7 +35,7 @@ const props = defineProps({
     // last update before this month (null with none); months of spending
     // the liquid money covers; the debts' payments as a share of income
     // before tax and after vacancy (null with none owed); and net worth's
-    // monthly gain, put in and grown.
+    // monthly gain, put in (saved, debt paid down and left over) and grown.
     summary: Object,
     // Net worth and its parts by month: the last balance update in each of
     // the past three months, today, and three months projected.
@@ -266,7 +266,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                     <div>
                         <dt class="text-xs font-medium text-fin-grey-500">Added by you</dt>
                         <dd class="mt-1 text-lg font-semibold tracking-tight text-fin-black">{{ money(summary.momentum.controlled) }}<span class="text-sm font-medium text-fin-grey-500">/mo</span></dd>
-                        <dd class="mt-0.5 text-xs text-fin-grey-500">{{ money(summary.momentum.contributed) }} saved + {{ money(summary.momentum.principal) }} of debt paid down</dd>
+                        <dd class="mt-0.5 text-xs text-fin-grey-500">{{ money(summary.momentum.contributed) }} saved + {{ money(summary.momentum.principal) }} of debt paid down {{ summary.momentum.left_over < 0 ? `− ${money(-summary.momentum.left_over)} short` : `+ ${money(summary.momentum.left_over)} left over` }} after tax</dd>
                     </div>
 
                     <div>
