@@ -29,6 +29,7 @@ const fields = [
     'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax', 'insurance',
     'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate', 'term_years',
     'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation', 'rent_growth', 'inflation_rate',
+    'stress_appreciation', 'stress_rates', 'stress_rent',
 ];
 
 const form = useForm({ ...Object.fromEntries(fields.map((field) => [field, null])), flotilla_ids: null, account_ids: [] });
@@ -177,6 +178,21 @@ const save = () => {
                     </Field>
                     <Field label="Inflation" suffix="% / yr" :hint="`Raises costs and contributions. Blank: your profile's ${assumptions.profile_inflation}%.`" :error="form.errors.inflation_rate">
                         <input v-model.number="form.inflation_rate" type="number" min="0" max="20" step="0.1" :placeholder="String(assumptions.profile_inflation)">
+                    </Field>
+                </div>
+            </fieldset>
+
+            <fieldset>
+                <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">Stress tests</legend>
+                <div class="grid gap-4 sm:grid-cols-3">
+                    <Field label="Prices rise less by" suffix="pts / yr" hint="Off every property's appreciation." :error="form.errors.stress_appreciation">
+                        <input v-model.number="form.stress_appreciation" type="number" min="0" max="20" step="0.25" required>
+                    </Field>
+                    <Field label="New loans cost more by" suffix="points" hint="Loans already owed keep their rate." :error="form.errors.stress_rates">
+                        <input v-model.number="form.stress_rates" type="number" min="0" max="20" step="0.25" required>
+                    </Field>
+                    <Field label="Rent lost" suffix="%" hint="On top of vacancy: lower rents or longer gaps." :error="form.errors.stress_rent">
+                        <input v-model.number="form.stress_rent" type="number" min="0" max="100" step="1" required>
                     </Field>
                 </div>
             </fieldset>

@@ -515,6 +515,32 @@ it('runs a strategy that borrows and exchanges on the fleet\'s own rentals', fun
             ->where('strategies.1.summary.tax_deferred_total', fn ($deferred) => $deferred > 0));
 });
 
+it('runs every strategy again on a worse market', function () {
+    ['user' => $user] = strategizerFleet();
+    RealEstatePlan::factory()->create([
+        'user_id' => $user->id, 'starting_cash' => 60000, 'years' => 1, 'cash_yield' => 0, 'reserve_months' => 0, 'closing_percent' => 0, 'price' => 200000,
+        'appreciation' => 0, 'stress_appreciation' => 10, 'stress_rates' => 2, 'stress_rent' => 50,
+    ]);
+    $hold = RealEstateStrategy::factory()->create(['user_id' => $user->id, 'max_properties' => 0]);
+    $buy = RealEstateStrategy::factory()->create(['user_id' => $user->id, 'max_properties' => 1]);
+
+    $this->actingAs($user)->get(route('finance.real-estate'))
+        ->assertInertia(fn ($page) => $page->missing('stress_tests')->loadDeferredProps(function ($page) use ($hold, $buy) {
+            $tests = $page->toArray()['props']['stress_tests'];
+            $of = fn (RealEstateStrategy $strategy, string $test): float => $tests['results'][$strategy->id][$test]['net_worth'] - $tests['results'][$strategy->id]['planned']['net_worth'];
+
+            expect(array_column($tests['tests'], 'key'))->toBe(['planned', 'appreciation', 'rates', 'rent', 'all'])
+                // A year at -10% on the $300,000 owned.
+                ->and($of($hold, 'appreciation'))->toEqualWithDelta(-30000, 0.05)
+                // The loan it has keeps its rate; only one it takes costs more.
+                ->and($of($hold, 'rates'))->toEqual(0.0)
+                ->and($of($buy, 'rates'))->toBeLessThan(0.0)
+                // Half of a year's $2,000 a month, before what it saves in tax.
+                ->and($of($hold, 'rent'))->toEqualWithDelta(-12000, 0.05)
+                ->and($of($hold, 'all'))->toEqualWithDelta(-42000, 0.05);
+        }));
+});
+
 it('holds the comparison to the most strategies at once', function () {
     $user = User::factory()->create();
     config(['finance.real_estate_strategizer.max_strategies' => 3]);

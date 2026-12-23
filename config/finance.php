@@ -204,6 +204,9 @@ return [
     | `exchange_targets` what it exchanges into. `seasoning_months` is how
     | long after a purchase or a loan a property can be borrowed against.
     |
+    | The plan's `stress_*` are how hard the stress tests push: points a year
+    | off appreciation, points on new loans' rates, percent of the rent lost.
+    |
     */
 
     'real_estate_strategizer' => [
@@ -229,6 +232,9 @@ return [
             'second_term_years' => 20,
             'minimum_dscr' => null,
             'selling_percent' => 6,
+            'stress_appreciation' => 2,
+            'stress_rates' => 2,
+            'stress_rent' => 10,
             'metric' => 'net_worth',
         ],
         'metrics' => [

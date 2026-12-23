@@ -6508,3 +6508,13 @@ with local user 1's `fin_*` rows.
   lost between properties, net investment income tax. Suspended losses from before the run aren't known.
 - Migration `add_equity_and_exchanges_to_fin_real_estate_tables`; no new money columns, so `GuestFleet`
   needed no change.
+
+## 2026-12-22 — Real Estate Strategizer phase 4: stress tests
+
+- Every strategy run again with prices rising more slowly (2 points a year), new loans dearer (2 points),
+  less rent collected (10%), and all three at once, beside the plan as it is. How hard each pushes is on
+  the plan (`stress_appreciation`, `stress_rates`, `stress_rent`; migration
+  `add_stress_tests_to_fin_real_estate_plans_table`). This finishes the four-phase plan of 2026-12-18.
+- A deferred prop, like the Monte Carlo: about 2 seconds for three strategies over 40 years.
+- Slower appreciation also makes later purchases cheaper while rents hold, so a strategy that buys late
+  can buy more in that test; the card says when it does. Sudden crashes aren't modelled.

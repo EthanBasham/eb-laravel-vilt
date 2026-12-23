@@ -25,7 +25,7 @@ use Database\Factories\Finance\RealEstatePlanFactory;
     'user_id', 'years', 'flotilla_ids', 'account_ids', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months',
     'price', 'monthly_rent', 'property_tax', 'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate',
     'closing_percent', 'mortgage_rate', 'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent',
-    'appreciation', 'rent_growth', 'inflation_rate', 'metric',
+    'appreciation', 'rent_growth', 'inflation_rate', 'stress_appreciation', 'stress_rates', 'stress_rent', 'metric',
 ])]
 class RealEstatePlan extends OwnedModel
 {
@@ -39,7 +39,7 @@ class RealEstatePlan extends OwnedModel
         'years', 'starting_cash', 'monthly_contribution', 'cash_yield', 'reserve_months', 'price', 'monthly_rent', 'property_tax',
         'insurance', 'monthly_hoa', 'maintenance_percent', 'management_percent', 'vacancy_rate', 'closing_percent', 'mortgage_rate',
         'term_years', 'refinance_percent', 'second_rate', 'second_term_years', 'minimum_dscr', 'selling_percent', 'appreciation',
-        'rent_growth', 'inflation_rate',
+        'rent_growth', 'inflation_rate', 'stress_appreciation', 'stress_rates', 'stress_rent',
     ];
 
     /**
@@ -76,6 +76,9 @@ class RealEstatePlan extends OwnedModel
             'appreciation' => 'float',
             'rent_growth' => 'float',
             'inflation_rate' => 'float',
+            'stress_appreciation' => 'float',
+            'stress_rates' => 'float',
+            'stress_rent' => 'float',
         ];
     }
 

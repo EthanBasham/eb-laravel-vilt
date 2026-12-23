@@ -7,6 +7,7 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import RealEstatePlanForm from '../Components/RealEstatePlanForm.vue';
+import RealEstateStressCard from '../Components/RealEstateStressCard.vue';
 import RealEstateStrategyForm from '../Components/RealEstateStrategyForm.vue';
 import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
@@ -33,6 +34,8 @@ const props = defineProps({
     assumptions: Object,
     fleet: Object,
     strategies: Array,
+    // Deferred: undefined until it arrives.
+    stress_tests: Object,
 });
 
 const { form, build, edit, selectedId, selected } = useStrategyBoard(() => props.strategies);
@@ -195,6 +198,8 @@ const percentOrDash = (value) => (value === null || value === undefined ? '—' 
                     </Card>
                 </div>
 
+                <RealEstateStressCard :strategies="strategies" :metric="metric" :metric-label="metrics[metric].label" :stress-tests="stress_tests" />
+
                 <Card v-if="selected" title="A closer look" subtitle="One strategy: what it bought, borrowed and exchanged, and each year's figures.">
                     <template v-if="strategies.length > 1" #actions>
                         <StrategyPicker v-model="selectedId" :strategies="strategies" :color-of="colorOf" />
@@ -271,6 +276,8 @@ const percentOrDash = (value) => (value === null || value === undefined ? '—' 
                     A strategy that uses equity borrows only what completes a purchase, and not within a year of buying or borrowing against the same property. It also stops borrowing, and stops exchanges triggered by a low return, for a year after any month you had to cover. Loan costs are paid out of the loan and not deducted from tax.
                     A 1031 exchange sells a rental each December its rule is met, never a home. Everything the sale leaves goes into the replacement; cash beyond the reserve is added if it is needed to match the price sold for, and whatever still falls short is taxed.
                     The old basis and depreciation carry over, so the deferred gain is taxed in "If sold". It leaves out the intermediary's fee and any rent lost while a replacement is found.
+                    The stress tests change only what each row says, from the first month to the last; everything else stays as planned.
+                    When prices rise more slowly, what is bought later costs less too while its rent doesn't, so a strategy that keeps buying can come out ahead. A sudden crash is not modelled.
                 </p>
             </template>
         </div>

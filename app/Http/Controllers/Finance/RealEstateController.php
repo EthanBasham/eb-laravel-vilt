@@ -20,7 +20,11 @@ class RealEstateController extends Controller
 {
     public function index(Request $request, RealEstateStrategizerBoard $board): Response
     {
-        return Inertia::render('RealEstateStrategizer', $board->for($request->user()));
+        return Inertia::render('RealEstateStrategizer', [
+            ...$board->for($request->user()),
+            // Every strategy several times over: worked out once the page is up.
+            'stress_tests' => Inertia::defer(fn (): array => $board->stressTests($request->user())),
+        ]);
     }
 
     public function updatePlan(SaveRealEstatePlanRequest $request): RedirectResponse

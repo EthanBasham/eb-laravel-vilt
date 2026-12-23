@@ -53,6 +53,9 @@ class SaveRealEstatePlanRequest extends FinanceRequest
             'appreciation' => ['nullable', 'numeric', 'between:-20,20'],
             'rent_growth' => ['nullable', 'numeric', 'between:-20,20'],
             'inflation_rate' => ['nullable', 'numeric', 'between:0,20'],
+            'stress_appreciation' => ['required', 'numeric', 'between:0,20'],
+            'stress_rates' => ['required', 'numeric', 'between:0,20'],
+            'stress_rent' => $percent,
         ];
     }
 
