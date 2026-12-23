@@ -8,6 +8,7 @@ use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Outlook;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\Profile;
 use App\Models\User;
 use Closure;
@@ -62,7 +63,9 @@ use Closure;
  *    accounts — are met from income and the RMD first, then the taxable
  *    bucket, then traditional, then Roth, and a surplus is saved to the
  *    taxable bucket. So the projection has to list every expense: whatever
- *    it leaves out is counted as saved.
+ *    it leaves out is counted as saved. The part of a contribution an
+ *    employer pays costs income nothing, and paycheck deductions that reach
+ *    no account (premiums, an FSA) are expenses (since 2026-12-23).
  *  - Money taken from traditional before 59½ — a withdrawal, or conversion
  *    tax withheld from the converted money — owes the 10% early-withdrawal
  *    penalty, counted until the year of turning 60.
@@ -312,6 +315,9 @@ class ConversionBoard
                 'free' => 12 * (float) $bucket('free')->sum('monthly_contribution'),
                 'taxable' => 12 * (float) $bucket('taxable')->sum('monthly_contribution'),
             ],
+            // The part of the contributions an employer pays, which no income
+            // of the household's has to cover.
+            'employer_contributions' => $this->employerContributions($investable),
             'growth_rate' => $growthRate,
             'growth_rates' => [
                 'deferred' => $bucketRate('deferred'),
@@ -334,6 +340,25 @@ class ConversionBoard
             'social_security_thresholds' => config("finance.social_security.taxation.{$status}") ?? config('finance.social_security.taxation.single'),
             'persons' => $status === 'married_joint' ? 2 : 1,
         ];
+    }
+
+    /**
+     * What employers pay into these accounts in a year — a 401(k) match, an
+     * HSA contribution — never more than each account's own contribution,
+     * which it is part of.
+     *
+     * @param  Collection<int, Holding>  $accounts
+     */
+    private function employerContributions(Collection $accounts): float
+    {
+        $lines = PaycheckLine::query()->whereIn('account_id', $accounts->pluck('id'))->with('flow')->get()
+            ->where('section', 'benefit')
+            ->groupBy('account_id');
+
+        return 12 * (float) $accounts->sum(fn (Holding $account): float => min(
+            $account->monthly_contribution,
+            (float) $lines->get($account->id, collect())->sum->current_monthly_amount,
+        ));
     }
 
     /**
@@ -440,6 +465,9 @@ class ConversionBoard
             $isPenalised = $age < self::PENALTY_FREE_AGE;
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+
+            // Premiums and the like, gone from a paycheck before it arrives.
+            $expenses += $years[$year]['payroll_spending'] ?? 0.0;
 
             // The projection's expenses rise at the average inflation; a
             // market whose prices ran ahead of that, or behind it, moves
@@ -554,8 +582,8 @@ class ConversionBoard
             $penaltyOn = fn (float $amount): float => $isPenalised ? $amount * self::EARLY_PENALTY : 0.0;
 
             // What a working year's income pays into the accounts, before
-            // anything is spare.
-            $saving = $isRetired ? 0.0 : array_sum($contributions);
+            // anything is spare. What an employer adds costs it nothing.
+            $saving = $isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions'];
 
             /*
              * The year with a given withdrawal from traditional: what is

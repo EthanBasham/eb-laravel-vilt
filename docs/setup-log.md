@@ -6553,3 +6553,31 @@ with local user 1's `fin_*` rows.
 - An expense already on the card, with a better category there, gets "Switch to <category>" instead.
 - The past year's approved charges say where a suggested expense is really paid from: those all on this card
   come first as "Already charged here", with no gain shown, since only their "Paid from" is behind.
+
+## 2026-12-23 — Finance: the road to Operation Plans; paycheck fixes in the retirement tabs
+
+**The goal.** An Operation Plan = the fleet + one outlook + one strategy of each kind + a funding mix + any
+scenarios, all run against the same money, so plans can be compared (retire early? fund real estate instead of
+the 401(k)? buy a house?). Today each tool simulates its own household, so saved strategies can't just be linked.
+
+Phases agreed:
+
+0. Shared assumptions: outlooks own inflation and growth everywhere; a claim age or retirement age can apply
+   inside a calculation without writing to the real records; the two paycheck fixes below.
+1. One engine (withdrawals, conversions, Social Security, taxes, cash, home equity, rentals owned) and the first plans.
+2. Scenarios: buy a house or car, a child, a job loss, a windfall, switched on or off per plan.
+3. Funding mix by date range; early access rules (457(b), rule of 55, Roth basis, HSA); health insurance before Medicare.
+4. Real estate strategies on the plan's cash, and selling a property to fund retirement.
+5. Decision tools: when passive income covers expenses, earliest workable retirement, solving for a figure.
+6. Confidence: whole-plan Monte Carlo and stress tests, survivor's step-up, a spouse's own retirement date, tracking.
+
+Decided with the user: **outlooks own inflation and growth** (this will reverse the 2026-12-09 per-tab rates, not
+done yet); **plans follow live strategies** (freezing a copy may come later); **scenarios come before the funding mix**.
+
+**Done.** Both retirement tabs took the whole of an account's contribution out of the year's income, an employer's
+match or HSA money included, and never took off paycheck deductions that reach no account (premiums, an FSA).
+
+- `ConversionBoard::world()` gives `employer_contributions` (benefit lines paid into an account), left out of what income has to cover.
+- `Flow::spent_deduction_share` → `OutlookBoard::yearly()`'s `payroll_spending`, which both tabs add to the year's expenses.
+- An outlook's own "left over" still leaves these deductions in. Not changed here.
+- `pest --parallel` fails `RentalTaxTest` on `settingsPayload()`, a helper defined in another test file; run in one process it passes.
