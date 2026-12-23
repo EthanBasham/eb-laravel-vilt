@@ -102,10 +102,10 @@ export const asMonth = (value) => asDate(value, { month: 'short', year: 'numeric
 /** Today as a stored date (YYYY-MM-DD), in the viewer's own zone: toISOString() would be tomorrow's after 6pm Central. */
 export const today = () => new Date().toLocaleDateString('en-CA');
 
-/** The months a deferral holds, from its "Y-m" ends: "Jan 2026 – Nov 2026", or one month alone. */
-export const heldMonths = ({ from_month: from, through_month: through }) => (from === through
+/** The months a deferral holds, from its "Y-m" ends: "Jan 2026 – Nov 2026", or one month alone. Pass a separator for a tighter caption. */
+export const heldMonths = ({ from_month: from, through_month: through }, separator = ' – ') => (from === through
     ? asMonth(`${from}-01`)
-    : `${asMonth(`${from}-01`)} – ${asMonth(`${through}-01`)}`);
+    : `${asMonth(`${from}-01`)}${separator}${asMonth(`${through}-01`)}`);
 
 /** 18 months reads "1 yr 6 mo". */
 export const duration = (months) => {

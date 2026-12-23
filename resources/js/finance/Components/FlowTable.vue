@@ -97,7 +97,7 @@ const remove = (flow) => {
                             <span v-if="flow.cashback_percent" class="font-medium text-fin-green-600" :title="flow.card_reward_name ? `${flow.card_reward_name} bonus category` : (flow.cashback_source === 'custom' ? 'A rate of its own' : 'The card\'s base rate')">· {{ percent(flow.cashback_percent) }} back</span>
                         </span>
                         <span v-for="deferral in flow.deferrals ?? []" :key="deferral.id" class="block text-xs text-fin-gold-600">
-                            Deferred: payments due {{ heldMonths(deferral) }}, paid {{ asDate(deferral.paid_on) }}
+                            Deferred: {{ heldMonths(deferral, '-') }}, paid {{ asDate(deferral.paid_on) }}
                         </span>
                         <Link v-if="flow.has_paycheck && !flow.is_flotilla" :href="`/finance/paychecks/${flow.id}`" class="block text-xs text-fin-green-600 hover:underline">
                             {{ flow.frequency === 'once' ? 'Taxes withheld' : 'Paycheck: deductions, taxes, benefits' }}
