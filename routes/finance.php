@@ -248,7 +248,6 @@ Route::middleware(RefuseGuest::class)->group(function (): void {
     Route::post('/transactions/{transaction}/expense', [BankTransactionController::class, 'expense'])->name('transactions.expense');
     Route::post('/transactions/{transaction}/price', [BankTransactionController::class, 'price'])->name('transactions.price');
     Route::put('/transactions/{transaction}/month', [BankTransactionController::class, 'month'])->name('transactions.month');
-    Route::put('/transactions/{transaction}/ask', [BankTransactionController::class, 'ask'])->name('transactions.ask');
     // Each account's balance against its transactions.
     Route::get('/reconcile', [ReconcileController::class, 'index'])->name('reconcile');
     // Bills no charge has come in for: not to be reported, for a month or ever.

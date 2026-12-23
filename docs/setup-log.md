@@ -6537,3 +6537,5 @@ with local user 1's `fin_*` rows.
   they are too rare for one). Approving records a `TaxPayment` from the charge, or links the one
   already recorded (same amount and details, within 10 days). Undoing leaves it recorded and says so: nothing
   tells one made here from one the user recorded on the Taxes page.
+- Removed "Ask me about every … charge" with its table, `fin_asked_merchants`; every merchant is guessed
+  again. A bill's new price is recorded from the Approved tab only: To review is for reviewing.

@@ -7,7 +7,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Finance\AskMerchantRequest;
 use App\Http\Requests\Finance\CountInMonthRequest;
 use App\Http\Requests\Finance\DecideTransactionsRequest;
 use App\Http\Requests\Finance\MatchDepositsRequest;
@@ -95,17 +94,6 @@ class BankTransactionController extends Controller
         $review->countIn($request->user(), $transaction, $request->month());
 
         return back()->with('success', "{$transaction->merchant} counts in ".$request->month()->format('F Y').'.');
-    }
-
-    /** Has the user decide each of a merchant's charges, or stops asking. */
-    public function ask(AskMerchantRequest $request, BankTransaction $transaction, TransactionReview $review): RedirectResponse
-    {
-        abort_unless($transaction->isOwnedBy($request->user()), 404);
-
-        $asks = $request->boolean('asks');
-        $review->ask($request->user(), $transaction->merchant_key, $asks);
-
-        return back()->with('success', $asks ? "You'll be asked about every {$transaction->merchant} charge." : "{$transaction->merchant} charges are guessed again.");
     }
 
     public function review(ReviewTransactionsRequest $request, TransactionReview $review): RedirectResponse

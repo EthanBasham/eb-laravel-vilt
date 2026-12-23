@@ -5,7 +5,6 @@ namespace App\Services\Finance;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -44,8 +43,7 @@ use App\Models\User;
  *
  * A transfer is also given its other end: see destinations().
  *
- * Anything else is left unassigned, and so is every charge at a merchant
- * the user asked to decide each time (AskedMerchant), but a tax payment. A transaction the user has placed
+ * Anything else is left unassigned. A transaction the user has placed
  * (`is_user_choice`) is never guessed over, and nor is a reviewed one.
  */
 class TransactionGuesser
@@ -72,13 +70,11 @@ class TransactionGuesser
         $inflationRate = Profile::for($user)->inflation_rate;
         $decisions = $this->decisions($user);
         $others = $this->otherSides($user, $transactions);
-        $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
 
         foreach ($transactions as $transaction) {
             $payment = $this->taxPaymentFor($transaction);
             [$as, $flowId, $reason] = match (true) {
                 $payment !== null => ['tax_payment', null, 'Matches the estimated tax payment you recorded'],
-                $transaction->is_spending && $asked->contains($transaction->merchant_key) => [null, null, null],
                 default => $this->guessOne($transaction, $leaves, $decisions, $inflationRate, isFromOutside: $this->isMoneyIntoBank($transaction) && ! isset($others[$transaction->id])),
             };
 

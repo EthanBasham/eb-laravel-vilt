@@ -191,20 +191,6 @@ it('stops looking for a bill for a month, or for good until asked again', functi
     $this->post(route('finance.bill-skips.store'), ['flow_id' => Flow::factory()->create()->id, 'month' => null])->assertSessionHasErrors('flow_id');
 });
 
-it('asks about every charge of a merchant once told to, until told to guess again', function () {
-    billCharge(50, '2026-12-03', ['status' => 'approved', 'guessed_as' => 'expense', 'flow_id' => $this->insurance->id, 'reviewed_at' => now()]);
-    $charge = billCharge(98, '2026-12-04');
-    app(TransactionGuesser::class)->guess($this->user, collect([$charge]));
-    expect($charge->refresh()->flow_id)->toBe($this->insurance->id);
-
-    $this->put(route('finance.transactions.ask', $charge), ['asks' => true])->assertSessionHasNoErrors();
-    expect($charge->refresh())->flow_id->toBeNull()->guessed_as->toBeNull()
-        ->and(collect(pageProps()['transactions'])->sole()['is_asked'])->toBeTrue();
-
-    $this->put(route('finance.transactions.ask', $charge), ['asks' => false]);
-    expect($charge->refresh()->flow_id)->toBe($this->insurance->id);
-});
-
 it('approves ticked charges against what was picked on each, and the rest as guessed', function () {
     $other = fixedBill('Other', 10, 9);
     $guessed = billCharge(98, '2026-12-02', ['guessed_as' => 'expense', 'flow_id' => $this->insurance->id]);

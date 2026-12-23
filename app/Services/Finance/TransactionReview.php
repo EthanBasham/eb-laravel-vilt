@@ -7,7 +7,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
-use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -331,18 +330,6 @@ class TransactionReview
         });
 
         $this->guesser->guess($user, $charges);
-    }
-
-    /**
-     * Has the user decide each of a merchant's charges, or guesses them again.
-     */
-    public function ask(User $user, string $merchantKey, bool $asks): void
-    {
-        $merchant = ['user_id' => $user->id, 'merchant_key' => $merchantKey];
-
-        $asks ? AskedMerchant::query()->firstOrCreate($merchant) : AskedMerchant::query()->where($merchant)->delete();
-
-        $this->guesser->guess($user, BankTransaction::query()->onlyOwnedBy($user)->where('merchant_key', $merchantKey)->where('status', 'unreviewed')->get());
     }
 
     /** Guesses again what is against no income or expense: a tax payment recorded or changed may be one of them. */

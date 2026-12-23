@@ -5,7 +5,6 @@ namespace App\Services\Finance;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use App\Models\Finance\AskedMerchant;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\BillSkip;
 use App\Models\Finance\Flow;
@@ -60,7 +59,6 @@ class TransactionsBoard
         $splits = $tab === 'review' ? $this->splits->for($transactions, $leaves, $inflationRate) : [];
 
         $holdings = $this->fleet->leaves($this->fleet->holdings($user));
-        $asked = AskedMerchant::query()->onlyOwnedBy($user)->pluck('merchant_key');
         $months = BankTransaction::query()->onlyOwnedBy($user)->get(['on', 'counts_in'])
             ->map(fn (BankTransaction $transaction): string => $transaction->month->format('Y-m'))->unique()->sortDesc()->values();
 
@@ -83,13 +81,10 @@ class TransactionsBoard
                 'pair_id' => $pairs[$transaction->id] ?? null,
                 'split' => $splits[$transaction->id] ?? null,
                 'tax_payment' => $transaction->taxPayment?->props,
-                // Guessed from what the user decided about the merchant before.
-                'is_remembered' => $transaction->flow_id !== null && str_starts_with($transaction->guess_reason ?? '', 'You approved'),
                 // What the loan a payment went to was due, when it came to something else.
                 'loan' => $this->loans->check($transaction, $holdings, $inflationRate),
                 // A transfer whose other end nobody knows, nor has been asked about before.
                 'needs_end' => $transaction->status === 'unreviewed' && $transaction->guessed_as === 'transfer' && $transaction->counter_holding_id === null && ! in_array($transaction->id, [...array_keys($pairs), ...$pairs], true) && ! str_starts_with($transaction->guess_reason ?? '', 'You marked'),
-                'is_asked' => $asked->contains($transaction->merchant_key),
                 ...$this->check($transaction, $leaves, $inflationRate),
             ])->all(),
             'expenses' => $this->choices($leaves->reject->is_income, $names),
