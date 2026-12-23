@@ -337,6 +337,20 @@ it('says where approved charges show a suggested expense is paid from, those alr
         ]);
 });
 
+it('lists only the recurring expenses still running on a card, and totals just those', function () {
+    ['card' => $card] = rewardsCard();
+    chargeTo($card, ['name' => 'Streaming']);
+    chargeTo($card, ['name' => 'Ends today', 'ends_on' => '2026-10-15']);
+    chargeTo($card, ['name' => 'Cancelled', 'ends_on' => '2026-10-14']);
+    chargeTo($card, ['name' => 'Paid once', 'frequency' => 'once', 'schedule' => null, 'starts_on' => '2026-09-01']);
+    chargeTo($card, ['name' => 'To pay once', 'frequency' => 'once', 'schedule' => null, 'starts_on' => '2026-12-01']);
+
+    $rewards = cardRewardsFor($card);
+
+    expect(collect($rewards['rows'])->pluck('name')->sort()->values()->all())->toBe(['Ends today', 'Streaming'])
+        ->and($rewards)->monthly_spend->toBe(600.0)->monthly_cashback->toBe(12.0);
+});
+
 // Statements
 
 it('closes statements on the card\'s day and dues them on the next payment day, autopay paying the one in today\'s balance on its own due date', function () {

@@ -27,13 +27,15 @@ class CardRewards
 {
     /**
      * Each card's charged expenses with what they earn, and the card's totals.
+     * One-time charges and expenses that are over are neither listed nor
+     * counted, even one that ended earlier this month.
      *
      * @param  Collection<int, Flow>  $leaves  Fleet::flowLeaves(): every flow carrying an amount of its own.
      * @return array{rows: list<array<string, mixed>>, monthly_spend: float, monthly_cashback: float, annual_spend: float, annual_cashback: float, effective_rate: float|null, caps: list<array<string, mixed>>}
      */
     public function forCard(Holding $card, Collection $leaves): array
     {
-        $charges = $this->chargesOn($card, $leaves);
+        $charges = $this->chargesOn($card, $leaves)->reject(fn (Flow $flow): bool => $flow->frequency === 'once' || $flow->is_past);
         $factors = $this->capFactors($card, $charges);
 
         $rows = $charges->map(function (Flow $flow) use ($card, $factors): array {

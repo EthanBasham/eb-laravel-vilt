@@ -160,7 +160,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                 </Card>
             </div>
 
-            <Card class="xl:col-span-2" title="Charged to this card" subtitle="Expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
+            <Card class="xl:col-span-2" title="Charged to this card" subtitle="Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
                 <p v-if="!card.rows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
                     Nothing yet. Edit an expense on Income &amp; expenses or Household expenses and choose this card under "Paid from".
                 </p>
