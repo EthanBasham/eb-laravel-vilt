@@ -64,7 +64,7 @@ const save = () => {
 
             <label class="flex items-center gap-2 text-sm text-fin-charcoal" title="New holdings, flotillas, income and expenses start in it, unless added from another armada's page.">
                 <input v-model="form.is_default" type="checkbox">
-                Default armada for new things
+                Primary - Focal point of your finances (default)
             </label>
 
             <div class="mt-2 flex justify-end gap-2">
