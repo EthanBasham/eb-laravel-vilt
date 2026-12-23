@@ -6611,3 +6611,23 @@ Reverses the 2026-12-09 per-tab rates, as agreed with the user.
 - Limits: an income with an end date typed on it keeps that date whatever the age tried; the profile's monthly benefit isn't
   recalculated for fewer working years (SocialSecurityProjectorBoard could supply it, phase 5); a spouse's pay still stops
   at the owner's retirement (phase 6). A Social Security income the user named themself is counted beside the claim, as with Apply.
+
+## 2026-12-23 — Finance: one retirement engine (Operation Plans, phase 1, step 1)
+
+**Phase 1 design, agreed with the user.** A plan is an outlook, a retirement age and up to one strategy each for Social
+Security, withdrawals and Roth conversions, following the live strategies. Built as three commits: engine, saved plans, page.
+
+- **Roth conversions are optional** (the user has no traditional accounts): a plan starts with none, and the choice is
+  hidden when there is no traditional money to convert. Don't lead with them.
+- Checking and cash are a reserve that rises with inflation and is spent only when everything else is gone.
+- Deleting a strategy a plan uses warns and names the plans, which then fall back to as entered.
+- The plan's outlook, age and claim replace any on its withdrawal strategy. Up to six plans compared, in today's dollars.
+  Home equity, mortgage and vehicles count toward net worth and are never spent (selling property is phase 4).
+
+**Done: `RetirementEngine`.** `world()` and the year loop moved out of ConversionBoard, and WithdrawalBoard's orders and
+spending rules moved in; both boards are now views of `run()` with the other's strategy left out.
+
+- New where the two meet: a conversion sees the withdrawal as income first, so a bracket-filling conversion takes what
+  room is left; under a set spending rule the conversion's tax is found on top of the set amount.
+- Compared over 2,976 runs before and after: the Roth tab is identical; 29 withdrawal runs moved, by at most $11 on any figure, all
+  from the solver's 50-cent tolerance (against an exact solution, old and new both end within $4).

@@ -17,7 +17,7 @@ use Random\Randomizer;
  * lasts, and the spread of what it leaves.
  *
  * Each market is a path of yearly returns and yearly inflation. A column's
- * growth and inflation rates (ConversionBoard::growthRate()/inflationRate():
+ * growth and inflation rates (RetirementEngine::growthRate()/inflationRate():
  * its outlook's, or the holdings' and the profile's) are the averages; the
  * user's two volatility settings are the standard deviations either side,
  * drawn from a normal distribution — the plain "average plus volatility"
@@ -52,7 +52,10 @@ class ConversionMonteCarlo
     /** The outcomes reported for each figure: a bad, a typical and a good one. */
     private const PERCENTILES = ['p10' => 10, 'p50' => 50, 'p90' => 90];
 
-    public function __construct(private ConversionBoard $board) {}
+    public function __construct(
+        private ConversionBoard $board,
+        private RetirementEngine $engine,
+    ) {}
 
     /**
      * What the page shows: the settings, whether the runs happen now or in
@@ -172,7 +175,7 @@ class ConversionMonteCarlo
         $outcomes = [];
 
         foreach ($entries as $entry) {
-            $inflation = $this->board->inflationRate($worlds[$entry->id]);
+            $inflation = $this->engine->inflationRate($worlds[$entry->id]);
 
             foreach ($draws as $run => [$returnScores, $inflationScores]) {
                 $path = [
@@ -364,7 +367,7 @@ class ConversionMonteCarlo
         return hash('sha256', json_encode([
             $settings->only(['runs', 'return_volatility', 'inflation_volatility', 'seed']),
             collect($world)->except(['profile', 'federal', 'tax_on'])->all(),
-            array_map(fn (array $under): array => [...Arr::only($under, ['contributions', 'employer_contributions', 'growth_rates', 'taxable_yields']), $this->board->inflationRate($under)], $context['worlds']),
+            array_map(fn (array $under): array => [...Arr::only($under, ['contributions', 'employer_contributions', 'growth_rates', 'taxable_yields']), $this->engine->inflationRate($under)], $context['worlds']),
             collect($world['profile']->getAttributes())->except(['id', 'created_at', 'updated_at'])->all(),
             $entries->map(fn (ConversionReportEntry $entry): array => [...$entry->strategy->props, 'entry' => $entry->id])->all(),
             $years,
