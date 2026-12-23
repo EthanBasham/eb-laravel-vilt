@@ -12,6 +12,7 @@ import StrategyPicker from '../Components/StrategyPicker.vue';
 import WithdrawalStrategyForm from '../Components/WithdrawalStrategyForm.vue';
 import { age, bucketLines, useStrategyBoard } from '../composables/useStrategyBoard';
 import { colorOf, money, moneyBrief } from '../lib/format';
+import { plansWarning } from '../lib/plans';
 
 /**
  * The withdrawals tab: ways of drawing the retirement accounts down, built by
@@ -42,7 +43,7 @@ const addStarters = () => router.post('/finance/retirement/withdrawals/strategie
 const duplicate = (strategy) => router.post(`/finance/retirement/withdrawals/strategies/${strategy.id}/duplicate`, {}, { preserveScroll: true });
 
 const remove = (strategy) => {
-    if (window.confirm(`Remove ${strategy.name}?`)) {
+    if (window.confirm(`Remove ${strategy.name}?${plansWarning(strategy.plans)}`)) {
         router.delete(`/finance/retirement/withdrawals/strategies/${strategy.id}`, { preserveScroll: true });
     }
 };

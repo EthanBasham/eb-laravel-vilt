@@ -20,6 +20,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/Http/Controllers/Wot/GrindController.php, app/Services/Wargaming/FreeXpBoard.php, app/Models/WotTank*.php, resources/js/wot/Components/Module*.vue | .ai/rules/grinding.md |
 | resources/js/wot/** | .ai/rules/js-wot.md |
 | app/Models/Finance/*.php, app/Models/Finance/Conversion*.php, app/Models/Finance/Flow.php, app/Models/Finance/Holding.php, app/Models/Finance/Flotilla.php, app/Models/Finance/{Holding,Flow,Flotilla,LoanRecord}.php, app/Models/Finance/Profile.php, app/Models/Finance/{Flow,IncomeAdjustment}.php | .ai/rules/models-finance.md |
+| app/{Models/Finance/OperationPlan,Services/Finance/OperationPlanBoard,Http/Controllers/Finance/OperationPlanController}.php | .ai/rules/operation-plan-board-http-controllers-finance.md |
 | app/{Models/Finance/{Flow,PaycheckLine},Services/Finance/{PaycheckBoard,TaxBoard},Http/Requests/Finance/SavePaycheckLineRequest}.php | .ai/rules/paycheck-board-tax-board-http-requests-finance.md |
 | app/{Services/Finance/PlaidItemTransfer,Services/Finance/PlaidConnections,Http/Controllers/Finance/PlaidConnectionController,Console/Commands/Finance/{ExportPlaidItems,ImportPlaidItems}}.php | .ai/rules/plaid-connection-controller-console-commands-finance.md |
 | app/{Services/Finance/ReconcileBoard,Http/Controllers/Finance/ReconcileController}.php | .ai/rules/reconcile-board-http-controllers-finance.md |

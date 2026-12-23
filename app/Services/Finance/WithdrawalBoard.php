@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Arr;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
@@ -87,6 +88,7 @@ class WithdrawalBoard
             );
         }
 
+        $plans = OperationPlan::namesBy($user, 'withdrawal_strategy_id');
         $total = (float) array_sum($world['balances']);
         $defaultPercent = (float) config('finance.defaults.withdrawal_percent');
 
@@ -116,6 +118,8 @@ class WithdrawalBoard
             'has_benefit' => $profile->ss_monthly_benefit > 0 || $profile->spouse_ss_monthly_benefit > 0,
             'strategies' => $strategies->map(fn (WithdrawalStrategy $strategy): array => [
                 ...$strategy->props,
+                // The Operation Plans using it, for a removal to name.
+                'plans' => $plans[$strategy->id] ?? [],
                 ...$this->simulate($strategy, $worlds[$keyOf($strategy)], $years[$keyOf($strategy)]),
             ])->values(),
         ];

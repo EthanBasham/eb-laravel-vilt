@@ -10,6 +10,7 @@ import FinDialog from '../Components/FinDialog.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import { colorOf, money, moneyBrief, moneyBriefSigned, moneySigned, percent } from '../lib/format';
+import { plansWarning } from '../lib/plans';
 
 const props = defineProps({
     horizon: Object,
@@ -59,7 +60,7 @@ const save = () => {
 const duplicate = (outlook) => router.post(`/finance/outlooks/${outlook.id}/duplicate`);
 
 const remove = (outlook) => {
-    if (window.confirm(`Remove ${outlook.name}? Your incomes and expenses are not touched.`)) {
+    if (window.confirm(`Remove ${outlook.name}? Your incomes and expenses are not touched.${plansWarning(outlook.plans)}`)) {
         router.delete(`/finance/outlooks/${outlook.id}`, { preserveScroll: true });
     }
 };

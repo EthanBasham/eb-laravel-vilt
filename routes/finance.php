@@ -27,6 +27,7 @@ use App\Http\Controllers\Finance\IncomeDeferralController;
 use App\Http\Controllers\Finance\IncomeShiftController;
 use App\Http\Controllers\Finance\LoanRecordController;
 use App\Http\Controllers\Finance\MonteCarloController;
+use App\Http\Controllers\Finance\OperationPlanController;
 use App\Http\Controllers\Finance\OutlookController;
 use App\Http\Controllers\Finance\OutlookFlowController;
 use App\Http\Controllers\Finance\OutlookHoldingController;
@@ -188,6 +189,13 @@ Route::post('/real-estate/strategies/starters', [RealEstateStrategyController::c
 Route::patch('/real-estate/strategies/{strategy}', [RealEstateStrategyController::class, 'update'])->name('real-estate.strategies.update');
 Route::post('/real-estate/strategies/{strategy}/duplicate', [RealEstateStrategyController::class, 'duplicate'])->name('real-estate.strategies.duplicate');
 Route::delete('/real-estate/strategies/{strategy}', [RealEstateStrategyController::class, 'destroy'])->name('real-estate.strategies.destroy');
+// Operation Plans: whole plans, each an outlook and a strategy of each kind.
+Route::get('/plans', [OperationPlanController::class, 'index'])->name('plans');
+Route::post('/plans', [OperationPlanController::class, 'store'])->name('plans.store');
+Route::patch('/plans/{plan}', [OperationPlanController::class, 'update'])->name('plans.update');
+Route::post('/plans/{plan}/duplicate', [OperationPlanController::class, 'duplicate'])->name('plans.duplicate');
+Route::delete('/plans/{plan}', [OperationPlanController::class, 'destroy'])->name('plans.destroy');
+
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies
 // are saved rows.
 Route::get('/retirement/{tab?}', [RetirementController::class, 'index'])->whereIn('tab', ['conversions', 'social-security', 'withdrawals'])->name('retirement');

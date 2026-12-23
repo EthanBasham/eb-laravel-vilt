@@ -23,6 +23,7 @@ dataset('pages', [
     'projector' => ['finance.projectors', 'PortfolioProjector'],
     'real estate' => ['finance.real-estate', 'RealEstateStrategizer'],
     'retirement' => ['finance.retirement', 'Retirement'],
+    'operation plans' => ['finance.plans', 'OperationPlans'],
     'calculators' => ['finance.calculators', 'Calculators'],
     'settings' => ['finance.settings', 'Settings'],
 ]);

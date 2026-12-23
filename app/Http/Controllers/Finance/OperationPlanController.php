@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Http\Controllers\Finance;
+
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Finance\SaveOperationPlanRequest;
+use App\Models\Finance\OperationPlan;
+use App\Services\Finance\OperationPlanBoard;
+use Inertia\Inertia;
+use Inertia\Response;
+
+/**
+ * Operation Plans: ordinary CRUD, and the page that sets them side by side.
+ */
+class OperationPlanController extends Controller
+{
+    public function index(Request $request, OperationPlanBoard $board): Response
+    {
+        return Inertia::render('OperationPlans', $board->for($request->user()));
+    }
+
+    public function store(SaveOperationPlanRequest $request): RedirectResponse
+    {
+        $plan = OperationPlan::query()->create([...$request->validated(), 'user_id' => $request->user()->id]);
+
+        return back(fallback: route('finance.plans'))->with('success', "{$plan->name} added.");
+    }
+
+    public function update(SaveOperationPlanRequest $request, OperationPlan $plan): RedirectResponse
+    {
+        abort_unless($plan->isOwnedBy($request->user()), 404);
+
+        $plan->update($request->validated());
+
+        return back(fallback: route('finance.plans'))->with('success', "{$plan->name} updated.");
+    }
+
+    public function duplicate(Request $request, OperationPlan $plan): RedirectResponse
+    {
+        abort_unless($plan->isOwnedBy($request->user()), 404);
+
+        if (! OperationPlan::hasRoomFor($request->user())) {
+            return back(fallback: route('finance.plans'))->with('error', 'You have as many plans as can be compared. Remove one first.');
+        }
+
+        $copy = $plan->duplicate();
+
+        return back(fallback: route('finance.plans'))->with('success', "{$copy->name} made from {$plan->name}.");
+    }
+
+    public function destroy(Request $request, OperationPlan $plan): RedirectResponse
+    {
+        abort_unless($plan->isOwnedBy($request->user()), 404);
+
+        $plan->delete();
+
+        return back(fallback: route('finance.plans'))->with('success', "{$plan->name} removed. Its strategies are kept.");
+    }
+}

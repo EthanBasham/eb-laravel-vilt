@@ -1,0 +1,226 @@
+<script setup>
+import { Link, router } from '@inertiajs/vue3';
+import { IconCopy, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { computed } from 'vue';
+import Card from '../Components/Card.vue';
+import EmptyState from '../Components/EmptyState.vue';
+import FinShell from '../Components/FinShell.vue';
+import LineChart from '../Components/LineChart.vue';
+import OperationPlanForm from '../Components/OperationPlanForm.vue';
+import StrategyPicker from '../Components/StrategyPicker.vue';
+import { age, useStrategyBoard } from '../composables/useStrategyBoard';
+import { chartColors, colorOf, money, moneyBrief } from '../lib/format';
+
+/**
+ * Operation Plans: whole plans, each an outlook, a retirement age and a
+ * strategy of each kind run against the same money, set side by side.
+ *
+ * Nothing here calculates. Each plan arrives with its years and its summary
+ * already worked out (OperationPlanBoard), in today's dollars.
+ */
+const props = defineProps({
+    profile: Object,
+    has_traditional: Boolean,
+    // { count, yearly }: expenses that never rise, whatever prices do.
+    flat_expenses: Object,
+    max: Number,
+    outlooks: Array,
+    social_security_strategies: Array,
+    withdrawal_strategies: Array,
+    conversion_strategies: Array,
+    plans: Array,
+});
+
+const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
+
+const isFull = computed(() => props.plans.length >= props.max);
+
+const duplicate = (plan) => router.post(`/finance/plans/${plan.id}/duplicate`, {}, { preserveScroll: true });
+
+const remove = (plan) => {
+    if (window.confirm(`Remove ${plan.name}? Its strategies are kept.`)) {
+        router.delete(`/finance/plans/${plan.id}`, { preserveScroll: true });
+    }
+};
+
+const nameIn = (list, id) => list.find((item) => item.id === id)?.name;
+
+// What a plan is made of, a line to a setting; what is as entered goes unsaid.
+const madeOf = (plan) => [
+    nameIn(props.outlooks, plan.outlook_id) ?? 'As entered',
+    `Retires at ${plan.assumptions.retirement_age}`,
+    nameIn(props.social_security_strategies, plan.social_security_strategy_id),
+    nameIn(props.withdrawal_strategies, plan.withdrawal_strategy_id),
+    nameIn(props.conversion_strategies, plan.conversion_strategy_id),
+].filter(Boolean);
+
+/*
+ * The comparison, a row to a figure. `best` names which end of the row is the
+ * one to want, and marks whichever plans reach it. Tax has none: a plan that
+ * earns more pays more of it.
+ */
+const figures = [
+    { key: 'yearly_spending', label: 'To spend, an average retired year', best: 'high', retiredOnly: true },
+    { key: 'leanest_year', label: 'To spend, the leanest retired year', best: 'high' },
+    { key: 'tax_and_irmaa', label: 'Tax and Medicare surcharges, lifetime' },
+    { key: 'net_worth_at_retirement', label: 'Net worth at retirement' },
+    { key: 'net_worth_at_end', label: 'Net worth at the end', best: 'high' },
+    { key: 'heirs_keep', label: 'What heirs keep', best: 'high', strong: true },
+];
+
+// Whether every plan retires at the same age. If not, their average retired
+// years are of different years, and the dearer is not the better.
+const isSameRetirement = computed(() => new Set(props.plans.map((plan) => plan.assumptions.retirement_age)).size === 1);
+
+const bestOf = (figure) => {
+    if (!figure.best || props.plans.length < 2) return null;
+    if (figure.retiredOnly && !isSameRetirement.value) return null;
+
+    return Math.max(...props.plans.map((plan) => plan.summary[figure.key] ?? -Infinity));
+};
+
+const columnOf = (key) => selected.value.rows.map((row) => ({ x: row.age, y: row[key] }));
+
+const parts = computed(() => (selected.value ? [
+    { label: 'Net worth', color: chartColors[0], points: columnOf('net_worth') },
+    { label: 'Accounts and cash', color: chartColors[1], points: columnOf('money') },
+    { label: 'Property and other assets', color: chartColors[2], dashed: true, points: columnOf('property') },
+    { label: 'Debts', color: chartColors[3], dashed: true, points: columnOf('debts') },
+] : []));
+
+const converts = computed(() => selected.value?.rows.some((row) => row.conversion > 0));
+</script>
+
+<template>
+    <FinShell title="Operation Plans" subtitle="Whole plans side by side: an outlook, when you retire, and a strategy of each kind, all run on the same money.">
+        <template #actions>
+            <button type="button" class="fin-btn fin-btn-primary" :disabled="isFull" :title="isFull ? `${max} plans is as many as can be compared` : undefined" @click="build"><IconPlus :size="16" /> Plan</button>
+        </template>
+
+        <div class="flex flex-col gap-5">
+            <p v-if="!profile.has_birth_date" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
+                Your profile has no birth date, so every plan assumes you are 40. Set it in Profile &amp; settings for ages that mean something.
+            </p>
+
+            <p v-if="flat_expenses.count && plans.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
+                As entered, {{ flat_expenses.count === 1 ? 'one expense never rises' : `${flat_expenses.count} expenses never rise` }} ({{ money(flat_expenses.yearly) }} a year), so {{ flat_expenses.count === 1 ? 'it shrinks' : 'they shrink' }} against prices and plans look better than they should.
+                Set {{ flat_expenses.count === 1 ? 'it' : 'any that will rise' }} to follow inflation on <Link href="/finance/cashflow" class="underline">Income &amp; expenses</Link>.
+            </p>
+
+            <EmptyState v-if="!plans.length" title="No plans yet" body="Start with your plan as it stands, then copy it and change one thing: retire earlier, claim later, or run it on a gloomier outlook.">
+                <button type="button" class="fin-btn fin-btn-primary" @click="build"><IconPlus :size="16" /> Build a plan</button>
+            </EmptyState>
+
+            <template v-else>
+                <Card title="Side by side" subtitle="In today's dollars. A green figure is the best in its row." flush>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead>
+                                <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left align-top text-xs text-fin-grey-500">
+                                    <th class="sticky left-0 bg-fin-cream-50 px-5 py-2.5 font-medium">&nbsp;</th>
+                                    <th v-for="(plan, index) in plans" :key="plan.id" class="min-w-44 px-3 py-2.5 text-right font-normal">
+                                        <span class="flex items-center justify-end gap-1.5 text-sm font-semibold text-fin-black">
+                                            <span class="h-2.5 w-2.5 shrink-0 rounded-full" :style="{ backgroundColor: colorOf(index) }" aria-hidden="true" />
+                                            {{ plan.name }}
+                                        </span>
+                                        <span v-for="line in madeOf(plan)" :key="line" class="mt-0.5 block">{{ line }}</span>
+                                        <span class="mt-1 flex justify-end">
+                                            <button type="button" class="fin-icon-btn" :aria-label="`Edit ${plan.name}`" @click="edit(plan)"><IconPencil :size="15" /></button>
+                                            <button type="button" class="fin-icon-btn" :aria-label="`Copy ${plan.name}`" :disabled="isFull" @click="duplicate(plan)"><IconCopy :size="15" /></button>
+                                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${plan.name}`" @click="remove(plan)"><IconTrash :size="15" /></button>
+                                        </span>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr class="border-b border-fin-grey-100 bg-fin-cream-50/60">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-semibold text-fin-black">Money lasts</th>
+                                    <td v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right font-semibold" :class="plan.summary.short_at_age ? 'text-fin-red-600' : 'text-fin-green-600'">
+                                        {{ plan.summary.short_at_age ? `Runs out at ${plan.summary.short_at_age}` : `To ${profile.life_expectancy}` }}
+                                    </td>
+                                </tr>
+                                <tr v-for="figure in figures" :key="figure.key" class="border-b border-fin-grey-100 last:border-b-0" :class="{ 'bg-fin-cream-50/60': figure.strong }">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left" :class="figure.strong ? 'font-semibold text-fin-black' : 'font-medium text-fin-charcoal'">{{ figure.label }}</th>
+                                    <td
+                                        v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right"
+                                        :class="[figure.strong ? 'font-semibold' : '', plan.summary[figure.key] !== null && plan.summary[figure.key] === bestOf(figure) ? 'text-fin-green-600' : 'text-fin-black']"
+                                        :title="plan.summary[figure.key] === null ? undefined : money(plan.summary[figure.key])"
+                                    >
+                                        {{ plan.summary[figure.key] === null ? '—' : moneyBrief(plan.summary[figure.key]) }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
+
+                <div class="grid gap-5 xl:grid-cols-2">
+                    <Card title="Net worth" subtitle="Everything owned less everything owed, year by year.">
+                        <LineChart :series="lines('net_worth')" :height="240" :format-x="age" :x-ticks="6" />
+                    </Card>
+                    <Card title="Money you could spend" subtitle="Every account and your cash, without your home or other property.">
+                        <LineChart :series="lines('money')" :height="240" :format-x="age" :x-ticks="6" />
+                    </Card>
+                </div>
+
+                <Card v-if="selected" title="A closer look" subtitle="One plan, year by year.">
+                    <template v-if="plans.length > 1" #actions>
+                        <StrategyPicker v-model="selectedId" :strategies="plans" :color-of="colorOf" />
+                    </template>
+
+                    <div class="flex flex-col gap-7">
+                        <LineChart :series="parts" :height="230" :format-x="age" :x-ticks="8" />
+
+                        <div class="max-h-[26rem] overflow-auto rounded-xl border border-fin-grey-200">
+                            <table class="w-full text-sm">
+                                <thead class="sticky top-0">
+                                    <tr class="bg-fin-cream-50 text-left text-xs text-fin-grey-500">
+                                        <th class="px-4 py-2.5 font-medium">Age</th>
+                                        <th class="px-3 py-2.5 text-right font-medium" title="Before tax">Income</th>
+                                        <th class="px-3 py-2.5 text-right font-medium" title="From every account and your cash, required withdrawals included">Withdrawn</th>
+                                        <th v-if="converts" class="px-3 py-2.5 text-right font-medium">Converted</th>
+                                        <th class="px-3 py-2.5 text-right font-medium" title="With any Medicare surcharge">Tax</th>
+                                        <th class="px-3 py-2.5 text-right font-medium">Spent</th>
+                                        <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
+                                        <th class="px-3 py-2.5 text-right font-medium">Cash</th>
+                                        <th class="px-3 py-2.5 text-right font-medium">Property</th>
+                                        <th class="px-3 py-2.5 text-right font-medium">Debts</th>
+                                        <th class="px-4 py-2.5 text-right font-medium">Net worth</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="row in selected.rows" :key="row.age" class="border-t border-fin-grey-100" :class="{ 'bg-fin-cream-50/40': !row.is_retired }">
+                                        <td class="whitespace-nowrap px-4 py-2 font-medium text-fin-black">{{ row.age }} <span class="font-normal text-fin-grey-500">· {{ row.year }}<template v-if="!row.is_retired"> · working</template></span></td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.income) }}</td>
+                                        <td class="px-3 py-2 text-right" :class="row.withdrawn ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.withdrawn ? money(row.withdrawn) : '—' }}</td>
+                                        <td v-if="converts" class="px-3 py-2 text-right" :class="row.conversion ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.conversion ? money(row.conversion) : '—' }}</td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.tax + row.irmaa) }}</td>
+                                        <td class="px-3 py-2 text-right font-medium text-fin-black">
+                                            {{ money(row.spent) }}
+                                            <span v-if="row.unmet" class="block text-[11px] text-fin-red-600">{{ money(row.unmet) }} short</span>
+                                        </td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
+                                        <td class="px-3 py-2 text-right" :class="row.debts ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.debts ? money(row.debts) : '—' }}</td>
+                                        <td class="px-4 py-2 text-right font-medium text-fin-black">{{ money(row.net_worth) }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </Card>
+
+                <p class="text-xs leading-relaxed text-fin-grey-500">
+                    Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
+                    Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
+                </p>
+            </template>
+        </div>
+
+        <OperationPlanForm
+            :open="form.open" :plan="form.strategy" :profile="profile" :outlooks="outlooks" :social-security-strategies="social_security_strategies"
+            :withdrawal-strategies="withdrawal_strategies" :conversion-strategies="conversion_strategies" :has-traditional="has_traditional" @close="form.open = false"
+        />
+    </FinShell>
+</template>

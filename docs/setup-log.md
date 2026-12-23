@@ -6631,3 +6631,16 @@ spending rules moved in; both boards are now views of `run()` with the other's s
   room is left; under a set spending rule the conversion's tax is found on top of the set amount.
 - Compared over 2,976 runs before and after: the Roth tab is identical; 29 withdrawal runs moved, by at most $11 on any figure, all
   from the solver's 50-cent tolerance (against an exact solution, old and new both end within $4).
+
+## 2026-12-23 — Finance: Operation Plans, the first plans (phase 1, steps 2 and 3)
+
+- **`fin_operation_plans`**, `OperationPlan`, `OperationPlanBoard`, `/finance/plans`. A plan is an outlook, a retirement age and
+  up to one strategy each for Social Security, withdrawals and (only if there is traditional money) Roth conversions; null is as
+  entered. Every plan kept is run on each page load, so `finance.operation_plans.max` (6) caps how many are kept. Three took 0.9 s.
+- **Reserve:** the engine takes `$world['reserve']` (checking and cash); each year tops it up with prices and it is spent last.
+  Only plans pass one, so the tabs' figures are unchanged (0 of 2,976 runs).
+- **Net worth** adds property less debts. It isn't FleetLedger's: the ledger moves routed money between accounts by its own
+  rules, which would count the engine's money twice. Loans use `Holding::balancesByYear()`, the same walk as the payments in expenses.
+  A card with no payment set stays at today's balance, since what is charged to it is already an expense.
+- Outlooks and strategies carry `plans`, the names of the plans using them, for the removal warning (`plansWarning()`).
+- The page says how many expenses never rise: at 0% growth they shrink against prices and flatter every plan.
