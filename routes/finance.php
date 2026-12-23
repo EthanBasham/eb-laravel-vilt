@@ -40,6 +40,7 @@ use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RealEstateStrategyController;
 use App\Http\Controllers\Finance\ReconcileController;
 use App\Http\Controllers\Finance\RetirementController;
+use App\Http\Controllers\Finance\ScenarioController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
 use App\Http\Controllers\Finance\SocialSecurityProjectorController;
@@ -195,6 +196,12 @@ Route::post('/plans', [OperationPlanController::class, 'store'])->name('plans.st
 Route::patch('/plans/{plan}', [OperationPlanController::class, 'update'])->name('plans.update');
 Route::post('/plans/{plan}/duplicate', [OperationPlanController::class, 'duplicate'])->name('plans.duplicate');
 Route::delete('/plans/{plan}', [OperationPlanController::class, 'destroy'])->name('plans.destroy');
+// Scenarios, listed on the plans' page and switched on for a plan each.
+Route::put('/plans/{plan}/scenarios/{scenario}', [ScenarioController::class, 'attach'])->name('plans.scenarios.attach');
+Route::delete('/plans/{plan}/scenarios/{scenario}', [ScenarioController::class, 'detach'])->name('plans.scenarios.detach');
+Route::post('/scenarios', [ScenarioController::class, 'store'])->name('scenarios.store');
+Route::patch('/scenarios/{scenario}', [ScenarioController::class, 'update'])->name('scenarios.update');
+Route::delete('/scenarios/{scenario}', [ScenarioController::class, 'destroy'])->name('scenarios.destroy');
 
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies
 // are saved rows.

@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\DB;
 use App\Models\User;
 use Database\Factories\Finance\OperationPlanFactory;
 
@@ -19,6 +21,8 @@ use Database\Factories\Finance\OperationPlanFactory;
  * may be left out, which is as entered — and, for Roth conversions, none.
  * The plan's outlook, age and claim replace any set on its withdrawal
  * strategy. Removing a strategy leaves its plans as entered.
+ *
+ * Scenarios are switched on for a plan one by one: a new one has none.
  *
  * It holds settings only; the figures are worked out by OperationPlanBoard.
  *
@@ -69,13 +73,16 @@ class OperationPlan extends OwnedModel
             ->all();
     }
 
-    /** A saved copy, to try a variation on. */
+    /** A saved copy, its scenarios switched on too, to try a variation on. */
     public function duplicate(): static
     {
-        $copy = $this->replicate()->fill(['name' => static::copyName($this->name)]);
-        $copy->save();
+        return DB::transaction(function (): static {
+            $copy = $this->replicate()->fill(['name' => static::copyName($this->name)]);
+            $copy->save();
+            $copy->scenarios()->attach($this->scenarios()->allRelatedIds());
 
-        return $copy;
+            return $copy;
+        });
     }
 
     /** The settings as saved, nulls and all: what the edit form is filled from. */
@@ -112,6 +119,12 @@ class OperationPlan extends OwnedModel
     public function outlook(): BelongsTo
     {
         return $this->belongsTo(Outlook::class);
+    }
+
+    /** @return BelongsToMany<Scenario, $this> */
+    public function scenarios(): BelongsToMany
+    {
+        return $this->belongsToMany(Scenario::class, 'fin_operation_plan_scenario')->inDefaultOrder();
     }
 
     /** @return BelongsTo<SocialSecurityStrategy, $this> */

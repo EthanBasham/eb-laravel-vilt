@@ -7,9 +7,10 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
+import ScenarioGrid from '../Components/ScenarioGrid.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import { age, useStrategyBoard } from '../composables/useStrategyBoard';
-import { chartColors, colorOf, money, moneyBrief } from '../lib/format';
+import { chartColors, colorOf, money, moneyBrief, moneyBriefSigned, moneySigned } from '../lib/format';
 
 /**
  * Operation Plans: whole plans, each an outlook, a retirement age and a
@@ -28,7 +29,15 @@ const props = defineProps({
     social_security_strategies: Array,
     withdrawal_strategies: Array,
     conversion_strategies: Array,
+    // Each with its rows and summary, and `without`: its summary with none of
+    // its scenarios, or null if it has none that count.
     plans: Array,
+    scenarios: Array,
+    scenario_kinds: Object,
+    max_scenarios: Number,
+    // { id, name }: the expenses a scenario can end, and the pay it can stop.
+    expenses: Array,
+    pay: Array,
 });
 
 const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
@@ -88,6 +97,18 @@ const parts = computed(() => (selected.value ? [
     { label: 'Debts', color: chartColors[3], dashed: true, points: columnOf('debts') },
 ] : []));
 
+// What a plan's scenarios change by its end, or null with none switched on.
+const scenarioEffect = (plan) => (plan.without ? plan.summary.net_worth_at_end - plan.without.net_worth_at_end : null);
+const hasScenarios = computed(() => props.plans.some((plan) => plan.without));
+
+const lasts = ({ short_at_age: short, recovers }) => {
+    if (!short) return `To ${props.profile.life_expectancy}`;
+
+    return recovers ? `Short at ${short}, then recovers` : `Runs out at ${short}`;
+};
+
+const costsMore = computed(() => selected.value?.rows.some((row) => row.scenarios));
+
 const converts = computed(() => selected.value?.rows.some((row) => row.conversion > 0));
 </script>
 
@@ -136,7 +157,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                 <tr class="border-b border-fin-grey-100 bg-fin-cream-50/60">
                                     <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-semibold text-fin-black">Money lasts</th>
                                     <td v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right font-semibold" :class="plan.summary.short_at_age ? 'text-fin-red-600' : 'text-fin-green-600'">
-                                        {{ plan.summary.short_at_age ? `Runs out at ${plan.summary.short_at_age}` : `To ${profile.life_expectancy}` }}
+                                        {{ lasts(plan.summary) }}
+                                        <span v-if="plan.without && lasts(plan.without) !== lasts(plan.summary)" class="block text-xs font-normal text-fin-grey-500">{{ lasts(plan.without) }} without scenarios</span>
                                     </td>
                                 </tr>
                                 <tr v-for="figure in figures" :key="figure.key" class="border-b border-fin-grey-100 last:border-b-0" :class="{ 'bg-fin-cream-50/60': figure.strong }">
@@ -149,10 +171,18 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         {{ plan.summary[figure.key] === null ? '—' : moneyBrief(plan.summary[figure.key]) }}
                                     </td>
                                 </tr>
+                                <tr v-if="hasScenarios" class="border-t border-fin-grey-100">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal">What its scenarios change, at the end</th>
+                                    <td v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right text-fin-black" :title="scenarioEffect(plan) === null ? undefined : moneySigned(scenarioEffect(plan))">
+                                        {{ scenarioEffect(plan) === null ? '—' : moneyBriefSigned(scenarioEffect(plan)) }}
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
                 </Card>
+
+                <ScenarioGrid :scenarios="scenarios" :plans="plans" :kinds="scenario_kinds" :max="max_scenarios" :expenses="expenses" :pay="pay" />
 
                 <div class="grid gap-5 xl:grid-cols-2">
                     <Card title="Net worth" subtitle="Everything owned less everything owed, year by year.">
@@ -181,6 +211,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <th v-if="converts" class="px-3 py-2.5 text-right font-medium">Converted</th>
                                         <th class="px-3 py-2.5 text-right font-medium" title="With any Medicare surcharge">Tax</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Spent</th>
+                                        <th v-if="costsMore" class="px-3 py-2.5 text-right font-medium" title="What its scenarios cost, less what they save">Scenarios</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Cash</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Property</th>
@@ -199,6 +230,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             {{ money(row.spent) }}
                                             <span v-if="row.unmet" class="block text-[11px] text-fin-red-600">{{ money(row.unmet) }} short</span>
                                         </td>
+                                        <td v-if="costsMore" class="px-3 py-2 text-right" :class="row.scenarios ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.scenarios ? money(row.scenarios) : '—' }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
@@ -214,6 +246,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                 <p class="text-xs leading-relaxed text-fin-grey-500">
                     Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
+                    <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending. Roth money drawn early for one is taken as free of tax and penalty, which its growth may not be.</template>
                 </p>
             </template>
         </div>

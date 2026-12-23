@@ -9,6 +9,7 @@ use App\Models\Finance\Holding;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookHolding;
+use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
@@ -31,6 +32,11 @@ use App\Models\User;
  *    set stays at today's balance, its spending being in the expenses.
  *    A balance an outlook pins on one of these holds.
  *
+ * Scenarios switched on for a plan change its years (ScenarioEvents). What
+ * they cost is kept out of what a year is said to have spent, so that plans
+ * with and without them are compared on the same standard of living, and the
+ * plan is run without them too, to say what they change.
+ *
  * What heirs keep takes the income tax on inherited traditional money off,
  * and nothing for unsold gains, whose basis steps up.
  */
@@ -40,6 +46,7 @@ class OperationPlanBoard
         private Fleet $fleet,
         private OutlookBoard $outlooks,
         private RetirementEngine $engine,
+        private ScenarioEvents $scenarios,
         private SocialSecurityFlows $socialSecurity,
     ) {}
 
@@ -51,7 +58,7 @@ class OperationPlanBoard
         $world = $this->engine->world($user);
         $profile = $world['profile'];
         $plans = OperationPlan::query()->onlyOwnedBy($user)->inDefaultOrder()
-            ->with(['outlook.outlookFlows', 'outlook.outlookHoldings', 'socialSecurityStrategy', 'withdrawalStrategy', 'conversionStrategy'])
+            ->with(['outlook.outlookFlows', 'outlook.outlookHoldings', 'socialSecurityStrategy', 'withdrawalStrategy', 'conversionStrategy', 'scenarios.replacesFlow', 'scenarios.lostFlow'])
             ->get();
 
         return [
@@ -74,6 +81,7 @@ class OperationPlanBoard
             'conversion_strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
                 ->map(fn (ConversionStrategy $strategy): array => ['id' => $strategy->id, 'name' => $strategy->label])->values(),
             'plans' => $this->runs($user, $plans),
+            ...$this->scenarioChoices($user, $plans),
         ];
     }
 
@@ -109,20 +117,87 @@ class OperationPlanBoard
             $holdings = $this->fleet->holdings($user, $profile);
             $claim = $plan->socialSecurityStrategy;
 
-            $years = $this->outlooks->yearly(
-                $this->outlooks->plan($claim === null ? $flows : $this->socialSecurity->claimedUnder($flows, $claim, $profile), $holdings, $plan->outlook, $profile),
-                socialSecurityWhole: true,
-            );
+            $projected = $this->outlooks->plan($claim === null ? $flows : $this->socialSecurity->claimedUnder($flows, $claim, $profile), $holdings, $plan->outlook, $profile);
 
             $leaves = $this->fleet->leaves($holdings);
             $isReserve = fn (Holding $holding): bool => $holding->is_asset && ! $holding->is_investable && config("finance.holding_types.{$holding->type}.group") === 'Cash';
             $world['reserve'] = (float) $leaves->filter($isReserve)->sum->value;
 
-            $run = $this->engine->run($world, $years, $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
+            $run = fn (Collection $rows, ?array $events = null): array => $this->engine->run($world, $this->years($rows, $events), $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
             $besides = $leaves->reject(fn (Holding $holding): bool => $isReserve($holding) || $holding->is_investable);
 
-            return [...$plan->props, ...$this->withNetWorth($run, $world, $besides, $plan->outlook)];
+            $without = $this->withNetWorth($run($projected), $world, $besides, $plan->outlook);
+            $scenarioIds = $plan->scenarios->modelKeys();
+
+            if ($plan->scenarios->every->is_past) {
+                return [...$plan->props, 'scenario_ids' => $scenarioIds, 'without' => null, ...$without];
+            }
+
+            $events = $this->scenarios->apply($projected, $plan->scenarios, $profile);
+
+            return [
+                ...$plan->props,
+                'scenario_ids' => $scenarioIds,
+                'without' => $without['summary'],
+                ...$this->withNetWorth($run($events['rows'], $events), $world, $besides, $plan->outlook, $events),
+            ];
         })->values();
+    }
+
+    /**
+     * The projection's years, with what the engine has to be told of the
+     * scenarios beyond the rows they add.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  array<string, mixed>|null  $events  From ScenarioEvents::apply().
+     * @return array<int, array<string, mixed>>
+     */
+    private function years(Collection $rows, ?array $events): array
+    {
+        $years = $this->outlooks->yearly($rows, socialSecurityWhole: true);
+
+        if ($events === null) {
+            return $years;
+        }
+
+        foreach ($years as $year => $figures) {
+            $years[$year] = [
+                ...$figures,
+                'scenario_costs' => $events['costs'][$year] ?? 0.0,
+                'windfall' => $events['windfalls'][$year] ?? [],
+                'contribution_share' => $events['contribution_shares'][$year] ?? 1.0,
+            ];
+        }
+
+        return $years;
+    }
+
+    /**
+     * The scenarios, the plans each is on, and what the form to add one
+     * offers: the kinds, the expenses one can put an end to and the pay it
+     * can stop.
+     *
+     * @param  Collection<int, OperationPlan>  $plans
+     * @return array<string, mixed>
+     */
+    private function scenarioChoices(User $user, Collection $plans): array
+    {
+        $leaves = $this->fleet->flowLeaves($this->fleet->flows($user));
+        $hidden = $this->fleet->hiddenTermIds($leaves);
+        $recurring = $leaves->reject(fn (Flow $flow): bool => $flow->frequency === 'once' || $flow->is_past || $flow->is_escrow || $hidden->contains($flow->id));
+        $choice = fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->full_name];
+
+        return [
+            'scenarios' => Scenario::query()->onlyOwnedBy($user)->inDefaultOrder()->with(['lostFlow', 'replacesFlow'])->get()->map(fn (Scenario $scenario): array => [
+                ...$scenario->props,
+                // The Operation Plans it is on, for a removal to name.
+                'plans' => $plans->filter(fn (OperationPlan $plan): bool => $plan->scenarios->contains($scenario))->pluck('name')->values()->all(),
+            ])->values(),
+            'scenario_kinds' => config('finance.scenario_kinds'),
+            'max_scenarios' => (int) config('finance.scenarios.max'),
+            'expenses' => $recurring->reject->is_income->map($choice)->sortBy('name')->values(),
+            'pay' => $recurring->filter(fn (Flow $flow): bool => $flow->is_income && $flow->is_earned)->map($choice)->sortBy('name')->values(),
+        ];
     }
 
     /**
@@ -132,9 +207,10 @@ class OperationPlanBoard
      * @param  array{assumptions: array<string, mixed>, rows: list<array<string, mixed>>, summary: array<string, mixed>}  $run
      * @param  array<string, mixed>  $world
      * @param  Collection<int, Holding>  $besides  Everything that is neither an account nor the reserve.
+     * @param  array<string, mixed>|null  $events  From ScenarioEvents::apply().
      * @return array{assumptions: array<string, mixed>, rows: list<array<string, mixed>>, summary: array<string, mixed>}
      */
-    private function withNetWorth(array $run, array $world, Collection $besides, ?Outlook $outlook): array
+    private function withNetWorth(array $run, array $world, Collection $besides, ?Outlook $outlook, ?array $events = null): array
     {
         $years = array_column($run['rows'], 'year');
         $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
@@ -146,6 +222,11 @@ class OperationPlanBoard
         $rows = [];
 
         foreach ($run['rows'] as $row) {
+            // A year's own flows are in its own prices.
+            $scenarios = round(($events['costs'][$row['year']] ?? 0.0) / $prices);
+            $owned = $property[$row['year']] + ($events['property'][$row['year']] ?? 0.0);
+            $debt = $owed[$row['year']] + ($events['debts'][$row['year']] ?? 0.0);
+
             // Balances are a year's end, so in the prices of the next.
             $prices *= $inflation;
             $spendable = $row['total_balance'] + $row['reserve'];
@@ -156,7 +237,9 @@ class OperationPlanBoard
                 'is_retired' => $row['is_retired'],
                 'income' => $row['income'],
                 'expenses' => $row['expenses'],
-                'spent' => $row['spendable'],
+                // For living on: what the scenarios cost is beside it.
+                'spent' => max(0.0, $row['spendable'] - $scenarios),
+                'scenarios' => $scenarios,
                 'unmet' => $row['unmet'],
                 'withdrawn' => $row['withdrawn'] + $row['from_reserve'],
                 'conversion' => $row['conversion'],
@@ -168,9 +251,9 @@ class OperationPlanBoard
                 'cash' => $row['reserve'],
                 // What could be spent: every account and the cash.
                 'money' => $spendable,
-                'property' => round($property[$row['year']] / $prices),
-                'debts' => round($owed[$row['year']] / $prices),
-                'net_worth' => $spendable + round($property[$row['year']] / $prices) - round($owed[$row['year']] / $prices),
+                'property' => round($owned / $prices),
+                'debts' => round($debt / $prices),
+                'net_worth' => $spendable + round($owned / $prices) - round($debt / $prices),
             ];
         }
 
@@ -187,9 +270,11 @@ class OperationPlanBoard
             'rows' => $rows,
             'summary' => [
                 'short_at_age' => $run['summary']['short_at_age'],
+                // Short for a time, with money again by the end.
+                'recovers' => $run['summary']['short_at_age'] !== null && $last['unmet'] <= 1 && $last['money'] > 0,
                 // A retired year's, on average and at its leanest.
                 'yearly_spending' => $retired === [] ? null : round(array_sum(array_column($retired, 'spent')) / count($retired)),
-                'leanest_year' => $run['summary']['least_spendable'],
+                'leanest_year' => $retired === [] ? null : min(array_column($retired, 'spent')),
                 'tax_and_irmaa' => $run['summary']['tax_and_irmaa'],
                 // As work ends, or today for someone already retired.
                 'net_worth_at_retirement' => $working === []
