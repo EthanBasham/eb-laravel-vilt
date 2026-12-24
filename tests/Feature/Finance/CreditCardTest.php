@@ -351,6 +351,79 @@ it('lists only the recurring expenses still running on a card, and totals just t
         ->and($rewards)->monthly_spend->toBe(600.0)->monthly_cashback->toBe(12.0);
 });
 
+// The card's own fees
+
+it('saves a card\'s own fee as an expense charged to it that earns nothing, whatever rate is sent', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $dining = CardReward::factory()->on($card)->create();
+    $payload = expensePayload(['category' => 'other_expense', 'name' => 'Annual fee', 'amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 11, 'day' => 5], 'holding_id' => $card->id, 'card_id' => $card->id]);
+
+    $this->actingAs($user)->post(route('finance.flows.store'), $payload)->assertSessionHasNoErrors();
+    $fee = Flow::query()->sole();
+    expect($fee)->is_card_fee->toBeTrue()->cashback_percent->toBe(0.0);
+
+    $this->actingAs($user)->patch(route('finance.flows.update', $fee), [...$payload, 'card_reward_id' => $dining->id, 'cashback_rate' => 5])->assertSessionHasNoErrors();
+    expect($fee->fresh())->cashback_percent->toBe(0.0)->card_reward_id->toBeNull();
+
+    $this->actingAs($user)->post(route('finance.card-charges.store', $card), ['flow_id' => $fee->id])->assertSessionHasNoErrors();
+    expect($fee->fresh())->cashback_percent->toBe(0.0)->card_reward_id->toBeNull();
+});
+
+it('lists a card\'s fees apart from what is charged to it, and takes them off its cashback', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card, ['name' => 'Streaming']);
+    chargeTo($card, ['name' => 'Annual fee', 'amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 5], 'holding_id' => $card->id, 'cashback_rate' => 0]);
+    chargeTo($card, ['name' => 'Old fee', 'holding_id' => $card->id, 'cashback_rate' => 0, 'ends_on' => '2026-10-14']);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('card.rows', 1)
+            ->where('card.monthly_spend', 300)
+            ->where('card.effective_rate', 2)
+            ->where('card.annual_cashback', 72)
+            ->has('card.fees', 1)
+            ->where('card.fees.0.name', 'Annual fee')
+            ->where('card.fees.0.next_on', '2027-03-05')
+            ->where('card.annual_fees', 96)
+            ->where('card.net_annual_cashback', -24)
+            ->has('card.suggestions', 0));
+});
+
+it('says a fee whose first year is free is next charged when it starts', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card, ['amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 12, 'day' => 5], 'starts_on' => '2027-12-05', 'holding_id' => $card->id, 'cashback_rate' => 0]);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $card))
+        ->assertInertia(fn ($page) => $page->where('card.fees.0.next_on', '2027-12-05')->where('card.annual_fees', 0));
+});
+
+it('never suggests a card\'s fee for another card', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $other = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'cashback_rate' => 5]);
+    chargeTo($card, ['holding_id' => $card->id, 'cashback_rate' => 0]);
+
+    $this->actingAs($user)->get(route('finance.fleet.show', $other))->assertInertia(fn ($page) => $page->has('card.suggestions', 0));
+});
+
+it('counts a fee once on its statement, once out of checking, and once in the expenses', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $fee = chargeTo($card, ['amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 11, 'day' => 5], 'holding_id' => $card->id, 'cashback_rate' => 0]);
+    $fleet = app(Fleet::class);
+    $flows = $fleet->flows($user);
+
+    $statements = app(CardStatements::class)->upcoming($card, $fleet->flowLeaves($flows), Profile::for($user));
+    expect(collect($statements)->sum('charges'))->toEqualWithDelta(96, 0.001)
+        ->and($statements[1])->closes_on->toBe('2026-11-24')->charges->toBe(96.0)->cashback->toBe(0.0);
+
+    $rows = app(OutlookBoard::class)->rows($flows, collect(), Profile::for($user))->where('direction', 'expense');
+    expect($rows)->toHaveCount(1)->and($rows->first())->id->toBe($fee->id)->card_id->toBe($card->id)->account_id->toBeNull();
+
+    // The Nov 24 statement is due Dec 19.
+    $cash = $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 12]))->inertiaProps()['month_glance']['cash']['accounts'][0];
+    $balances = collect($cash['series'])->pluck('balance', 'date');
+    expect($balances['2026-12-18'] - $balances['2026-12-19'])->toEqualWithDelta(96, 0.001);
+});
+
 // Statements
 
 it('closes statements on the card\'s day and dues them on the next payment day, autopay paying the one in today\'s balance on its own due date', function () {

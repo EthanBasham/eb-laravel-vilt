@@ -3,6 +3,7 @@ import { Link, router } from '@inertiajs/vue3';
 import { IconAlertTriangle, IconCalendarDollar, IconPencil, IconPlus, IconSwitchHorizontal, IconTrash } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
+import CardFeeForm from './CardFeeForm.vue';
 import CardRewardForm from './CardRewardForm.vue';
 import NeedWantMark from './NeedWantMark.vue';
 import StatTile from './StatTile.vue';
@@ -10,7 +11,7 @@ import { asDate, money, moneyExact, percent } from '../lib/format';
 
 /**
  * A credit card's part of its page: what it pays back, what is charged to
- * it, its next statements and what autopay takes for them, and when to buy
+ * it, its own fees, its next statements and what autopay takes for them, and when to buy
  * and when to pay. Every figure is CardBoard's.
  */
 const props = defineProps({
@@ -27,6 +28,24 @@ const removeReward = (reward) => {
 
     if (window.confirm(`Remove ${reward.name}?${charged}`)) {
         router.delete(`/finance/card-rewards/${reward.id}`, { preserveScroll: true });
+    }
+};
+
+const feeForm = ref({ open: false, fee: null });
+
+// The short form holds a plain yearly or monthly amount. One set up as
+// anything else is edited on the full expense form.
+const editFee = (fee) => {
+    if (['annual', 'monthly'].includes(fee.frequency) && !fee.percent_of_id && !fee.is_itemized) {
+        feeForm.value = { open: true, fee };
+    } else {
+        emit('edit-flow', fee);
+    }
+};
+
+const removeFee = (fee) => {
+    if (window.confirm(`Remove ${fee.name}?`)) {
+        router.delete(`/finance/flows/${fee.id}`, { preserveScroll: true });
     }
 };
 
@@ -63,7 +82,11 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
 <template>
     <div class="flex flex-col gap-5">
         <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatTile accent label="Cashback a year" :value="money(card.annual_cashback)" :hint="`${moneyExact(card.monthly_cashback)} a month, ${rewardsGo}`" />
+            <StatTile
+                v-if="card.annual_fees > 0" accent label="Cashback a year, after fees" :value="money(card.net_annual_cashback)"
+                :hint="`${money(card.annual_cashback)} back, less ${money(card.annual_fees)} in fees`"
+            />
+            <StatTile v-else accent label="Cashback a year" :value="money(card.annual_cashback)" :hint="`${moneyExact(card.monthly_cashback)} a month, ${rewardsGo}`" />
             <StatTile label="Charged a month" :value="money(card.monthly_spend)" :hint="`${card.rows.length} ${card.rows.length === 1 ? 'expense' : 'expenses'} on this card`" />
             <StatTile label="Effective rate" :value="card.effective_rate === null ? '—' : percent(card.effective_rate)" :hint="`Base ${percent(holding.cashback_rate ?? 0)}, more in bonus categories`" />
             <StatTile
@@ -123,6 +146,30 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                             <p v-if="cap.is_over" class="mt-1 text-[11px] text-fin-grey-500">Past the cap, the rest earns the base rate.</p>
                         </div>
                     </div>
+                </Card>
+
+                <Card title="Fees" subtitle="What the card itself costs. Charged to it, and earning no cashback." flush>
+                    <template #actions>
+                        <button type="button" class="fin-btn fin-btn-quiet" @click="feeForm = { open: true, fee: null }"><IconPlus :size="16" /> Fee</button>
+                    </template>
+
+                    <p v-if="!card.fees.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Add an annual fee, or one for an authorized user.</p>
+                    <ul v-else>
+                        <li v-for="fee in card.fees" :key="fee.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
+                            <span class="min-w-0 flex-1">
+                                <span class="block font-medium text-fin-black">{{ fee.name }}</span>
+                                <span class="block text-xs text-fin-grey-500">
+                                    {{ fee.frequency_label }}<template v-if="fee.next_on"> · next {{ asDate(fee.next_on) }}</template>
+                                    <template v-if="fee.card_id !== holding.id"> · {{ fee.account_name || fee.card_name ? `paid from ${fee.account_name ?? fee.card_name}` : 'not charged to this card' }}</template>
+                                </span>
+                            </span>
+                            <span class="whitespace-nowrap font-medium text-fin-charcoal">{{ moneyExact(fee.amount) }}</span>
+                            <span class="whitespace-nowrap">
+                                <button type="button" class="fin-icon-btn" :aria-label="`Edit ${fee.name}`" @click="editFee(fee)"><IconPencil :size="16" /></button>
+                                <button type="button" class="fin-icon-btn" :aria-label="`Remove ${fee.name}`" @click="removeFee(fee)"><IconTrash :size="16" /></button>
+                            </span>
+                        </li>
+                    </ul>
                 </Card>
 
                 <Card v-if="card.suggestions.length" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
@@ -291,5 +338,6 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
         </div>
 
         <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" />
+        <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" @close="feeForm.open = false" />
     </div>
 </template>

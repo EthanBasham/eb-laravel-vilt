@@ -78,6 +78,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read ?int $armada_key
  * @property-read ?int $routed_account_id
  * @property-read ?int $charged_card_id
+ * @property-read bool $is_card_fee
  * @property-read ?Holding $charged_card
  * @property-read float $cashback_percent
  * @property-read ?string $cashback_source
@@ -668,14 +669,16 @@ class Flow extends OwnedModel
     /**
      * Charges this expense to a credit card instead of whatever paid it, at
      * one of the card's bonus categories or else its base rate. An item
-     * already on the card through the outer flow goes on following it.
+     * already on the card through the outer flow goes on following it. The
+     * card's own fee earns nothing on it, whatever is asked for.
      */
     public function chargeTo(Holding $card, ?CardReward $reward): void
     {
         $this->update([
             ...($this->charged_card_id === $card->id ? [] : ['card_id' => $card->id, 'account_id' => null]),
-            'card_reward_id' => $reward?->id,
-            'cashback_rate' => null,
+            ...($this->holding_id === $card->id
+                ? ['card_reward_id' => null, 'cashback_rate' => 0]
+                : ['card_reward_id' => $reward?->id, 'cashback_rate' => null]),
         ]);
     }
 
@@ -1350,6 +1353,16 @@ class Flow extends OwnedModel
 
             return $this->card_id ?? ($this->account_id === null ? $this->parent?->card_id : null);
         });
+    }
+
+    /**
+     * Whether it is a credit card's own fee, such as its annual fee: an
+     * expense that belongs to the card (`holding_id`), and not only one
+     * charged to it.
+     */
+    protected function isCardFee(): Attribute
+    {
+        return Attribute::get(fn (): bool => $this->direction === 'expense' && $this->holding_id !== null && (bool) $this->holding?->has_rewards);
     }
 
     /** The card itself, read from whichever of the two names it. */

@@ -28,14 +28,15 @@ class CardRewards
     /**
      * Each card's charged expenses with what they earn, and the card's totals.
      * One-time charges and expenses that are over are neither listed nor
-     * counted, even one that ended earlier this month.
+     * counted, even one that ended earlier this month. Nor are the card's own
+     * fees, which earn nothing: CardBoard lists those.
      *
      * @param  Collection<int, Flow>  $leaves  Fleet::flowLeaves(): every flow carrying an amount of its own.
      * @return array{rows: list<array<string, mixed>>, monthly_spend: float, monthly_cashback: float, annual_spend: float, annual_cashback: float, effective_rate: float|null, caps: list<array<string, mixed>>}
      */
     public function forCard(Holding $card, Collection $leaves): array
     {
-        $charges = $this->chargesOn($card, $leaves)->reject(fn (Flow $flow): bool => $flow->frequency === 'once' || $flow->is_past);
+        $charges = $this->chargesOn($card, $leaves)->reject(fn (Flow $flow): bool => $flow->frequency === 'once' || $flow->is_past || $flow->holding_id === $card->id);
         $factors = $this->capFactors($card, $charges);
 
         $rows = $charges->map(function (Flow $flow) use ($card, $factors): array {
@@ -125,7 +126,8 @@ class CardRewards
      * would pay them something: the best a card offers for their expense
      * category (a bonus category tied to it, else the card's base rate)
      * against what they earn now. Caps are left out, so the gain is a
-     * ceiling. Largest yearly gain first.
+     * ceiling. A card's own fee earns nothing anywhere, so it is never one.
+     * Largest yearly gain first.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Collection<int, Holding>  $cards
@@ -138,7 +140,7 @@ class CardRewards
         }
 
         return $leaves
-            ->filter(fn (Flow $flow): bool => $flow->direction === 'expense' && ! $flow->is_escrow && ! $flow->is_compound && $flow->current_monthly_amount > 0)
+            ->filter(fn (Flow $flow): bool => $flow->direction === 'expense' && ! $flow->is_escrow && ! $flow->is_compound && ! $flow->is_card_fee && $flow->current_monthly_amount > 0)
             ->map(function (Flow $flow) use ($cards): ?array {
                 $best = $this->bestFor($flow, $cards);
                 $now = $flow->cashback_percent;

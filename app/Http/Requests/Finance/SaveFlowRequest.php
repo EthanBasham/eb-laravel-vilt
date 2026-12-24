@@ -392,7 +392,8 @@ class SaveFlowRequest extends FinanceRequest
      * The card an expense is charged to and how its cashback is chosen. A
      * rate of its own wins over a category; an income, or an expense on no
      * card, keeps neither. An item with no card of its own is on the outer
-     * flow's, unless it names an account to be paid from instead.
+     * flow's, unless it names an account to be paid from instead. A card's
+     * own fee, charged to the card it belongs to, earns nothing.
      *
      * @param  array<string, mixed>  $validated
      * @return array{card_id: int|null, card_reward_id: int|null, cashback_rate: float|null}
@@ -402,7 +403,9 @@ class SaveFlowRequest extends FinanceRequest
         $isExpense = $validated['direction'] === 'expense';
         $cardId = $isExpense ? ($validated['card_id'] ?? null) : null;
         $onACard = $cardId !== null || ($isExpense && isset($validated['parent_id']) && ! isset($validated['account_id']) && Flow::query()->whereKey($validated['parent_id'])->whereNotNull('card_id')->exists());
+        $isOwnFee = $cardId !== null && ! isset($validated['parent_id']) && (int) ($validated['holding_id'] ?? 0) === (int) $cardId;
         $rate = $onACard ? ($validated['cashback_rate'] ?? null) : null;
+        $rate = $isOwnFee ? 0.0 : $rate;
 
         return [
             'card_id' => $cardId,

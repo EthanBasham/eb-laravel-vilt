@@ -12,8 +12,8 @@ use App\Models\User;
 
 /**
  * A credit card's part of its holding page: its bonus categories, the
- * expenses charged to it and the cashback they earn, its next statements
- * and what autopay takes for them, and when to buy and when to pay.
+ * expenses charged to it and the cashback they earn, its own fees, its next
+ * statements and what autopay takes for them, and when to buy and when to pay.
  *
  * Also the rewards summary on Income & expenses: every card's spend and
  * cashback a month, and expenses that would earn more elsewhere.
@@ -32,7 +32,8 @@ class CardBoard
     public function for(User $user, Holding $card): array
     {
         $profile = Profile::for($user);
-        $leaves = $this->fleet->flowLeaves($this->fleet->flows($user));
+        $flows = $this->fleet->flows($user);
+        $leaves = $this->fleet->flowLeaves($flows);
         $cards = $this->cards($user);
         $card->load(['cardRewards', 'rewardsAccount', 'paymentAccount']);
 
@@ -40,6 +41,8 @@ class CardBoard
         $statements = $this->statements->upcoming($card, $leaves, $profile);
         $chargedIds = collect($rewards['rows'])->pluck('id');
         $payments = $this->paymentsByFlow($user);
+        $fees = $flows->filter(fn (Flow $flow): bool => $flow->is_card_fee && $flow->holding_id === $card->id && ! $flow->is_past)->values();
+        $monthlyFees = (float) $fees->sum->current_monthly_amount;
 
         return [
             'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => [
@@ -47,6 +50,10 @@ class CardBoard
                 'charges_count' => collect($rewards['rows'])->where('card_reward_id', $reward->id)->count(),
             ])->values()->all(),
             ...$rewards,
+            // What the card itself costs, and what its cashback leaves after it.
+            'fees' => $fees->map(fn (Flow $fee): array => [...$fee->props, 'next_on' => $this->nextLandingOf($fee, $profile)])->all(),
+            'annual_fees' => round($monthlyFees * 12, 2),
+            'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12, 2),
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
             // Expenses that would earn more here than where they are now, or
@@ -63,7 +70,7 @@ class CardBoard
                 ->sortByDesc(fn (array $suggestion): bool => ! $suggestion['is_on_card'] && ($suggestion['evidence']['is_all_here'] ?? false))
                 ->values()->all(),
             // Charges with no autopay pile up as debt.
-            'is_carrying' => ! $card->is_autopaid && $rewards['monthly_spend'] > $card->contribution,
+            'is_carrying' => ! $card->is_autopaid && $card->contribution < $rewards['monthly_spend'] + $monthlyFees,
         ];
     }
 
@@ -102,6 +109,27 @@ class CardBoard
             'effective_rate' => $spend > 0 ? round($cashback / $spend * 100, 2) : null,
             'suggestions' => array_slice($this->rewards->suggestions($leaves, $cards), 0, 8),
         ];
+    }
+
+    /**
+     * The day a fee is next charged, from today and within a year of its
+     * start; null when it lands on no day of its own.
+     */
+    private function nextLandingOf(Flow $fee, Profile $profile): ?string
+    {
+        $from = today()->max($fee->starts_on ?? today());
+        $month = $from->copy()->startOfMonth();
+
+        for ($i = 0; $i <= 12; $i++, $month->addMonth()) {
+            $next = collect($fee->occurrencesIn($month, $profile->inflation_rate, $profile->retirement_year))
+                ->pluck('on')->filter(fn (?string $on): bool => $on !== null && $on >= $from->toDateString())->min();
+
+            if ($next !== null) {
+                return $next;
+            }
+        }
+
+        return null;
     }
 
     /**
