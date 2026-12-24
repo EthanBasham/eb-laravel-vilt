@@ -579,6 +579,20 @@ class Holding extends OwnedModel
         return $this->payment_day !== null && now()->day < min($this->payment_day, now()->daysInMonth);
     }
 
+    /** How many monthly payments are still to be made by a day, that day's included. */
+    private function paymentsThrough(CarbonInterface $day): int
+    {
+        $month = now()->startOfMonth()->addMonths($this->isPaymentToCome() ? 0 : 1);
+        $payments = 0;
+
+        while ($month->copy()->day(min($this->payment_day ?? 31, $month->daysInMonth))->toDateString() <= $day->toDateString()) {
+            $payments++;
+            $month->addMonth();
+        }
+
+        return $payments;
+    }
+
     /**
      * What was paid in a month its history settles: nothing before its first
      * payment; before a refinance, the payment it replaced, through the
@@ -639,8 +653,8 @@ class Holding extends OwnedModel
 
     /**
      * A card's APR on a day: its intro rate while it has one, else its own.
-     * Only the card's page and its statements know of an intro rate; the
-     * payoff date and the projections use `annual_rate`.
+     * Its page, statements and payoff date know of an intro rate; the
+     * projections use `annual_rate`.
      */
     public function aprOn(CarbonInterface $day): float
     {
@@ -706,8 +720,9 @@ class Holding extends OwnedModel
 
     /**
      * When a debt is paid off at today's payment, and the interest it costs
-     * from here. `on` is null when the payment never clears it; null itself
-     * with nothing owed or nothing paid.
+     * from here, with a card's intro APR for the payments made while it
+     * lasts. `on` is null when the payment never clears it; null itself with
+     * nothing owed or nothing paid.
      */
     protected function payoff(): Attribute
     {
@@ -716,14 +731,16 @@ class Holding extends OwnedModel
                 return null;
             }
 
-            $schedule = Amortization::schedule($this->value, $this->annual_rate, $this->contribution);
+            $offer = $this->has_rewards ? $this->cardOffers->first(fn (CardOffer $offer): bool => $offer->kind === 'intro_apr' && $offer->is_running) : null;
+            $intro = Amortization::schedule($this->value, (float) $offer?->rate, $this->contribution, $offer === null ? 0 : $this->paymentsThrough($offer->ends_on));
+            $schedule = Amortization::schedule(end($intro['balances']), (float) $this->annual_rate, $this->contribution);
 
             return [
                 // The month of the last payment: counted on from this month,
                 // or from last month while this month's is still to come, or
                 // from the month before a first payment yet to come.
-                'on' => $schedule['paid_off'] ? max(now()->startOfMonth()->subMonths($this->isPaymentToCome() ? 1 : 0), $this->firstPaymentDue()?->subMonth())->copy()->addMonths($schedule['months'])->toDateString() : null,
-                'interest' => $schedule['total_interest'],
+                'on' => $schedule['paid_off'] ? max(now()->startOfMonth()->subMonths($this->isPaymentToCome() ? 1 : 0), $this->firstPaymentDue()?->subMonth())->copy()->addMonths($intro['months'] + $schedule['months'])->toDateString() : null,
+                'interest' => round($intro['total_interest'] + $schedule['total_interest'], 2),
             ];
         });
     }

@@ -12,6 +12,7 @@ use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
 use App\Models\Finance\TransactionMatch;
 use App\Models\User;
+use App\Services\Finance\Amortization;
 use App\Services\Finance\CardRewards;
 use App\Services\Finance\CardStatements;
 use App\Services\Finance\Fleet;
@@ -630,6 +631,24 @@ it('charges no interest on statements closing within an intro APR, and says what
     expect($page['apr'])->toEqual(0)
         ->and($page['offers'][0])->left_owing->toEqual(700)->days_left->toBe(70)
         ->and(collect($page['statements'])->pluck('interest', 'closes_on')->take(4)->all())->toEqual(['2026-10-24' => 0, '2026-11-24' => 0, '2026-12-24' => 0, '2027-01-24' => 14]);
+});
+
+it('works the payoff date out at the intro APR while it lasts, and the card\'s own after', function () {
+    // $1,000 at 24%, $100 a month on the 19th.
+    ['card' => $card] = rewardsCard(['pays_in_full' => false, 'monthly_contribution' => 100, 'payment_day' => 19]);
+    $without = $card->fresh()->payoff;
+
+    // Three payments with no interest, then $700 at 2% a month.
+    $offer = CardOffer::factory()->on($card)->introApr()->create(['starts_on' => '2026-09-01', 'ends_on' => '2026-12-19']);
+    $after = Amortization::schedule(700, 24, 100);
+    expect($card->fresh()->payoff)->interest->toEqual($after['total_interest'])->on->toBe('2027-08-01')
+        ->and($after['total_interest'])->toBeLessThan($without['interest']);
+
+    $offer->update(['ends_on' => '2028-01-01']);
+    expect($card->fresh()->payoff)->interest->toEqual(0)->on->toBe('2027-07-01');
+
+    $offer->update(['ends_on' => '2026-10-14']);
+    expect($card->fresh()->payoff)->toEqual($without);
 });
 
 // Statements
