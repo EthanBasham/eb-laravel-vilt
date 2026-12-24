@@ -25,6 +25,7 @@ class CardBoard
         private Fleet $fleet,
         private CardRewards $rewards,
         private CardStatements $statements,
+        private CardComparison $comparison,
     ) {}
 
     /**
@@ -58,6 +59,7 @@ class CardBoard
             'credits' => $card->cardCredits->map(fn (CardCredit $credit): array => $credit->props)->all(),
             'annual_credits' => round($annualCredits, 2),
             'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12 + $annualCredits, 2),
+            'comparison' => $this->comparison->for($card, $rewards, $monthlyFees * 12, $annualCredits, $leaves, $cards),
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
             // Expenses that would earn more here than where they are now, or

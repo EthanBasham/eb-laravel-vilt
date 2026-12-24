@@ -1,8 +1,9 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconPencil, IconPlus } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconCheck, IconPencil, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
+import CardComparisonDialog from './CardComparisonDialog.vue';
 import CardFeeForm from './CardFeeForm.vue';
 import CardRewardForm from './CardRewardForm.vue';
 import { asDate, asMonth, money, moneyExact, percent } from '../lib/format';
@@ -10,7 +11,8 @@ import { asDate, asMonth, money, moneyExact, percent } from '../lib/format';
 /**
  * A credit card at a glance, at the top of its page: what is owed and due,
  * what it pays back, and under those its cashback rates, its fees and
- * credits, and how it reads to the credit bureaus. Every figure is CardBoard's.
+ * credits and whether it is worth keeping, and how it reads to the credit
+ * bureaus. Every figure is CardBoard's.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
@@ -47,6 +49,8 @@ const removeFeeOrCredit = ({ id, name }) => {
     }
 };
 
+const isComparing = ref(false);
+
 const grades = {
     excellent: { label: 'Excellent', pill: 'bg-fin-green-100 text-fin-green-700' },
     good: { label: 'Good', pill: 'bg-fin-gold-100 text-fin-gold-600' },
@@ -62,6 +66,19 @@ const barColor = computed(() => {
     if (props.holding.credit_utilization < insights.value.excellent_threshold) return 'bg-fin-green-600';
 
     return props.holding.credit_utilization < insights.value.good_threshold ? 'bg-fin-gold-400' : 'bg-fin-red-600';
+});
+
+const comparison = computed(() => props.card.comparison);
+const isWorthIt = computed(() => comparison.value.ahead >= 0);
+const verdict = computed(() => {
+    const { ahead, other_name: other } = comparison.value;
+    const amount = `${money(Math.abs(ahead))} a year`;
+    const fee = props.card.fees.find((candidate) => candidate.frequency === 'annual' && candidate.next_on);
+    const by = fee ? ` Decide before ${asDate(fee.next_on)}, when ${fee.name} is next charged.` : '';
+
+    if (!other) return `${ahead >= 0 ? `Yes. It leaves you ${amount} ahead` : `No. It costs you ${amount}`}, after its fees and credits.${by}`;
+
+    return `${ahead >= 0 ? 'Yes' : 'No'}. It leaves you ${amount} ${ahead >= 0 ? 'better' : 'worse'} off than putting the same spending on ${other}, your next best card.${by}`;
 });
 
 const cashbackHint = computed(() => {
@@ -153,6 +170,18 @@ const figures = computed(() => {
                         <button type="button" class="fin-icon-btn shrink-0" :aria-label="`Edit ${credit.name}`" @click="feeForm = { open: true, fee: null, credit }"><IconPencil :size="14" /></button>
                     </li>
                 </ul>
+
+                <button v-if="comparison" type="button" class="group mt-2.5 flex w-full items-start gap-2 border-t border-fin-grey-100 pt-3 text-left text-sm" @click="isComparing = true">
+                    <component :is="isWorthIt ? IconCheck : IconAlertTriangle" :size="16" class="mt-0.5 shrink-0" :class="isWorthIt ? 'text-fin-green-600' : 'text-fin-gold-600'" aria-hidden="true" />
+                    <span>
+                        <span class="block font-semibold text-fin-black">{{ isWorthIt ? 'Worth keeping' : 'Not worth keeping' }}: {{ money(Math.abs(comparison.ahead)) }} a year {{ isWorthIt ? 'ahead' : 'behind' }}</span>
+                        <span class="block text-xs text-fin-grey-600">
+                            <template v-if="comparison.other_name">of moving its spending to {{ comparison.other_name }}.</template>
+                            <template v-else>after its fees and credits.</template>
+                            {{ ' ' }}<span class="font-medium text-fin-green-600 group-hover:underline">See why</span>
+                        </span>
+                    </span>
+                </button>
             </section>
 
             <section aria-label="Credit health and timing" class="md:col-span-2 xl:col-span-1">
@@ -193,4 +222,5 @@ const figures = computed(() => {
 
     <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" @remove="removeReward" />
     <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" :credit="feeForm.credit" @close="feeForm.open = false" @remove="removeFeeOrCredit" />
+    <CardComparisonDialog v-if="comparison" :open="isComparing" :name="holding.name" :card="card" :verdict="verdict" @close="isComparing = false" />
 </template>

@@ -431,7 +431,7 @@ it('counts a fee once on its statement, once out of checking, and once in the ex
     expect($balances['2026-12-18'] - $balances['2026-12-19'])->toEqualWithDelta(96, 0.001);
 });
 
-// Credits
+// Credits, and whether it is worth keeping
 
 it('adds, edits and removes a statement credit, which counts toward the card\'s net cashback', function () {
     ['user' => $user, 'card' => $card] = rewardsCard();
@@ -461,6 +461,33 @@ it('keeps credits to the owner\'s own cards', function () {
     $this->actingAs($user)->delete(route('finance.card-credits.destroy', $record))->assertNotFound();
 
     expect($record->newQuery()->count())->toBe(1);
+});
+
+it('sets a card against the next best one, within what is left of that card\'s caps', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card, ['name' => 'Food', 'category' => 'food', 'amount' => 500]);
+    chargeTo($card, ['name' => 'Fun', 'category' => 'entertainment', 'amount' => 100]);
+    chargeTo($card, ['name' => 'Annual fee', 'amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 5], 'holding_id' => $card->id, 'cashback_rate' => 0]);
+
+    Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Worse', 'cashback_rate' => 0.5]);
+    $other = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Better', 'cashback_rate' => 1]);
+    $groceries = CardReward::factory()->on($other)->create(['flow_category' => 'food', 'rate' => 5, 'cap_amount' => 6000, 'cap_period' => 'year']);
+    // Half its cap is used already.
+    chargeTo($other, ['category' => 'food', 'amount' => 250, 'card_reward_id' => $groceries->id]);
+
+    $comparison = cardPageOf($card)['comparison'];
+
+    // Food: $3,000 at 5% and $3,000 at 1%. Fun: $1,200 at 1%. Here: $7,200 at 2% less the fee.
+    expect($comparison)->other_name->toBe('Better')->net->toEqual(48)->elsewhere->toEqual(192)->ahead->toEqual(-144)
+        ->and(collect($comparison['rows'])->pluck('elsewhere', 'name')->all())->toEqual(['Food' => 180, 'Fun' => 12]);
+});
+
+it('judges an only card by its own fees, and an unused one not at all', function () {
+    ['card' => $card] = rewardsCard();
+    expect(cardPageOf($card)['comparison'])->toBeNull();
+
+    chargeTo($card);
+    expect(cardPageOf($card)['comparison'])->other_name->toBeNull()->elsewhere->toEqual(0)->ahead->toEqual(72);
 });
 
 // Statements
