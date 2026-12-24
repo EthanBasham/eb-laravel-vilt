@@ -85,6 +85,11 @@ class CardBoard
                 ])
                 ->sortByDesc(fn (array $suggestion): bool => ! $suggestion['is_on_card'] && ($suggestion['evidence']['is_all_here'] ?? false))
                 ->values()->all(),
+            // Those said to be unable to go on a card, to bring back.
+            'excluded_suggestions' => collect($this->rewards->suggestions($leaves, $cards, excluded: true))
+                ->where('best_card_id', $card->id)
+                ->map(fn (array $suggestion): array => ['flow_id' => $suggestion['flow_id'], 'name' => $suggestion['name']])
+                ->values()->all(),
             // Charges with no autopay pile up as debt.
             'is_carrying' => ! $card->is_autopaid && $card->contribution < $rewards['monthly_spend'] + $monthlyFees,
         ];

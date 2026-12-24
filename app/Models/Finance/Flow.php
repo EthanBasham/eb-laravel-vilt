@@ -106,7 +106,7 @@ use Database\Factories\Finance\FlowFactory;
  * @property-read string $growth_mode
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'item_category', 'item_taxation', 'item_taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_unplanned', 'is_escrow', 'starts_on', 'ends_on'])]
+#[Fillable(['user_id', 'armada_id', 'holding_id', 'parent_id', 'series_id', 'percent_of_id', 'account_id', 'card_id', 'card_reward_id', 'cashback_rate', 'is_not_for_cards', 'direction', 'category', 'name', 'amount', 'percent', 'follows_value', 'frequency', 'hours_per_week', 'schedule', 'annual_growth_rate', 'is_inflation_adjusted', 'taxation', 'taxed_portion', 'item_category', 'item_taxation', 'item_taxed_portion', 'earner', 'is_essential', 'is_exact', 'exact_from', 'is_unplanned', 'is_escrow', 'starts_on', 'ends_on'])]
 class Flow extends OwnedModel
 {
     /** @use HasFactory<FlowFactory> */
@@ -165,6 +165,7 @@ class Flow extends OwnedModel
             'taxed_portion' => 'float',
             'item_taxed_portion' => 'float',
             'is_essential' => 'boolean',
+            'is_not_for_cards' => 'boolean',
             'is_exact' => 'boolean',
             'is_unplanned' => 'boolean',
             'exact_from' => 'date',
@@ -683,6 +684,17 @@ class Flow extends OwnedModel
     }
 
     /**
+     * Says it can't go on a credit card, or that it can after all, through
+     * the whole of its history: CardRewards then suggests it for none.
+     */
+    public function keepOffCards(bool $isOff = true): void
+    {
+        self::query()->whereKey($this->terms()->pluck('id'))->update(['is_not_for_cards' => $isOff]);
+        $this->is_not_for_cards = $isOff;
+        $this->syncOriginalAttribute('is_not_for_cards');
+    }
+
+    /**
      * Removes its paycheck's lines the long way, so the accounts they paid
      * into stop counting them, before the flow itself goes.
      */
@@ -863,6 +875,7 @@ class Flow extends OwnedModel
             ...$attributes,
             'user_id' => $this->user_id,
             'series_id' => $this->series_key,
+            'is_not_for_cards' => $this->is_not_for_cards ?? false,
             // An exact expense stays exact from when it was first marked so.
             'exact_from' => ($attributes['is_exact'] ?? false) && $this->is_exact ? $this->exact_from : ($attributes['exact_from'] ?? null),
         ]);

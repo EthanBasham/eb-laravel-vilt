@@ -1,6 +1,6 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
-import { IconAlertTriangle, IconPlus, IconSwitchHorizontal } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconCreditCardOff, IconPlus, IconSwitchHorizontal } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
 import MakeExpenseDialog from './MakeExpenseDialog.vue';
@@ -9,8 +9,9 @@ import { asDate, money, moneyExact, percent } from '../lib/format';
 
 /**
  * The detail of a credit card's page, under its CardSummary: what is charged
- * to it (against this statement's charges, on a card matched to a bank), what could earn more on it, and its next statements with what
- * autopay takes for them. Every figure is CardBoard's.
+ * to it (against this statement's charges, on a card matched to a bank),
+ * what could earn more on it, and its next statements with what autopay
+ * takes for them. Every figure is CardBoard's.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
@@ -27,6 +28,11 @@ const chargeHere = (suggestion) => router.post(`/finance/fleet/${props.holding.i
     onStart: () => { charging.value = suggestion.flow_id; },
     onFinish: () => { charging.value = null; },
 });
+
+// An expense that can't go on any card, or can after all.
+const exclude = (suggestion) => router.post(`/finance/flows/${suggestion.flow_id}/card-exclusion`, {}, { preserveScroll: true });
+const bringBack = (suggestion) => router.delete(`/finance/flows/${suggestion.flow_id}/card-exclusion`, { preserveScroll: true });
+const hasSuggestions = computed(() => props.card.suggestions.length + props.card.excluded_suggestions.length > 0);
 
 // Every charge the bank has for it is on this card: it earns this already, and only its Paid from is behind.
 const isChargedHere = (suggestion) => !suggestion.is_on_card && Boolean(suggestion.evidence?.is_all_here);
@@ -82,7 +88,7 @@ const making = ref(null);
         </p>
 
         <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card class="min-w-0" :class="card.suggestions.length ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" :subtitle="chargedSubtitle" flush>
+            <Card class="min-w-0" :class="hasSuggestions ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" :subtitle="chargedSubtitle" flush>
                 <p v-if="!card.rows.length && !hasCharges" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
                     Nothing yet. Edit an expense on Income &amp; expenses or Household expenses and choose this card under "Paid from".
                 </p>
@@ -199,8 +205,9 @@ const making = ref(null);
                 </div>
             </Card>
 
-            <Card v-if="card.suggestions.length" class="min-w-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
-                <ul class="max-h-96 overflow-y-auto">
+            <Card v-if="hasSuggestions" class="min-w-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
+                <p v-if="!card.suggestions.length" class="border-t border-fin-grey-100 px-5 py-4 text-sm text-fin-grey-500">Nothing right now.</p>
+                <ul v-else class="max-h-96 overflow-y-auto">
                     <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2.5 text-sm">
                         <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
                         <span class="min-w-0 flex-1">
@@ -223,8 +230,23 @@ const making = ref(null);
                         >
                             <component :is="suggestion.is_on_card ? IconSwitchHorizontal : IconPlus" :size="16" />
                         </button>
+                        <button
+                            v-if="!suggestion.card_name" type="button" class="fin-icon-btn -ml-2 shrink-0"
+                            title="Can't go on a card" :aria-label="`${suggestion.name}: can't go on a card`" @click="exclude(suggestion)"
+                        >
+                            <IconCreditCardOff :size="16" />
+                        </button>
                     </li>
                 </ul>
+                <details v-if="card.excluded_suggestions.length" class="border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-600">
+                    <summary class="cursor-pointer">{{ card.excluded_suggestions.length }} can't go on a card</summary>
+                    <ul class="mt-1">
+                        <li v-for="suggestion in card.excluded_suggestions" :key="suggestion.flow_id" class="flex items-center justify-between gap-3 py-1">
+                            <span class="min-w-0 text-fin-black">{{ suggestion.name }}</span>
+                            <button type="button" class="shrink-0 font-medium text-fin-green-600 hover:underline" :aria-label="`Bring back ${suggestion.name}`" @click="bringBack(suggestion)">Bring back</button>
+                        </li>
+                    </ul>
+                </details>
             </Card>
         </div>
 

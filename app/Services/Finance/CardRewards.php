@@ -127,13 +127,15 @@ class CardRewards
      * category (a bonus category tied to it, else the card's base rate)
      * against what they earn now. Caps are left out, so the gain is a
      * ceiling. A card's own fee earns nothing anywhere, so it is never one.
+     * Those marked as unable to go on a card, and on none, are left out, or
+     * with `$excluded` are the only ones given.
      * Largest yearly gain first.
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Collection<int, Holding>  $cards
      * @return list<array<string, mixed>>
      */
-    public function suggestions(Collection $leaves, Collection $cards, float $threshold = 0.25): array
+    public function suggestions(Collection $leaves, Collection $cards, float $threshold = 0.25, bool $excluded = false): array
     {
         if ($cards->isEmpty()) {
             return [];
@@ -141,6 +143,7 @@ class CardRewards
 
         return $leaves
             ->filter(fn (Flow $flow): bool => $flow->direction === 'expense' && ! $flow->is_escrow && ! $flow->is_compound && ! $flow->is_card_fee && $flow->current_monthly_amount > 0)
+            ->filter(fn (Flow $flow): bool => ($flow->is_not_for_cards && $flow->charged_card_id === null) === $excluded)
             ->map(function (Flow $flow) use ($cards): ?array {
                 $best = $this->bestFor($flow, $cards);
                 $now = $flow->cashback_percent;

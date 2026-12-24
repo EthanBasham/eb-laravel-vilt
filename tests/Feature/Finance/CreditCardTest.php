@@ -366,6 +366,33 @@ it('lists only the recurring expenses still running on a card, and totals just t
         ->and($rewards)->monthly_spend->toBe(600.0)->monthly_cashback->toBe(12.0);
 });
 
+it('leaves out an expense that can\'t go on a card, on every card, until it is brought back', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $before = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Property tax', 'amount' => 90, 'ends_on' => '2026-09-14']);
+    $tax = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Property tax', 'amount' => 100, 'starts_on' => '2026-09-15', 'series_id' => $before->id]);
+    $names = fn (string $list): array => array_column(cardPageOf($card)[$list], 'name');
+    expect($names('suggestions'))->toBe(['Property tax']);
+
+    $this->actingAs($user)->post(route('finance.card-exclusions.store', $tax))->assertRedirect();
+    expect($names('suggestions'))->toBe([])->and($names('excluded_suggestions'))->toBe(['Property tax'])
+        ->and($before->fresh()->is_not_for_cards)->toBeTrue()
+        ->and($tax->fresh()->continueWith([...expensePayload(['name' => 'Property tax', 'amount' => 120]), 'starts_on' => '2026-12-01'], null, null)->is_not_for_cards)->toBeTrue();
+    $this->actingAs($user)->get(route('finance.cashflow'))->assertInertia(fn ($page) => $page->where('card_rewards.suggestions', []));
+
+    $this->actingAs($user)->delete(route('finance.card-exclusions.destroy', $tax))->assertRedirect();
+    expect($names('suggestions'))->toBe(['Property tax'])->and($names('excluded_suggestions'))->toBe([]);
+});
+
+it('keeps only the user\'s own expenses off cards', function () {
+    ['user' => $user] = rewardsCard();
+    $theirs = Flow::factory()->create();
+    $income = Flow::factory()->income()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->post(route('finance.card-exclusions.store', $theirs))->assertNotFound();
+    $this->actingAs($user)->delete(route('finance.card-exclusions.destroy', $theirs))->assertNotFound();
+    $this->actingAs($user)->post(route('finance.card-exclusions.store', $income))->assertNotFound();
+});
+
 // The card's own fees
 
 it('saves a card\'s own fee as an expense charged to it that earns nothing, whatever rate is sent', function () {
