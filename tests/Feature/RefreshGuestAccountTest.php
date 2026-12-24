@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Hash;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\CardCredit;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
@@ -337,6 +338,7 @@ it('copies a card\'s bonus categories, generically named with their caps scaled,
     $card = Holding::factory()->for($owner)->liability('credit_card')->create(['cashback_rate' => 2, 'rewards_account_id' => $checking->id]);
     $reward = CardReward::factory()->on($card)->create(['name' => 'Costco only', 'flow_category' => 'food', 'rate' => 4, 'cap_amount' => 1000, 'cap_period' => 'quarter']);
     Flow::factory()->for($owner)->create(['category' => 'food', 'card_id' => $card->id, 'card_reward_id' => $reward->id]);
+    CardCredit::factory()->on($card)->create(['name' => 'Hulu credit', 'amount' => 10]);
 
     $this->artisan('guest:refresh')->assertSuccessful();
 
@@ -346,7 +348,8 @@ it('copies a card\'s bonus categories, generically named with their caps scaled,
     expect($guestCard)->cashback_rate->toBe(2.0)
         ->rewards_account_id->toBe(Holding::query()->onlyOwnedBy(guestUser())->where('type', 'checking')->value('id'))
         ->and($guestReward)->holding_id->toBe($guestCard->id)->name->toBe('Food')->rate->toBe(4.0)->cap_amount->toEqual(1500)
-        ->and(Flow::query()->onlyOwnedBy(guestUser())->sole())->card_id->toBe($guestCard->id)->card_reward_id->toBe($guestReward->id);
+        ->and(Flow::query()->onlyOwnedBy(guestUser())->sole())->card_id->toBe($guestCard->id)->card_reward_id->toBe($guestReward->id)
+        ->and(CardCredit::query()->onlyOwnedBy(guestUser())->sole())->holding_id->toBe($guestCard->id)->name->toBe('Statement credit')->amount->toEqual(15);
 });
 
 it('leaves the guest unlinked when the owner has no Wargaming account', function () {

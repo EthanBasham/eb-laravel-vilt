@@ -1,6 +1,6 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconPencil, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
 import CardFeeForm from './CardFeeForm.vue';
@@ -9,8 +9,8 @@ import { asDate, asMonth, money, moneyExact, percent } from '../lib/format';
 
 /**
  * A credit card at a glance, at the top of its page: what is owed and due,
- * what it pays back, and under those its cashback rates, its fees, and how
- * it reads to the credit bureaus. Every figure is CardBoard's.
+ * what it pays back, and under those its cashback rates, its fees and
+ * credits, and how it reads to the credit bureaus. Every figure is CardBoard's.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
@@ -25,25 +25,25 @@ const removeReward = (reward) => {
     const charged = reward.charges_count ? ` ${reward.charges_count} ${reward.charges_count === 1 ? 'expense earns' : 'expenses earn'} it, and will earn the base rate.` : '';
 
     if (window.confirm(`Remove ${reward.name}?${charged}`)) {
-        router.delete(`/finance/card-rewards/${reward.id}`, { preserveScroll: true });
+        router.delete(`/finance/card-rewards/${reward.id}`, { preserveScroll: true, onSuccess: () => { rewardForm.value.open = false; } });
     }
 };
 
-const feeForm = ref({ open: false, fee: null });
+const feeForm = ref({ open: false, fee: null, credit: null });
 
 // The short form holds a plain yearly or monthly amount. One set up as
 // anything else is edited on the full expense form.
 const editFee = (fee) => {
     if (['annual', 'monthly'].includes(fee.frequency) && !fee.percent_of_id && !fee.is_itemized) {
-        feeForm.value = { open: true, fee };
+        feeForm.value = { open: true, fee, credit: null };
     } else {
         emit('edit-flow', fee);
     }
 };
 
-const removeFee = (fee) => {
-    if (window.confirm(`Remove ${fee.name}?`)) {
-        router.delete(`/finance/flows/${fee.id}`, { preserveScroll: true });
+const removeFeeOrCredit = ({ id, name }) => {
+    if (window.confirm(`Remove ${name}?`)) {
+        router.delete(feeForm.value.credit ? `/finance/card-credits/${id}` : `/finance/flows/${id}`, { preserveScroll: true, onSuccess: () => { feeForm.value.open = false; } });
     }
 };
 
@@ -64,6 +64,12 @@ const barColor = computed(() => {
     return props.holding.credit_utilization < insights.value.good_threshold ? 'bg-fin-gold-400' : 'bg-fin-red-600';
 });
 
+const cashbackHint = computed(() => {
+    const { annual_cashback: back, annual_fees: fees, annual_credits: credits } = props.card;
+
+    return [`${money(back)} back`, fees > 0 ? `less ${money(fees)}` : '', credits > 0 ? `plus ${money(credits)} in credits` : ''].filter(Boolean).join(', ');
+});
+
 const figures = computed(() => {
     const { holding, card } = props;
     const [statement] = card.statements;
@@ -74,8 +80,8 @@ const figures = computed(() => {
         { label: 'Next statement', value: statement ? money(statement.balance) : '—', hint: statement ? `Closes ${dayOfMonth(statement.closes_on)}, due ${dayOfMonth(statement.due_on)}` : '' },
         { label: 'Payment', value: holding.is_autopaid ? 'In full' : `${money(holding.payment)}/mo`, hint: payoff ?? '', isBad: Boolean(holding.payoff && !holding.payoff.on), account: holding.payment_account_name },
         { label: 'Charged a month', value: money(card.monthly_spend), hint: card.effective_rate === null ? 'Nothing charged to it yet' : `Earning ${percent(card.effective_rate)} overall` },
-        card.annual_fees > 0
-            ? { label: 'Cashback a year, after fees', value: money(card.net_annual_cashback), hint: `${money(card.annual_cashback)} back, less ${money(card.annual_fees)}`, tone: card.net_annual_cashback < 0 ? 'text-fin-red-600' : 'text-fin-green-600' }
+        card.annual_fees > 0 || card.annual_credits > 0
+            ? { label: card.annual_fees > 0 ? 'Cashback a year, after fees' : 'Cashback a year, with credits', value: money(card.net_annual_cashback), hint: cashbackHint.value, tone: card.net_annual_cashback < 0 ? 'text-fin-red-600' : 'text-fin-green-600' }
             : { label: 'Cashback a year', value: money(card.annual_cashback), hint: holding.rewards_account_name ? `Paid into ${holding.rewards_account_name}` : 'Credited to the statement', tone: 'text-fin-green-600' },
     ];
 });
@@ -111,7 +117,6 @@ const figures = computed(() => {
                         </span>
                         <span class="flex shrink-0">
                             <button type="button" class="fin-icon-btn" :aria-label="`Edit ${reward.name}`" @click="rewardForm = { open: true, reward }"><IconPencil :size="14" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${reward.name}`" @click="removeReward(reward)"><IconTrash :size="14" /></button>
                         </span>
                     </li>
                     <li class="flex items-center gap-2">
@@ -121,12 +126,12 @@ const figures = computed(() => {
                 </ul>
             </section>
 
-            <section aria-label="Fees">
+            <section aria-label="Fees and credits">
                 <div class="flex items-center justify-between">
-                    <h3 class="text-xs font-medium text-fin-grey-500">Fees</h3>
-                    <button type="button" class="fin-icon-btn" title="Add a fee" aria-label="Add a fee" @click="feeForm = { open: true, fee: null }"><IconPlus :size="16" /></button>
+                    <h3 class="text-xs font-medium text-fin-grey-500">Fees &amp; credits</h3>
+                    <button type="button" class="fin-icon-btn" title="Add a fee or credit" aria-label="Add a fee or credit" @click="feeForm = { open: true, fee: null, credit: null }"><IconPlus :size="16" /></button>
                 </div>
-                <p v-if="!card.fees.length" class="mt-1 py-1 text-sm text-fin-grey-500">None</p>
+                <p v-if="!card.fees.length && !card.credits.length" class="mt-1 py-1 text-sm text-fin-grey-500">None</p>
                 <ul v-else class="mt-1 text-sm">
                     <li v-for="fee in card.fees" :key="fee.id" class="flex items-center gap-2">
                         <span class="min-w-0 flex-1 py-1 text-fin-black">
@@ -138,8 +143,14 @@ const figures = computed(() => {
                         <span class="shrink-0 font-medium text-fin-charcoal">{{ moneyExact(fee.amount) }}</span>
                         <span class="flex shrink-0">
                             <button type="button" class="fin-icon-btn" :aria-label="`Edit ${fee.name}`" @click="editFee(fee)"><IconPencil :size="14" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${fee.name}`" @click="removeFee(fee)"><IconTrash :size="14" /></button>
                         </span>
+                    </li>
+                    <li v-for="credit in card.credits" :key="`credit-${credit.id}`" class="flex items-center gap-2">
+                        <span class="min-w-0 flex-1 py-1 text-fin-black">
+                            {{ credit.name }} <span class="text-xs text-fin-grey-500">{{ moneyExact(credit.amount) }} {{ credit.period_label }}</span>
+                        </span>
+                        <span class="shrink-0 font-medium text-fin-green-600">−{{ moneyExact(credit.annual_amount) }}</span>
+                        <button type="button" class="fin-icon-btn shrink-0" :aria-label="`Edit ${credit.name}`" @click="feeForm = { open: true, fee: null, credit }"><IconPencil :size="14" /></button>
                     </li>
                 </ul>
             </section>
@@ -180,6 +191,6 @@ const figures = computed(() => {
         </div>
     </Card>
 
-    <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" />
-    <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" @close="feeForm.open = false" />
+    <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" @remove="removeReward" />
+    <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" :credit="feeForm.credit" @close="feeForm.open = false" @remove="removeFeeOrCredit" />
 </template>

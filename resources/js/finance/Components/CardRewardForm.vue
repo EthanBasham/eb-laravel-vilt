@@ -17,7 +17,7 @@ const props = defineProps({
     reward: { type: Object, default: null },
 });
 
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'remove']);
 
 const lists = computed(() => usePage().props.lists);
 const dialog = ref(null);
@@ -110,6 +110,7 @@ const save = () => {
             </div>
 
             <div class="mt-2 flex justify-end gap-2">
+                <button v-if="reward" type="button" class="fin-btn fin-btn-danger mr-auto" @click="emit('remove', reward)">Remove</button>
                 <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
                 <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ reward ? 'Save changes' : 'Add' }}</button>
             </div>

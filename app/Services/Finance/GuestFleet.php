@@ -53,6 +53,7 @@ class GuestFleet
             $this->copyProfileAccounts($source, $guest, $holdings);
             $this->copyPositions($holdings);
             $cardRewards = $this->copyCardRewards($source, $guest, $holdings);
+            $this->copyCardCredits($source, $guest, $holdings);
             $flows = $this->copyFlows($source, $guest, $holdings, $armadas, $cardRewards);
             $this->copyActuals($source, $guest, $flows);
             $this->copyPaycheckLines($source, $guest, $flows, $holdings);
@@ -246,6 +247,26 @@ class GuestFleet
         }
 
         return $ids;
+    }
+
+    /**
+     * A card's statement credits, generically named, their amounts scaled.
+     *
+     * @param  array<int, int>  $holdings
+     */
+    private function copyCardCredits(User $source, User $guest, array $holdings): void
+    {
+        foreach ($this->rowsOf('fin_card_credits', 'user_id', [$source->id]) as $row) {
+            $holdingId = $holdings[$row['holding_id']];
+
+            $this->insert('fin_card_credits', [
+                ...$row,
+                'user_id' => $guest->id,
+                'holding_id' => $holdingId,
+                'name' => $this->numbered("card_credits.{$holdingId}", 'Statement credit'),
+                'amount' => $this->money($row['amount']),
+            ]);
+        }
     }
 
     /**

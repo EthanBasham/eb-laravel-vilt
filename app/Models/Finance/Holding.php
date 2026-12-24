@@ -1347,6 +1347,16 @@ class Holding extends OwnedModel
     }
 
     /**
+     * A card's statement credits.
+     *
+     * @return HasMany<CardCredit, $this>
+     */
+    public function cardCredits(): HasMany
+    {
+        return $this->hasMany(CardCredit::class)->inDefaultOrder();
+    }
+
+    /**
      * The expenses charged to a card.
      *
      * @return HasMany<Flow, $this>

@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Carbon;
 use App\Models\Finance\BankTransaction;
+use App\Models\Finance\CardCredit;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -63,6 +64,12 @@ function expensePayload(array $overrides = []): array
 function cardPayload(Holding $card, array $overrides = []): array
 {
     return [...$card->only(['type', 'name', 'balance', 'annual_rate', 'monthly_contribution', 'credit_limit', 'payment_day', 'payment_account_id']), ...$overrides];
+}
+
+/** A card's `card` prop on its page. */
+function cardPageOf(Holding $card): array
+{
+    return test()->actingAs($card->user)->get(route('finance.fleet.show', $card))->assertOk()->inertiaProps('card');
 }
 
 // The card's own settings
@@ -422,6 +429,38 @@ it('counts a fee once on its statement, once out of checking, and once in the ex
     $cash = $this->actingAs($user)->get(route('finance.glance.month', ['year' => 2026, 'month' => 12]))->inertiaProps()['month_glance']['cash']['accounts'][0];
     $balances = collect($cash['series'])->pluck('balance', 'date');
     expect($balances['2026-12-18'] - $balances['2026-12-19'])->toEqualWithDelta(96, 0.001);
+});
+
+// Credits
+
+it('adds, edits and removes a statement credit, which counts toward the card\'s net cashback', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card);
+
+    $this->actingAs($user)->post(route('finance.card-credits.store', $card), ['name' => 'Streaming', 'amount' => 5, 'period' => 'month'])->assertSessionHasNoErrors();
+    $credit = CardCredit::query()->sole();
+    expect(cardPageOf($card))->annual_credits->toEqual(60)->net_annual_cashback->toEqual(132)->annual_cashback->toEqual(72);
+
+    $this->actingAs($user)->patch(route('finance.card-credits.update', $credit), ['name' => 'Travel', 'amount' => 25, 'period' => 'quarter'])->assertSessionHasNoErrors();
+    expect(cardPageOf($card))->annual_credits->toEqual(100);
+
+    $this->actingAs($user)->delete(route('finance.card-credits.destroy', $credit))->assertRedirect();
+    expect(CardCredit::query()->count())->toBe(0);
+});
+
+it('keeps credits to the owner\'s own cards', function () {
+    $payload = ['name' => 'Streaming', 'amount' => 5, 'period' => 'month'];
+    ['user' => $user] = rewardsCard();
+    ['card' => $theirs] = rewardsCard();
+    $loan = Holding::factory()->liability('auto_loan')->create(['user_id' => $user->id]);
+    $record = CardCredit::factory()->on($theirs)->create();
+
+    $this->actingAs($user)->post(route('finance.card-credits.store', $theirs), $payload)->assertNotFound();
+    $this->actingAs($user)->post(route('finance.card-credits.store', $loan), $payload)->assertNotFound();
+    $this->actingAs($user)->patch(route('finance.card-credits.update', $record), $payload)->assertNotFound();
+    $this->actingAs($user)->delete(route('finance.card-credits.destroy', $record))->assertNotFound();
+
+    expect($record->newQuery()->count())->toBe(1);
 });
 
 // Statements

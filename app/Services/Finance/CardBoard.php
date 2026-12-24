@@ -4,6 +4,7 @@ namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
+use App\Models\Finance\CardCredit;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -35,7 +36,7 @@ class CardBoard
         $flows = $this->fleet->flows($user);
         $leaves = $this->fleet->flowLeaves($flows);
         $cards = $this->cards($user);
-        $card->load(['cardRewards', 'rewardsAccount', 'paymentAccount']);
+        $card->load(['cardRewards', 'cardCredits', 'rewardsAccount', 'paymentAccount']);
 
         $rewards = $this->rewards->forCard($card, $leaves);
         $statements = $this->statements->upcoming($card, $leaves, $profile);
@@ -43,6 +44,7 @@ class CardBoard
         $payments = $this->paymentsByFlow($user);
         $fees = $flows->filter(fn (Flow $flow): bool => $flow->is_card_fee && $flow->holding_id === $card->id && ! $flow->is_past)->values();
         $monthlyFees = (float) $fees->sum->current_monthly_amount;
+        $annualCredits = (float) $card->cardCredits->sum->annual_amount;
 
         return [
             'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => [
@@ -50,10 +52,12 @@ class CardBoard
                 'charges_count' => collect($rewards['rows'])->where('card_reward_id', $reward->id)->count(),
             ])->values()->all(),
             ...$rewards,
-            // What the card itself costs, and what its cashback leaves after it.
+            // What the card itself costs, the credits that offset it, and what its cashback comes to after both.
             'fees' => $fees->map(fn (Flow $fee): array => [...$fee->props, 'next_on' => $this->nextLandingOf($fee, $profile)])->all(),
             'annual_fees' => round($monthlyFees * 12, 2),
-            'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12, 2),
+            'credits' => $card->cardCredits->map(fn (CardCredit $credit): array => $credit->props)->all(),
+            'annual_credits' => round($annualCredits, 2),
+            'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12 + $annualCredits, 2),
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
             // Expenses that would earn more here than where they are now, or
