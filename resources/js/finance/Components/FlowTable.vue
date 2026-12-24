@@ -61,7 +61,7 @@ const remove = (flow) => {
 </script>
 
 <template>
-    <div class="overflow-x-auto">
+    <div class="relative overflow-x-auto">
         <table class="w-full text-sm">
             <thead>
                 <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs font-medium text-fin-grey-500">

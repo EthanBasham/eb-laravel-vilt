@@ -13,10 +13,10 @@ import FinShell from '../Components/FinShell.vue';
 import FlowForm from '../Components/FlowForm.vue';
 import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
+import HoldingSummary from '../Components/HoldingSummary.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
 import LoanRecordForm from '../Components/LoanRecordForm.vue';
-import StatTile from '../Components/StatTile.vue';
-import { asMonth, money, moneyExact, moneySigned, percent } from '../lib/format';
+import { money, percent } from '../lib/format';
 
 const props = defineProps({
     holding: Object,
@@ -30,6 +30,8 @@ const props = defineProps({
     history: Array,
     // Its balance at each balance update, by month, newest first.
     balance_history: Array,
+    // How far its balance has moved this year, as { amount, since }.
+    change: { type: Object, default: null },
     secured_by: Object,
     secured_debts: Array,
     // A credit card's rewards, charges and statements (CardBoard); null otherwise.
@@ -59,22 +61,6 @@ const addingChild = ref(false);
  */
 const takesPositions = computed(() => props.positions.length > 0
     || (!isCompound.value && (types.value[props.holding.type]?.investable || Boolean(props.parent))));
-
-const valueHint = computed(() => {
-    if (isCompound.value) return `Sum of ${props.children.length} ${props.children.length === 1 ? 'account' : 'accounts'} inside`;
-
-    return props.holding.positions_count ? `Sum of ${props.holding.positions_count} positions` : '';
-});
-
-const rateHint = computed(() => {
-    if (isCompound.value) return 'Weighted across the accounts inside';
-    if (props.holding.follows_market) return 'Follows the market return';
-
-    return isAsset.value && props.holding.positions_count ? 'Weighted across positions, net of fees' : 'A year';
-});
-
-// A debt with a limit recorded gets a fifth tile, for the credit left on it.
-const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
 
 const cardSummary = ref(null);
 const editing = ref(false);
@@ -147,6 +133,17 @@ const removeHolding = () => {
 
 const income = computed(() => props.flows.filter((flow) => flow.direction === 'income'));
 const expenses = computed(() => props.flows.filter((flow) => flow.direction === 'expense'));
+
+/*
+ * What this kind of account could have and doesn't yet: a button each at the
+ * foot of the page, rather than an empty section.
+ */
+const unused = computed(() => [
+    { label: 'Account inside', isOffered: canHoldAccounts.value && !isCompound.value, add: () => { addingChild.value = true; } },
+    { label: 'Position', isOffered: isAsset.value && takesPositions.value && !props.positions.length, add: () => openPosition() },
+    { label: 'Income', isOffered: !props.card && !income.value.length, add: () => addFlow('income') },
+    { label: 'Expense', isOffered: !props.card && !expenses.value.length, add: () => addFlow('expense') },
+].filter(({ isOffered }) => isOffered));
 </script>
 
 <template>
@@ -164,92 +161,22 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
         <div class="flex flex-col gap-5">
             <CardSummary v-if="card" ref="cardSummary" :holding="holding" :card="card" @edit-flow="editFlow" />
-            <div v-else class="grid gap-4 sm:grid-cols-2" :class="hasCreditLimit ? 'xl:grid-cols-5' : 'xl:grid-cols-4'">
-                <StatTile
-                    feature :label="isAsset ? 'Value' : 'Balance owed'" :value="money(holding.value)"
-                    :hint="valueHint"
-                />
-                <StatTile
-                    :label="isAsset ? 'Expected growth' : 'Interest rate'" :value="percent(holding.expected_rate)"
-                    :hint="rateHint"
-                />
-                <StatTile
-                    v-if="isAsset && secured_debts.length" label="Equity" :value="money(summary.equity)"
-                    :hint="`After ${money(summary.debt)} borrowed against it`"
-                />
-                <StatTile
-                    v-else-if="holding.is_autopaid" label="Monthly payment" value="Statement"
-                    :hint="`Autopay pays each in full from ${holding.payment_account_name}`"
-                />
-                <StatTile
-                    v-else :label="isAsset ? 'Monthly contribution' : 'Monthly payment'" :value="holding.escrow ? moneyExact(holding.payment) : money(holding.payment)"
-                    :hint="holding.escrow ? `${moneyExact(holding.contribution)} principal and interest, ${moneyExact(holding.escrow)} escrow` : ''"
-                />
-                <StatTile
-                    v-if="hasCreditLimit" label="Available credit" :value="money(holding.available_credit)"
-                    :hint="holding.credit_utilization === null ? `Of a ${money(holding.credit_limit)} limit` : `Of a ${money(holding.credit_limit)} limit · ${percent(holding.credit_utilization)} used`"
-                    :tone="holding.credit_utilization > 30 ? 'bad' : 'neutral'"
-                />
-                <StatTile
-                    v-if="!isAsset && holding.payoff" label="Paid off" :value="holding.payoff.on ? asMonth(holding.payoff.on) : 'Never'"
-                    :hint="holding.payoff.on ? `At today's payment, with ${money(holding.payoff.interest)} more in interest` : 'The payment does not cover its interest'"
-                    :tone="holding.payoff.on ? 'neutral' : 'bad'"
-                />
-                <StatTile
-                    v-else label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
-                    :hint="summary.cash_yield !== null && flows.length ? `${percent(summary.cash_yield)} cash yield a year` : 'From the income and costs below'"
-                    :tone="summary.monthly_net >= 0 ? 'good' : 'bad'"
-                />
-            </div>
+            <HoldingSummary
+                v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
+                :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
+            />
 
-            <p v-if="parent" class="text-sm text-fin-grey-600">
-                Held inside
-                <Link :href="`/finance/fleet/${parent.id}`" class="font-medium text-fin-green-600 hover:underline">{{ parent.name }}</Link>,
-                and taxed as it is.
-            </p>
-            <p v-if="flotilla" class="text-sm text-fin-grey-600">
-                Part of
-                <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>,
-                and sails in its armada.
-            </p>
-            <p v-if="payroll.length" class="text-sm text-fin-grey-600">
-                Paid into by payroll:
-                <template v-for="(line, index) in payroll" :key="line.id">
-                    <Link :href="`/finance/paychecks/${line.flow_id}`" class="font-medium text-fin-green-600 hover:underline">{{ line.label }}</Link>
-                    from {{ line.job }} ({{ money(line.current_monthly_amount) }}/mo)<template v-if="index < payroll.length - 1">, </template>
-                </template>.
-                Its monthly contribution follows them.
-            </p>
-            <p v-if="holding.payment_account_name && !card" class="text-sm text-fin-grey-600">
-                Paid from
-                <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ holding.payment_account_name }}</Link>.
-            </p>
-            <p v-if="secured_by" class="text-sm text-fin-grey-600">
-                Secured against
-                <Link :href="`/finance/fleet/${secured_by.id}`" class="font-medium text-fin-green-600 hover:underline">{{ secured_by.name }}</Link>.
-            </p>
-            <p v-if="secured_debts.length" class="text-sm text-fin-grey-600">
-                Borrowed against it:
-                <template v-for="(debt, index) in secured_debts" :key="debt.id">
-                    <Link :href="`/finance/fleet/${debt.id}`" class="font-medium text-fin-green-600 hover:underline">{{ debt.name }}</Link>
-                    ({{ money(debt.value) }})<template v-if="index < secured_debts.length - 1">, </template>
-                </template>
-            </p>
             <p v-if="holding.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>
 
             <Card
-                v-if="canHoldAccounts || isCompound" title="Accounts inside" flush
-                subtitle="Optional. Split this account into the accounts it is made of — a brokerage account at each custodian, say — and it is worth their sum."
+                v-if="isCompound" title="Accounts inside" flush
+                subtitle="The accounts it is made of. It is worth their sum."
             >
                 <template #actions>
                     <button v-if="canHoldAccounts" type="button" class="fin-btn fin-btn-quiet" @click="addingChild = true"><IconPlus :size="16" /> Account</button>
                 </template>
 
-                <p v-if="!isCompound" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
-                    None — this account stands for itself, at the value you gave it{{ holding.positions_count ? ' through its positions' : '' }}.
-                </p>
-
-                <div v-else class="overflow-x-auto">
+                <div class="relative overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead>
                             <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
@@ -277,16 +204,12 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 </div>
             </Card>
 
-            <Card v-if="isAsset && takesPositions" title="Positions" subtitle="What the account holds. Optional — with none, the account is worth the balance you gave it." flush>
+            <Card v-if="isAsset && positions.length" title="Positions" subtitle="What the account holds. Its value and growth are worked out from them." flush>
                 <template #actions>
                     <button type="button" class="fin-btn fin-btn-quiet" @click="openPosition()"><IconPlus :size="16" /> Position</button>
                 </template>
 
-                <p v-if="!positions.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
-                    Not itemised. Add funds, stocks or coins to have the value and the growth rate worked out from them.
-                </p>
-
-                <div v-else class="overflow-x-auto">
+                <div class="relative overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead>
                             <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
@@ -322,27 +245,30 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
             <LoanHistory v-if="history.length" :history="history" @edit-record="(entry) => recordForm = { open: true, record: entry }" @edit-escrow="editingEscrow = true" />
 
-            <BalanceHistoryCard :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
-
-            <!-- A card has fees instead, in its summary. An income already on one still shows, so nothing is counted unseen. -->
-            <div v-if="!card || income.length" class="grid items-start gap-5 xl:grid-cols-2">
-                <Card title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>
+            <!-- An income on a card still shows, though none can be added there, so nothing is counted unseen. -->
+            <div v-if="income.length || (expenses.length && !card)" class="grid grid-cols-1 items-start gap-5" :class="income.length && expenses.length && !card ? 'xl:grid-cols-2' : ''">
+                <Card v-if="income.length" title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="addFlow('income')"><IconPlus :size="16" /> Income</button>
                     </template>
 
-                    <p v-if="!income.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Rent, dividends, distributions — whatever this throws off.</p>
-                    <FlowTable v-else :flows="income" :show-holding="false" @edit="editFlow" />
+                    <FlowTable :flows="income" :show-holding="false" @edit="editFlow" />
                 </Card>
 
-                <Card v-if="!card" title="What it costs" :subtitle="`${money(summary.monthly_expenses)} a month`" flush>
+                <Card v-if="expenses.length && !card" title="What it costs" :subtitle="`${money(summary.monthly_expenses)} a month`" flush>
                     <template #actions>
                         <button type="button" class="fin-btn fin-btn-quiet" @click="addFlow('expense')"><IconPlus :size="16" /> Expense</button>
                     </template>
 
-                    <p v-if="!expenses.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Insurance, upkeep, management fees, service contracts.</p>
-                    <FlowTable v-else :flows="expenses" :show-holding="false" @edit="editFlow" />
+                    <FlowTable :flows="expenses" :show-holding="false" @edit="editFlow" />
                 </Card>
+            </div>
+
+            <BalanceHistoryCard :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
+
+            <div v-if="unused.length" class="flex flex-wrap items-center gap-2 text-xs text-fin-grey-500">
+                <span>Not used here yet:</span>
+                <button v-for="section in unused" :key="section.label" type="button" class="fin-btn fin-btn-quiet" @click="section.add"><IconPlus :size="16" /> {{ section.label }}</button>
             </div>
         </div>
 

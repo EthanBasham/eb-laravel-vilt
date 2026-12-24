@@ -12,8 +12,8 @@ import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
 import LoanRecordForm from '../Components/LoanRecordForm.vue';
-import StatTile from '../Components/StatTile.vue';
-import { asDate, money, moneyExact, moneySigned, percent } from '../lib/format';
+import SummaryFigures from '../Components/SummaryFigures.vue';
+import { asDate, money, moneyExact, moneySigned, percent, signTone } from '../lib/format';
 
 /**
  * One flotilla: its asset, the loans against it, and what it earns and
@@ -55,6 +55,16 @@ const equityReturn = computed(() => {
     return `Earning ${percent(earned.total, 1)} a year: ${percent(earned.appreciation, 1)} appreciation ${signed(earned.principal)} principal ${signed(earned.cash_flow)} cash flow${props.flotilla.vacancy_rate ? ' after vacancy' : ''}`;
 });
 
+const figures = computed(() => [
+    { label: 'Value', value: money(props.flotilla.value), hint: props.flotilla.asset ? `Growing ${percent(props.flotilla.asset.expected_rate)} a year` : 'No property recorded' },
+    { label: 'Owed', value: money(props.flotilla.owed), hint: props.flotilla.loans.length ? `${props.flotilla.loans.length} ${props.flotilla.loans.length === 1 ? 'loan' : 'loans'} against it` : 'Owned outright' },
+    { label: 'Equity', value: money(props.flotilla.equity), hint: equityReturn.value },
+    {
+        label: 'Monthly cash flow', value: moneySigned(props.flotilla.cash_flow), tone: signTone(props.flotilla.cash_flow),
+        hint: props.flotilla.cash_yield !== null && (props.flows.length || props.flotilla.loans.length) ? `After loan payments, ${percent(props.flotilla.cash_yield)} cash yield a year` : 'Income less costs and loan payments',
+    },
+]);
+
 // How it was bought, as far as it is recorded: the Real Estate Projector reads it.
 const isRealEstate = computed(() => props.flotilla.kind === 'real_estate');
 const purchase = computed(() => [
@@ -91,16 +101,24 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
         </template>
 
         <div class="flex flex-col gap-5">
-            <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <StatTile feature label="Value" :value="money(flotilla.value)" :hint="flotilla.asset ? `Growing ${percent(flotilla.asset.expected_rate)} a year` : 'No property recorded'" />
-                <StatTile label="Owed" :value="money(flotilla.owed)" :hint="flotilla.loans.length ? `${flotilla.loans.length} ${flotilla.loans.length === 1 ? 'loan' : 'loans'} against it` : 'Owned outright'" />
-                <StatTile label="Equity" :value="money(flotilla.equity)" :hint="equityReturn" />
-                <StatTile
-                    label="Monthly cash flow" :value="moneySigned(flotilla.cash_flow)"
-                    :hint="flotilla.cash_yield !== null && (flows.length || flotilla.loans.length) ? `After loan payments · ${percent(flotilla.cash_yield)} cash yield a year` : 'Income less costs and loan payments'"
-                    :tone="flotilla.cash_flow >= 0 ? 'good' : 'bad'"
-                />
-            </div>
+            <Card>
+                <SummaryFigures :figures="figures" />
+
+                <!-- The property is a holding of its own in the fleet. -->
+                <div class="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-fin-grey-100 pt-4 text-sm text-fin-grey-600">
+                    <template v-if="flotilla.asset">
+                        <span>
+                            The property:
+                            <Link :href="`/finance/fleet/${flotilla.asset.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.asset.name }}</Link><template v-if="flotilla.asset.institution">, {{ flotilla.asset.institution }}</template><template v-if="flotilla.asset.contribution">, with {{ moneyExact(flotilla.asset.contribution) }} added a month</template>
+                        </span>
+                        <button type="button" class="fin-icon-btn" :aria-label="`Edit ${flotilla.asset.name}`" @click="holdingForm = { holding: flotilla.asset }"><IconPencil :size="16" /></button>
+                    </template>
+                    <template v-else>
+                        <span>No property recorded.</span>
+                        <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'asset' }"><IconPlus :size="16" /> Property</button>
+                    </template>
+                </div>
+            </Card>
 
             <p v-if="flotilla.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ flotilla.notes }}</p>
 
@@ -121,33 +139,6 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                 </dl>
             </Card>
 
-            <Card title="What it is" subtitle="The property, a holding of its own in your fleet. What is borrowed against it is below." flush>
-                <template v-if="!flotilla.asset" #actions>
-                    <button type="button" class="fin-btn fin-btn-quiet" @click="holdingForm = { side: 'asset' }"><IconPlus :size="16" /> Property</button>
-                </template>
-
-                <p v-if="!flotilla.asset" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">No property recorded.</p>
-                <div v-else class="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-fin-grey-200 px-5 py-4">
-                    <div class="min-w-[14rem] flex-1">
-                        <Link :href="`/finance/fleet/${flotilla.asset.id}`" class="font-medium text-fin-black hover:text-fin-green-600 hover:underline">{{ flotilla.asset.name }}</Link>
-                        <span class="block text-xs text-fin-grey-500">{{ [flotilla.asset.type_label, flotilla.asset.institution].filter(Boolean).join(' · ') }}</span>
-                    </div>
-                    <div class="text-right text-sm">
-                        <span class="text-fin-charcoal">{{ percent(flotilla.asset.expected_rate) }}</span>
-                        <span class="block text-xs text-fin-grey-500">growth a year</span>
-                    </div>
-                    <div v-if="flotilla.asset.contribution" class="text-right text-sm">
-                        <span class="text-fin-charcoal">{{ moneyExact(flotilla.asset.contribution) }}</span>
-                        <span class="block text-xs text-fin-grey-500">added a month</span>
-                    </div>
-                    <div class="text-right text-sm">
-                        <span class="font-medium text-fin-black">{{ money(flotilla.asset.value) }}</span>
-                        <span class="block text-xs text-fin-grey-500">value</span>
-                    </div>
-                    <button type="button" class="fin-icon-btn" :aria-label="`Edit ${flotilla.asset.name}`" @click="holdingForm = { holding: flotilla.asset }"><IconPencil :size="16" /></button>
-                </div>
-            </Card>
-
             <LoanHistory
                 :history="history" :loans="flotilla.loans"
                 @edit-loan="(id) => holdingForm = { holding: loanById(id) }" @refinance="(id) => refinance(loanById(id))"
@@ -158,7 +149,7 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                 </template>
             </LoanHistory>
 
-            <div class="grid items-start gap-5 xl:grid-cols-2">
+            <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(flotilla.monthly_income)} a month`" flush>
                     <template #actions>
                         <button v-if="flotilla.asset" type="button" class="fin-btn fin-btn-quiet" @click="addFlow('income')"><IconPlus :size="16" /> Income</button>

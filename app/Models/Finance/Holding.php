@@ -1184,6 +1184,7 @@ class Holding extends OwnedModel
             'has_own_name' => $this->has_own_name,
             'institution' => $this->institution,
             'balance' => $this->balance,
+            'balance_on' => $this->balance_on?->toDateString(),
             'value' => $this->value,
             // Of a Roth account, how much was paid in; null is not known.
             'contributed' => $this->contributed,

@@ -40,6 +40,8 @@ class HoldingBoard
         $income = (float) $holding->flows->where('direction', 'income')->sum->current_monthly_amount;
         $expenses = (float) $holding->flows->where('direction', 'expense')->sum->current_monthly_amount;
 
+        $months = $this->balances->forHolding($holding);
+
         return [
             'holding' => $holding->props,
             'parent' => $holding->parent?->only(['id', 'name', 'type']),
@@ -54,7 +56,9 @@ class HoldingBoard
             // What has changed about a loan, newest first.
             'history' => $holding->is_asset ? [] : $this->history->for($holding),
             // Its balance at each balance update, by month.
-            'balance_history' => $this->balances->forHolding($holding),
+            'balance_history' => $months,
+            // How far its balance has moved this year.
+            'change' => $this->changeThisYear($holding, $months),
             // A credit card's rewards, charges and statements.
             'card' => $holding->has_rewards ? $this->cards->for($user, $holding) : null,
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
@@ -65,6 +69,11 @@ class HoldingBoard
                 'monthly_income' => round($income, 2),
                 'monthly_expenses' => round($expenses, 2),
                 'monthly_net' => round($income - $expenses, 2),
+                // What an asset losing value costs to have: what it costs to
+                // run, its loans' interest, and the value it loses.
+                'monthly_cost' => $holding->is_asset && $holding->expected_rate < 0
+                    ? round($expenses + (float) $holding->securedDebts->sum(fn (Holding $debt): float => $debt->value * $debt->expected_rate / 100 / 12) - $holding->value * $holding->expected_rate / 100 / 12, 2)
+                    : null,
                 // Cash thrown off in a year against what the holding is worth.
                 'cash_yield' => $holding->value > 0 ? round(($income - $expenses) * 12 / $holding->value * 100, 2) : null,
             ],
@@ -73,5 +82,24 @@ class HoldingBoard
             'assets' => Holding::query()->onlyOwnedBy($user)->onlyTopLevel()->onlyAssets()->whereKeyNot($holding->id)
                 ->inDefaultOrder()->get(Holding::NAMING_COLUMNS)->map->only(['id', 'name'])->values(),
         ];
+    }
+
+    /**
+     * How far its balance is from the last recorded before this year, or
+     * with none, the earliest this year. Null with nothing to measure from.
+     *
+     * @param  list<array<string, mixed>>  $months  BalanceHistoryBoard::forHolding(), newest first.
+     * @return array{amount: float, since: string}|null
+     */
+    private function changeThisYear(Holding $holding, array $months): ?array
+    {
+        $months = collect($months);
+        $from = $months->first(fn (array $month): bool => $month['month'] < now()->format('Y').'-01') ?? $months->last();
+
+        if ($from === null || $from['month'] === now()->format('Y-m')) {
+            return null;
+        }
+
+        return ['amount' => round($holding->value - $from['balance'], 2), 'since' => $from['updates'][0]['taken_at']];
     }
 }

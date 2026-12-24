@@ -75,7 +75,7 @@ const editLabel = (entry) => ({
                 </div>
             </div>
 
-            <div v-if="entries.length" class="overflow-x-auto">
+            <div v-if="entries.length" class="relative overflow-x-auto">
                 <table class="w-full text-sm">
                     <thead>
                         <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
