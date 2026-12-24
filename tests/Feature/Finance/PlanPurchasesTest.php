@@ -209,3 +209,15 @@ it('saves a real estate strategy on a plan, only one of the user\'s own', functi
     $strategy->delete();
     expect(OperationPlan::query()->onlyOwnedBy($user)->sole()->real_estate_strategy_id)->toBeNull();
 });
+
+it('buys the same rentals whatever change is tried on the plan', function () {
+    // Each loses $200 a month: more savings would buy more of them.
+    $user = buyer(['property_tax' => 14400]);
+    $strategy = RealEstateStrategy::factory()->cash()->create(['user_id' => $user->id]);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id, 'real_estate_strategy_id' => $strategy->id]);
+    $board = app(OperationPlanBoard::class);
+
+    expect($board->for($user)['plans'][0]['purchases']['monthly_today'])->toEqual(-200)
+        ->and($board->reaching($user, $plan, 64))->toMatchArray(['status' => 'short'])
+        ->and($board->reaching($user, $plan, 64)['save'])->toBeGreaterThan(0);
+});

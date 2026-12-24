@@ -17,6 +17,7 @@ use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
+use Closure;
 
 /**
  * Operation Plans: every plan run whole over the same lifetime and set side
@@ -54,11 +55,18 @@ use App\Models\User;
  * until retirement (PlanPurchases). What they are worth and owe counts in net
  * worth; their costs, like a scenario's, are kept out of what a year has spent.
  *
+ * Someone retiring before 59½ lives on what the accounts give without a
+ * penalty until then, and bridge() says how far that goes. The cash reserve is
+ * spent after everything else, so it is not in it.
+ *
  * What heirs keep takes the income tax on inherited traditional money off,
  * and nothing for unsold gains, whose basis steps up.
  */
 class OperationPlanBoard
 {
+    /** What is saved a month is searched for in steps of this many dollars. */
+    private const SAVING_STEP = 25;
+
     public function __construct(
         private Fleet $fleet,
         private OutlookBoard $outlooks,
@@ -179,9 +187,10 @@ class OperationPlanBoard
      *
      * `age` is null when there is none to give, and `status` says why:
      * `retired` already, `never` at any age, or spending a `share` of what is
-     * left, which cannot run out. `now` is an age found at once.
+     * left, which cannot run out. `now` is an age found at once. `bridge` is
+     * bridge() of the plan retired at that age.
      *
-     * @return array<int, array{age: int|null, status: string, lacks_premium: bool}> By plan.
+     * @return array<int, array{age: int|null, status: string, lacks_premium: bool, bridge: array<string, mixed>|null}> By plan.
      */
     public function earliestRetirements(User $user): array
     {
@@ -194,7 +203,7 @@ class OperationPlanBoard
 
         return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, &$projections): array {
             $ages = $this->world($user, $plan, $plan->retirement_age)['ages'];
-            $none = fn (string $status): array => [$plan->id => ['age' => null, 'status' => $status, 'lacks_premium' => false]];
+            $none = fn (string $status): array => [$plan->id => ['age' => null, 'status' => $status, 'lacks_premium' => false, 'bridge' => null]];
 
             if ($ages['retirement'] <= $ages['now']) {
                 return $none('retired');
@@ -211,16 +220,24 @@ class OperationPlanBoard
             }, ['working' => $ages['last'] + 1, 'retired' => $ages['now']]);
             ['working' => $working, 'retired' => $retired] = $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"];
 
-            $lasts = function (int $age) use ($user, $plan, $realEstate, $working, $retired): bool {
+            $bridges = [];
+            $lasts = function (int $age) use ($user, $plan, $realEstate, $working, $retired, &$bridges): bool {
                 $world = $this->world($user, $plan, $age);
 
-                return $this->run($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), self::retiringIn($world['profile']->retirement_year, $working, $retired), withScenarios: true)['summary']['short_at_age'] === null;
+                $summary = $this->run($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), self::retiringIn($world['profile']->retirement_year, $working, $retired), withScenarios: true)['summary'];
+                $bridges[$age] = $summary['bridge'];
+
+                return $summary['short_at_age'] === null;
             };
-            $found = fn (int $age): array => [$plan->id => [
-                'age' => $age,
-                'status' => $age === $ages['now'] ? 'now' : 'found',
-                'lacks_premium' => $plan->health_premium === null && $age < RetirementEngine::MEDICARE_AGE,
-            ]];
+            // By reference: $lasts has yet to be asked.
+            $found = function (int $age) use ($plan, $ages, &$bridges): array {
+                return [$plan->id => [
+                    'age' => $age,
+                    'status' => $age === $ages['now'] ? 'now' : 'found',
+                    'lacks_premium' => $plan->health_premium === null && $age < RetirementEngine::MEDICARE_AGE,
+                    'bridge' => $bridges[$age],
+                ]];
+            };
 
             if ($lasts($ages['now'])) {
                 return $found($ages['now']);
@@ -230,15 +247,201 @@ class OperationPlanBoard
                 return $none('never');
             }
 
-            [$short, $enough] = [$ages['now'], $ages['last']];
+            return $found(self::least($ages['now'], $ages['last'], $lasts));
+        })->all();
+    }
 
-            while ($enough - $short > 1) {
-                $middle = intdiv($short + $enough, 2);
-                [$short, $enough] = $lasts($middle) ? [$short, $middle] : [$middle, $enough];
+    /**
+     * The least whole number that is enough, found by halving between one
+     * that is not and one that is.
+     *
+     * @param  callable(int): bool  $isEnough
+     */
+    private static function least(int $short, int $enough, callable $isEnough): int
+    {
+        while ($enough - $short > 1) {
+            $middle = intdiv($short + $enough, 2);
+            [$short, $enough] = $isEnough($middle) ? [$short, $middle] : [$middle, $enough];
+        }
+
+        return $enough;
+    }
+
+    /**
+     * What it would take for a plan to last, retired at an age: each of three
+     * changes on its own, from next January, or null where even the most of it
+     * is not enough.
+     *
+     *  - `save`: this much more a month until then, in today's dollars, after
+     *    tax, into taxable savings. No more than the household is paid.
+     *  - `spend`: this percentage less on living from next year on.
+     *  - `spend_retired`: the same, but only once retired.
+     *
+     * Living is what is spent day to day: loan payments, rentals, health
+     * insurance and scenarios stay as they are, and a plan that buys rentals
+     * buys the same ones. Where a withdrawal strategy
+     * sets what is taken a retired year, the percentage comes off that.
+     *
+     * Someone retired already keeps the age they have. `status` is `lasts` if
+     * nothing is needed, `share` if a share of what is left is spent, which
+     * cannot run out, or `short`.
+     *
+     * @return array<string, mixed>
+     */
+    public function reaching(User $user, OperationPlan $plan, int $age): array
+    {
+        $plan = $this->plans($user)->findOrFail($plan->id);
+        $now = $this->world($user, $plan, $plan->retirement_age)['ages'];
+        $world = $this->world($user, $plan, $now['retirement'] <= $now['now'] ? $plan->retirement_age : $age);
+        $ages = $world['ages'];
+        $holdings = $this->fleet->holdings($user, $world['profile']);
+        $rows = $this->project($plan, $this->fleet->flows($user), $holdings, $world['profile']);
+        $try = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $rows, withScenarios: true);
+        $lasts = fn (Closure $adjust): bool => $try($adjust)['summary']['short_at_age'] === null;
+
+        $asPlanned = $try();
+        $summary = $asPlanned['summary'];
+        $isShare = $plan->withdrawalStrategy?->spending_rule === 'percent';
+        $working = array_filter($asPlanned['rows'], fn (array $row): bool => ! $row['is_retired'] && $row['year'] > now()->year);
+        $result = [
+            'age' => $ages['retirement'],
+            'status' => $isShare ? 'share' : ($summary['short_at_age'] === null ? 'lasts' : 'short'),
+            'short_at_age' => $summary['short_at_age'],
+            'bridge' => $summary['bridge'],
+            'lacks_premium' => $plan->health_premium === null && max($ages['now'], $ages['retirement']) < RetirementEngine::MEDICARE_AGE,
+            // The years there are left to save more in.
+            'working_years' => count($working),
+            'save' => null,
+            'spend' => null,
+            'spend_retired' => null,
+        ];
+
+        if ($result['status'] !== 'short') {
+            return $result;
+        }
+
+        $saving = fn (int $steps): Closure => $this->savingMore($world, $steps * self::SAVING_STEP);
+        $most = $working === [] ? 0 : (int) floor(max(array_column($working, 'income')) / 12 / self::SAVING_STEP);
+
+        if ($most > 0 && $lasts($saving($most))) {
+            $result['save'] = self::least(0, $most, fn (int $steps): bool => $lasts($saving($steps))) * self::SAVING_STEP;
+        }
+
+        foreach (['spend' => $working === [] ? null : false, 'spend_retired' => true] as $key => $retiredOnly) {
+            $cuts = [];
+            $spending = function (int $percent) use ($plan, $world, $retiredOnly, &$cuts): Closure {
+                return $this->spendingLess($plan, $world, $percent / 100, (bool) $retiredOnly, $cuts);
+            };
+
+            // With no years left to work, the two are the same.
+            if ($retiredOnly === null || ! $lasts($spending(100))) {
+                continue;
             }
 
-            return $found($enough);
-        })->all();
+            $percent = self::least(0, 100, fn (int $percent): bool => $lasts($spending($percent)));
+            $try($spending($percent));
+            // What it comes to in the first year of it.
+            $result[$key] = ['percent' => $percent, 'monthly' => round((array_values($cuts)[0] ?? 0.0) / 12)];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Puts so much more a month, in today's dollars, into savings in each
+     * working year from the next: money in hand that is not taxed again.
+     *
+     * @param  array<string, mixed>  $world
+     * @return Closure(array<int, array<string, mixed>>, Collection<int, array<string, mixed>>): array<int, array<string, mixed>>
+     */
+    private function savingMore(array $world, float $monthly): Closure
+    {
+        return function (array $years) use ($world, $monthly): array {
+            foreach (array_keys($years) as $year) {
+                if ($year > now()->year && $year < $world['profile']->retirement_year) {
+                    $years[$year]['income'] += 12 * $monthly * $this->pricesIn($year, $world);
+                }
+            }
+
+            return $years;
+        };
+    }
+
+    /**
+     * Takes a share off what living costs in each year from the next, or in
+     * the retired ones alone.
+     *
+     * @param  array<string, mixed>  $world
+     * @param  array<int, float>  $cuts  Filled with what came off each year, in today's dollars.
+     * @return Closure(array<int, array<string, mixed>>, Collection<int, array<string, mixed>>): array<int, array<string, mixed>>
+     */
+    private function spendingLess(OperationPlan $plan, array $world, float $share, bool $retiredOnly, array &$cuts): Closure
+    {
+        $set = $plan->withdrawalStrategy?->spending_rule === 'fixed' ? $plan->withdrawalStrategy->spending_amount ?? 0.0 : null;
+
+        return function (array $years, Collection $rows) use ($world, $share, $retiredOnly, $set, &$cuts): array {
+            $cuts = [];
+            $living = $this->livingCosts($rows);
+
+            foreach (array_keys($years) as $year) {
+                $isRetired = $year >= $world['profile']->retirement_year;
+
+                if ($year <= now()->year || ($retiredOnly && ! $isRetired)) {
+                    continue;
+                }
+
+                $prices = $this->pricesIn($year, $world);
+                $cut = $share * ($isRetired && $set !== null ? $set * $prices : $living[$year] ?? 0.0);
+
+                if ($isRetired && $set !== null) {
+                    // The engine takes the set amount and these on top of it.
+                    $years[$year]['extra_costs'] = ($years[$year]['extra_costs'] ?? 0.0) - $cut;
+                } else {
+                    $years[$year]['expenses'] -= $cut;
+                }
+
+                $cuts[$year] = $cut / $prices;
+            }
+
+            return $years;
+        };
+    }
+
+    /**
+     * What each year's living costs that could be cut: no loan's payment, no
+     * rental's cost and nothing a scenario brings.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return array<int, float>
+     */
+    private function livingCosts(Collection $rows): array
+    {
+        $rented = self::rentedYears($rows);
+        $costs = [];
+
+        foreach ($rows->where('direction', 'expense') as $row) {
+            if (($row['is_loan'] ?? false) || $row['category'] === 'scenario') {
+                continue;
+            }
+
+            foreach ($row['series'] as $point) {
+                if (! isset($rented[$row['property'] ?? ''][$point['year']])) {
+                    $costs[$point['year']] = ($costs[$point['year']] ?? 0.0) + $point['amount'];
+                }
+            }
+        }
+
+        return $costs;
+    }
+
+    /**
+     * What a dollar today has become by a year, at the plan's inflation.
+     *
+     * @param  array<string, mixed>  $world
+     */
+    private function pricesIn(int $year, array $world): float
+    {
+        return (1 + $this->engine->inflationRate($world) / 100) ** ($year - now()->year);
     }
 
     /**
@@ -354,6 +557,21 @@ class OperationPlanBoard
      */
     private function run(OperationPlan $plan, RealEstatePlan $realEstate, array $world, Collection $holdings, Collection $rows, bool $withScenarios): array
     {
+        return $this->runner($plan, $realEstate, $world, $holdings, $rows, $withScenarios)();
+    }
+
+    /**
+     * A plan ready to run, as often as there are changes to try on it. What
+     * it buys is settled before any change: money a change frees is kept, and
+     * buys no more rentals.
+     *
+     * @param  array<string, mixed>  $world  From world().
+     * @param  Collection<int, Holding>  $holdings
+     * @param  Collection<int, array<string, mixed>>  $rows  From project().
+     * @return Closure(Closure|null=): array<string, mixed> Given a change, which turns the plan's years, and the rows behind them, into its own.
+     */
+    private function runner(OperationPlan $plan, RealEstatePlan $realEstate, array $world, Collection $holdings, Collection $rows, bool $withScenarios): Closure
+    {
         $profile = $world['profile'];
         $leaves = $this->fleet->leaves($holdings);
         $besides = $leaves->reject(fn (Holding $holding): bool => $this->isReserve($holding) || $holding->is_investable);
@@ -369,9 +587,13 @@ class OperationPlanBoard
             fn (array $rentals): array => array_column($simulate($yearsOf($rentals['rows'], $rentals), false)['rows'], 'taxable', 'year'),
         );
         $rows = $rentals['rows'] ?? $rows;
-        $years = $yearsOf($rows, $rentals);
+        $planned = $yearsOf($rows, $rentals);
 
-        return $this->withNetWorth($simulate($years, true), $world, $besides, $plan->outlook, $health, $this->unearned($rows, $years, $leaves), $events, $rentals);
+        return function (?Closure $adjust = null) use ($plan, $world, $besides, $health, $leaves, $rows, $planned, $simulate, $events, $rentals): array {
+            $years = $adjust === null ? $planned : $adjust($planned, $rows);
+
+            return $this->withNetWorth($simulate($years, true), $world, $besides, $plan->outlook, $health, $this->unearned($rows, $years, $leaves), $events, $rentals);
+        };
     }
 
     /**
@@ -464,17 +686,7 @@ class OperationPlanBoard
      */
     private function rentalCosts(Collection $rows, Collection $holdings): array
     {
-        // Each rental's years with rent: a home may be rented out later on.
-        $rented = [];
-
-        foreach ($rows->where('is_rental', true) as $row) {
-            foreach ($row['series'] as $point) {
-                if ($point['amount'] > 0) {
-                    $rented[$row['property']][$point['year']] = true;
-                }
-            }
-        }
-
+        $rented = self::rentedYears($rows);
         $loans = $holdings->reject->is_asset->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->property_key]);
         $costs = [];
 
@@ -489,6 +701,54 @@ class OperationPlanBoard
         }
 
         return $costs;
+    }
+
+    /**
+     * Each rental's years with rent: a home may be rented out later on.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return array<string, array<int, true>> By property and year.
+     */
+    private static function rentedYears(Collection $rows): array
+    {
+        $rented = [];
+
+        foreach ($rows->where('is_rental', true) as $row) {
+            foreach ($row['series'] as $point) {
+                if ($point['amount'] > 0) {
+                    $rented[$row['property']][$point['year']] = true;
+                }
+            }
+        }
+
+        return $rented;
+    }
+
+    /**
+     * How far the money that owes no penalty goes toward 59½: what a plan
+     * retires with of it, the age it is gone at (null if it gets there), what
+     * then has to be taken early, and the penalties on that. Null for a plan
+     * with no retired year before then.
+     *
+     * @param  list<array<string, mixed>>  $retired  The engine's retired rows.
+     * @return array{opens_with: float, gone_at_age: int|null, early: float, penalties: float}|null
+     */
+    private static function bridge(array $retired): ?array
+    {
+        $before = array_filter($retired, fn (array $row): bool => $row['age'] < RetirementEngine::PENALTY_FREE_AGE);
+
+        if ($before === []) {
+            return null;
+        }
+
+        $gone = array_filter($before, fn (array $row): bool => $row['early'] > 1 || $row['unmet'] > 1);
+
+        return [
+            'opens_with' => $before[array_key_first($before)]['accessible'],
+            'gone_at_age' => $gone === [] ? null : $gone[array_key_first($gone)]['age'],
+            'early' => array_sum(array_column($before, 'early')),
+            'penalties' => array_sum(array_column($before, 'penalty')),
+        ];
     }
 
     /**
@@ -665,6 +925,7 @@ class OperationPlanBoard
                 'bought' => $rentals === null ? null : count($rentals['bought']),
                 'rent_at_retirement' => $rentals === null || $retired === [] ? null : $retired[0]['rent_left'],
                 'short_at_age' => $run['summary']['short_at_age'],
+                'bridge' => self::bridge(array_values(array_filter($run['rows'], fn (array $row): bool => $row['is_retired']))),
                 // The first year passive income covers living, and whether every year after does.
                 'passive_age' => $first['age'] ?? null,
                 'passive_year' => $first['year'] ?? null,

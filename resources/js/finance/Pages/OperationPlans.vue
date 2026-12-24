@@ -7,11 +7,13 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
+import PlanTarget from '../Components/PlanTarget.vue';
 import SavingsStrategyList from '../Components/SavingsStrategyList.vue';
 import ScenarioGrid from '../Components/ScenarioGrid.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
 import { age, useStrategyBoard } from '../composables/useStrategyBoard';
+import { reachesPenaltyFree, takenEarly } from '../lib/bridge';
 import { chartColors, colorOf, money, moneyBrief, moneyBriefSigned, moneySigned } from '../lib/format';
 
 /**
@@ -53,7 +55,7 @@ const props = defineProps({
     pay: Array,
     // { id, name, cost, is_rented }: what can be sold or rented out.
     properties: Array,
-    // By plan id, { age, status, lacks_premium }. Deferred: undefined until it arrives.
+    // By plan id, { age, status, lacks_premium, bridge }. Deferred: undefined until it arrives.
     earliest_retirements: Object,
 });
 
@@ -194,7 +196,25 @@ const earliest = (plan) => {
     const years = `${Math.abs(gap)} ${Math.abs(gap) === 1 ? 'year' : 'years'}`;
     const against = gap === 0 ? 'As planned' : `${years} ${gap > 0 ? 'before' : 'after'} the plan`;
 
-    return { text: found.status === 'now' ? `${found.age}, now` : found.age, note: found.lacks_premium ? `${against}, with no health insurance counted` : against };
+    return {
+        text: found.status === 'now' ? `${found.age}, now` : found.age,
+        note: found.lacks_premium ? `${against}, with no health insurance counted` : against,
+        early: takenEarly(found.bridge),
+    };
+};
+
+// Whether what can be reached without a penalty lasts until 59½. Only plans
+// that retire before then have anything to say.
+const hasBridge = computed(() => props.plans.some((plan) => plan.summary.bridge));
+
+const bridge = ({ bridge: found }) => {
+    if (!found) return { text: '—', note: 'Retires after 59½' };
+
+    const opens = `Retires with ${money(found.opens_with)} of it`;
+
+    return reachesPenaltyFree(found)
+        ? { text: 'Yes', note: opens }
+        : { text: `Gone at ${found.gone_at_age}`, note: [opens, takenEarly(found)].filter(Boolean).join('; '), isShort: true };
 };
 
 const passive = ({ passive_age: from, passive_year: year, passive_holds: holds, passive_share: share }) => ({
@@ -271,7 +291,15 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             </template>
                                             {{ earliest(plan).text }}
                                             <span v-if="earliest(plan).note" class="block text-xs text-fin-grey-500">{{ earliest(plan).note }}</span>
+                                            <span v-if="earliest(plan).early" class="block text-xs text-fin-grey-500">{{ earliest(plan).early }}</span>
                                         </Deferred>
+                                    </td>
+                                </tr>
+                                <tr v-if="hasBridge" class="border-b border-fin-grey-100">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal" title="Taxable savings, what you paid into a Roth, and work plans open to you by then">Penalty-free money lasts to 59½</th>
+                                    <td v-for="plan in plans" :key="plan.id" class="px-3 py-2.5 text-right" :class="bridge(plan.summary).isShort ? 'text-fin-red-600' : 'text-fin-black'">
+                                        {{ bridge(plan.summary).text }}
+                                        <span class="block text-xs text-fin-grey-500">{{ bridge(plan.summary).note }}</span>
                                     </td>
                                 </tr>
                                 <tr class="border-b border-fin-grey-100">
@@ -302,6 +330,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     </div>
                 </Card>
 
+                <PlanTarget :plans="plans" :profile="profile" />
+
                 <Card v-if="buysRentals" title="Rentals bought" subtitle="Each January until you retire, when your taxable savings at the end of the year before cover it.">
                     <ul class="flex flex-col gap-1.5 text-sm text-fin-charcoal">
                         <li v-for="plan in purchases" :key="plan.id"><span class="font-medium text-fin-black">{{ plan.name }}</span>: {{ plan.text }} <span :class="{ 'text-fin-red-600': plan.losing }">{{ plan.each }}</span></li>
@@ -321,7 +351,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     </ul>
                 </Card>
 
-                <div class="grid gap-5 xl:grid-cols-2">
+                <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
                     <Card title="Net worth" subtitle="Everything owned less everything owed, year by year.">
                         <LineChart :series="lines('net_worth')" :height="240" :format-x="age" :x-ticks="6" />
                     </Card>
@@ -403,7 +433,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
                     <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending.</template>
                     <template v-if="hasHealth">Health insurance before 65 is kept out of a plan's yearly spending: it is the full premium you entered, rising with inflation, with no Marketplace subsidy, which a low-income year could bring.</template>
-                    Before 59½, what you paid into a Roth comes out free and its growth is taxed with a 10% penalty, as traditional money is, but for a 457(b) or the 401(k) or 403(b) of a job you leave at 55 or later. Money that owes a penalty is used only when the rest is gone, and an HSA last of all.
+                    Before 59½, what you paid into a Roth comes out free and its growth is taxed with a 10% penalty, as traditional money is, but for a 457(b) or the 401(k) or 403(b) of a job you leave at 55 or later. Money that owes a penalty is used only when the rest is gone, and an HSA last of all. Your checking and cash are not in the penalty-free money, though spending them owes nothing.
                 </p>
             </template>
         </div>
