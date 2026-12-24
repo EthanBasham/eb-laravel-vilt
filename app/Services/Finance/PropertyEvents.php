@@ -180,17 +180,35 @@ class PropertyEvents
     {
         $key = $asset->property_key;
 
-        // Rented already, by the fleet or an earlier scenario.
-        if ($result['rows']->contains(fn (array $row): bool => $row['is_rental'] && ($row['property'] ?? null) === $key)) {
+        $from = $scenario->starts_on;
+        $lastYear = max($plan['years']);
+        // Its first whole year, or the only part of one.
+        $firstYear = min($lastYear, $from->month === 1 ? $from->year : $from->year + 1);
+        $isRentOfIt = fn (array $row): bool => $row['is_rental'] && ($row['property'] ?? null) === $key;
+
+        // Rented by then already, by the fleet or an earlier scenario. A rent
+        // that has ended by then is no bar.
+        if ($result['rows']->contains(fn (array $row): bool => $isRentOfIt($row) && collect($row['series'])->contains(fn (array $point): bool => $point['year'] >= $firstYear && $point['amount'] > 0))) {
             return;
         }
 
-        $from = $scenario->starts_on;
-        $lastYear = max($plan['years']);
         $land = ($asset->flotilla?->land_percent ?? (float) config('finance.real_estate.land_percent')) / 100;
         // A home turned rental is depreciated on what it cost, or on what it
         // was worth when it was, if that was less.
-        $schedule = ['basis' => min($this->costOf($scenario, $asset), $this->valueAt($asset, $from, $settings)) * (1 - $land), 'from' => $from];
+        // What a time rented before took off it is not taken again.
+        $taken = $result['rows']->contains($isRentOfIt) ? $this->depreciatedBefore($from, $asset, null) : 0.0;
+        $schedule = ['basis' => max(0.0, min($this->costOf($scenario, $asset), $this->valueAt($asset, $from, $settings)) * (1 - $land) - $taken), 'from' => $from, 'taken' => $taken];
+
+        // Nor is its interest: the rent that ended carries both to the end of the plan.
+        $result['rows'] = $result['rows']->map(function (array $row) use ($isRentOfIt, $scenario): array {
+            if ($isRentOfIt($row)) {
+                foreach ($row['property_deductions'] ?? [] as $year => $amount) {
+                    $row['property_deductions'][$year] = $amount * (1 - $scenario->monthsIn($year) / 12);
+                }
+            }
+
+            return $row;
+        });
 
         $kept = $result['rows']->filter(fn (array $row): bool => $row['direction'] === 'expense' && ($row['property'] ?? null) === $key);
         $rent = $costs = $deductions = [];
@@ -232,8 +250,7 @@ class PropertyEvents
 
         $result['rented_out'][$asset->id] = $schedule;
 
-        // Its first whole year, or the only part of one.
-        $year = min($lastYear, $from->month === 1 ? $from->year : $from->year + 1);
+        $year = $firstYear;
         $paid = $costs[$year] + $result['rows']
             ->filter(fn (array $row): bool => ($row['is_loan'] ?? false) && $loans->contains('id', $row['holding_id'] ?? null))
             ->concat($kept)
@@ -274,7 +291,7 @@ class PropertyEvents
      * What has been taken off a rental's rent for depreciation by the time it
      * is sold.
      *
-     * @param  array{basis: float, from: Carbon}|null  $schedule  A home's, if a scenario rented it out.
+     * @param  array{basis: float, from: Carbon, taken: float}|null  $schedule  A home's, if a scenario rented it out; `taken` is from a time before that.
      */
     private function depreciatedBefore(Carbon $sold, Holding $asset, ?array $schedule): float
     {
@@ -283,7 +300,7 @@ class PropertyEvents
 
         return $basis === null || $from === null
             ? 0.0
-            : RentalProjection::depreciatedThrough($basis, $from, (float) config('finance.real_estate.depreciation_years'), $sold->copy()->subMonth());
+            : ($schedule['taken'] ?? 0.0) + RentalProjection::depreciatedThrough($basis, $from, (float) config('finance.real_estate.depreciation_years'), $sold->copy()->subMonth());
     }
 
     /**

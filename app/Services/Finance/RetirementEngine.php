@@ -249,6 +249,9 @@ class RetirementEngine
                 'own' => $contributionOf($holding) - $employer[$holding->id]['total'],
                 'employer' => $employer[$holding->id]['total'],
                 'match' => $employer[$holding->id]['match'],
+                'value' => $holding->value,
+                // The account it is part of, if it is inside one.
+                'whole_id' => $holding->parent_id ?? $holding->id,
             ]])->all(),
             'growth_rate' => $growthRate,
             'growth_rates' => [
@@ -330,6 +333,38 @@ class RetirementEngine
         }
 
         return $access;
+    }
+
+    /**
+     * The world with the work plans that open on leaving a job at 55 or later
+     * decided again, by what is paid in as work ends rather than today: a
+     * savings strategy may start or stop paying into one. See earlyAccess().
+     *
+     * @param  array<string, mixed>  $world
+     * @param  array<int, float>  $paid  What each account takes in the last working year, by its id.
+     * @return array<string, mixed>
+     */
+    public function openedBy(array $world, array $paid): array
+    {
+        $ages = $world['ages'];
+
+        if ($ages['now'] >= $ages['retirement'] || $ages['retirement'] < self::SEPARATION_AGE) {
+            return $world;
+        }
+
+        $plans = collect($world['accounts'])->filter(fn (array $account): bool => $account['bucket'] === 'deferred' && in_array($account['plan_type'], ['401k', '403b'], true));
+
+        foreach ($plans->groupBy('whole_id', preserveKeys: true) as $accounts) {
+            $isOpen = $accounts->keys()->sum(fn (int $id): float => $paid[$id] ?? 0.0) > 0;
+
+            foreach ($accounts as $id => $account) {
+                $wasOpen = $account['part'] === 'traditional_open';
+                $world['accounts'][$id]['part'] = $isOpen ? 'traditional_open' : null;
+                $world['access']['traditional_open'] += $account['value'] * ((int) $isOpen - (int) $wasOpen);
+            }
+        }
+
+        return $world;
     }
 
     /**
@@ -910,7 +945,7 @@ class RetirementEngine
             // A year with money to spare saves it, unless a rule says how
             // much is taken to be spent: then the spare is spent too, but for
             // what is left of a windfall.
-            $saved = $target === null ? max(0.0, -$shortfall) : min($windfall, max(0.0, $rmd - $target));
+            $saved = $target === null ? max(0.0, -$shortfall) : min(max(0.0, $windfall), max(0.0, $rmd - $target));
             $spendable = $target === null
                 ? $expenses - $unmet
                 : $cashIncome + $rmd + $fromTaxable + $fromTraditional + $fromRoth + $fromReserve + $withheld - $tax - $irmaa - $topUp - $saved;
@@ -1020,6 +1055,9 @@ class RetirementEngine
                 'withdrawn' => round(($rmd + $fromTaxable + $fromTraditional + $fromRoth) / $level),
                 'spendable' => round($spendable / $level),
                 'unmet' => $target === null ? round($unmet / $level) : 0.0,
+                // Nothing left to pay what the year was to have, a spending
+                // rule's amount included.
+                'is_short' => $unmet > 1,
                 // Interest and dividends paid by taxable savings, counted in
                 // `income`, and the gain realised by selling them.
                 'savings_income' => round(($interest + $dividends) / $level),

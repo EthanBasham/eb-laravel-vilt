@@ -351,16 +351,33 @@ class OperationPlanBoard
      * and how far markets may carry it from them. What following one keeps
      * (PlanTracker).
      *
-     * @return array{opening_money: float, opening_net_worth: float, inflation_rate: float, growth_rate: float, rows: list<array<string, mixed>>, balances: list<array{age: int, p10: float, p50: float, p90: float}>}
+     * `even` is its first year with nothing in it that has a date, neither a
+     * scenario nor a one-time amount; `behind` is that with the one-time
+     * amounts whose day has gone by.
+     *
+     * @return array{opening_money: float, opening_net_worth: float, inflation_rate: float, growth_rate: float, even: array<string, mixed>, behind: array<string, mixed>, rows: list<array<string, mixed>>, balances: list<array{age: int, p10: float, p50: float, p90: float}>}
      */
     public function forecast(User $user, OperationPlan $plan): array
     {
-        ['world' => $world, 'holdings' => $holdings, 'planned' => $planned, 'markets' => $markets] = $this->asPlanned($user, $this->plans($user)->findOrFail($plan->id));
+        $plan = $this->plans($user)->findOrFail($plan->id);
+        ['world' => $world, 'holdings' => $holdings, 'projected' => $projected, 'planned' => $planned, 'markets' => $markets] = $this->asPlanned($user, $plan);
+        $realEstate = RealEstatePlan::for($user);
+        $oneTime = $this->fleet->flowLeaves($this->fleet->flows($user))->where('frequency', 'once');
+        $firstWithout = function (Collection $flows) use ($plan, $realEstate, $world, $holdings, $projected): array {
+            $left = $flows->pluck('id')->flip();
+            $rows = $projected->map(fn (array $row): array => $left->has($row['id']) || $left->has($row['percent_of_id'] ?? '')
+                ? ScenarioEvents::scaled($row, fn (): float => 0.0)
+                : $row);
+
+            return $this->run($plan, $realEstate, $world, $holdings, $rows, withScenarios: false)['rows'][0];
+        };
 
         return [
             'opening_money' => array_sum($world['balances']) + $world['reserve'],
             'opening_net_worth' => $this->fleet->totals($holdings)['net_worth'],
             ...Arr::only($planned['assumptions'], ['inflation_rate', 'growth_rate']),
+            'even' => $firstWithout($oneTime),
+            'behind' => $firstWithout($oneTime->reject(fn (Flow $flow): bool => $flow->starts_on?->lt(today()) ?? false)),
             'rows' => $planned['rows'],
             'balances' => $markets['balances'],
         ];
@@ -370,14 +387,15 @@ class OperationPlanBoard
      * A plan as it is set, its scenarios with it, run steady and through many
      * markets.
      *
-     * @return array{world: array<string, mixed>, holdings: Collection<int, Holding>, planned: array<string, mixed>, markets: array<string, mixed>}
+     * @return array{world: array<string, mixed>, holdings: Collection<int, Holding>, projected: Collection<int, array<string, mixed>>, planned: array<string, mixed>, markets: array<string, mixed>}
      */
     private function asPlanned(User $user, OperationPlan $plan): array
     {
         $settings = MonteCarloRun::for($user);
         $world = $this->world($user, $plan, $plan->retirement_age);
         $holdings = $this->fleet->holdings($user, $world['profile']);
-        $run = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $this->project($plan, $this->fleet->flows($user), $holdings, $world['profile']), withScenarios: true);
+        $projected = $this->project($plan, $this->fleet->flows($user), $holdings, $world['profile']);
+        $run = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $projected, withScenarios: true);
         $steady = $run['market'](['shocks' => [], 'inflation' => []])['rows'];
         $planned = $run['plan']();
         // What a year has to spend beside what is said to be for living on.
@@ -387,7 +405,7 @@ class OperationPlanBoard
             'return_volatility' => $settings->return_volatility,
         ];
 
-        return compact('world', 'holdings', 'planned', 'markets');
+        return compact('world', 'holdings', 'projected', 'planned', 'markets');
     }
 
     /**
@@ -656,7 +674,7 @@ class OperationPlanBoard
         $world = $this->engine->world($user, $plan->outlook, $retirementAge);
         $world['reserve'] = (float) $this->fleet->leaves($this->fleet->holdings($user, $world['profile']))->filter(self::isReserve(...))->sum->value;
 
-        return $world;
+        return $plan->savingsStrategy === null ? $world : $this->engine->openedBy($world, $this->savings->paidAtTheEnd($world, $plan->savingsStrategy));
     }
 
     /** Whether a holding is money that could be spent: an account a plan draws on, or its reserve. */
@@ -897,7 +915,7 @@ class OperationPlanBoard
             return null;
         }
 
-        $gone = array_filter($before, fn (array $row): bool => $row['early'] > 1 || $row['unmet'] > 1);
+        $gone = array_filter($before, fn (array $row): bool => $row['early'] > 1 || $row['is_short']);
 
         return [
             'opens_with' => $before[array_key_first($before)]['accessible'],

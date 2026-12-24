@@ -274,3 +274,21 @@ it('keeps strategies to their owner', function () {
     expect($strategy->refresh()->steps)->toHaveCount(1)
         ->and(SavingsStrategy::query()->count())->toBe(1);
 });
+
+it('opens the work plan a strategy pays into as work ends at 55 or later', function (float $today, float $paid, ?string $until, bool $isPenalised) {
+    $user = saver();
+    Profile::query()->onlyOwnedBy($user)->update(['birth_date' => '1972-01-15', 'retirement_age' => 56]);
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 0]);
+    $plan = Holding::factory()->for($user)->retirement('traditional', '401k')->create(['balance' => 600000, 'annual_rate' => 0, 'monthly_contribution' => $today]);
+
+    $rows = savedUnder($user, SavingsStrategy::factory()->paying($plan, $paid, until: $until)->create(['user_id' => $user->id]));
+
+    // At 59, with what was saved beside it spent.
+    expect($rows[2031]['withdrawn'])->toBeGreaterThan(0)
+        ->and($rows[2031]['penalty'] > 0)->toBe($isPenalised);
+})->with([
+    'starts paying in' => [0, 1000, null, false],
+    'stops for good' => [1000, 0, null, true],
+    'pays in, then stops before work ends' => [0, 1000, '2026-12-31', true],
+    'as today' => [1000, 1000, null, false],
+]);

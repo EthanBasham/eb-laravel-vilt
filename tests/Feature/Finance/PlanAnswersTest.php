@@ -422,3 +422,17 @@ it('answers the page about a share of markets, and only for a plan of one\'s own
 
     $this->actingAs(User::factory()->create())->postJson($url, ['percent' => 85])->assertNotFound();
 });
+
+it('says the bridge gives out when an amount set to be spent runs out', function () {
+    $user = answerSeeker();
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 100000]);
+    Flow::query()->onlyOwnedBy($user)->where('name', 'Pay')->delete();
+    Flow::query()->onlyOwnedBy($user)->where('name', 'Living')->delete();
+    $rule = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'fixed', 'spending_amount' => 40000]);
+    OperationPlan::factory()->create(['user_id' => $user->id, 'retirement_age' => 55, 'withdrawal_strategy_id' => $rule->id]);
+
+    $summary = app(OperationPlanBoard::class)->for($user)['plans'][0]['summary'];
+
+    expect($summary['short_at_age'])->toBe(57)
+        ->and($summary['bridge'])->toMatchArray(['gone_at_age' => 57, 'early' => 0]);
+});

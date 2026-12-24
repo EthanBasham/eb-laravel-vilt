@@ -6788,3 +6788,13 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - Editing the plan, or switching a scenario on or off, marks it as changed since. A strategy or outlook edited is not noticed.
 - Limits: a year's change is taken to come evenly; a month with an account since removed shows no figure for money.
 - One new migration to run in production.
+
+## 2026-12-23 — Finance: fixes from reviewing the Operation Plans branch
+
+- `RetirementEngine`: a sale that leaves less than the tax on it was found twice under a spending rule. `is_short` is new on each year, since
+  `unmet` is 0 under a rule; the bridge to 59½ reads it. `PlanMarkets::RESULTS_VERSION` is 2.
+- A work plan opens at 55 by what is paid in as work ends: `RetirementEngine::openedBy()` decides again under a savings strategy.
+- `PlanTracker`: the part of the year gone is taken from a year with nothing dated in it. Scenarios and one-time amounts are all to come, or all gone.
+- `PropertyEvents`: a home let in the past can be rented out again; depreciation already taken is not taken twice.
+- Editing or removing a scenario touches the plans it is on, so a followed plan says it has changed.
+- "Work it out" for a plan already retired no longer calls off its own request.

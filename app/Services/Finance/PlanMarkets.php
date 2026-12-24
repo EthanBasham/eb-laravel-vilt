@@ -28,7 +28,7 @@ class PlanMarkets
     private const CRASH = -40.0;
 
     /** Raised whenever the engine or what is reported here changes, so that nothing worked out before is shown. */
-    private const RESULTS_VERSION = 1;
+    private const RESULTS_VERSION = 2;
 
     /**
      * How often it lasts, as a percentage of the markets, and the age it runs

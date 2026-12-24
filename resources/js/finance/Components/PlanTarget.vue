@@ -32,14 +32,17 @@ const answer = ref(null);
 const ask = () => {
     const name = plan.value.name;
 
-    // Someone retired already has no age to pick: theirs is kept.
-    if (isRetired.value) request.retirement_age = props.profile.age;
-
     answer.value = null;
     request.cancel();
     // A refusal is shown from `request.errors`, and an overtaken request has no answer.
     request.post(`/finance/plans/${plan.value.id}/target`).then((result) => { answer.value = { ...result, name }; }).catch(() => {});
 };
+
+// Someone retired already has no age to pick: theirs is kept. Set as the plan
+// is chosen, since a change of age while asking would call the question off.
+watch([isRetired, () => props.profile.age], () => {
+    if (isRetired.value) request.retirement_age = props.profile.age;
+}, { immediate: true });
 
 // An answer is of the plans as they were: an edit, or another choice, ends it.
 watch([() => props.plans, planId, () => request.retirement_age], () => {
