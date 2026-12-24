@@ -28,4 +28,5 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/Http/Requests/Finance/** | .ai/rules/requests-finance.md |
 | app/{Models/Finance/{SavingsStrategy,SavingsStep},Services/Finance/{SavingsSchedule,OperationPlanBoard,RetirementEngine}}.php | .ai/rules/savings-strategy-savings-step-services-finance.md |
 | app/{Models/Finance/Scenario,Services/Finance/ScenarioEvents,Services/Finance/OperationPlanBoard,Http/Controllers/Finance/ScenarioController,Http/Requests/Finance/SaveScenarioRequest}.php | .ai/rules/scenario-controller-http-requests-finance.md |
+| app/{Services/Finance/{PropertyEvents,ScenarioEvents,OutlookBoard,OperationPlanBoard,RetirementEngine},Models/Finance/{Scenario,Flotilla,Holding},Http/Requests/Finance/SaveScenarioRequest}.php | .ai/rules/scenario-flotilla-holding-http-requests-finance.md |
 | tests/Feature/Wot/** | .ai/rules/wot.md |

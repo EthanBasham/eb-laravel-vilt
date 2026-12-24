@@ -72,7 +72,7 @@ class GuestFleet
             $realEstate = $this->copyRealEstateStrategies($source, $guest);
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
-            $this->copyOperationPlans($source, $guest, $outlooks, $claims, $withdrawals, $strategies, $this->copySavingsStrategies($source, $guest, $holdings), $realEstate, $this->copyScenarios($source, $guest, $flows));
+            $this->copyOperationPlans($source, $guest, $outlooks, $claims, $withdrawals, $strategies, $this->copySavingsStrategies($source, $guest, $holdings), $realEstate, $this->copyScenarios($source, $guest, $flows, $holdings));
             $this->copyMonteCarloRun($source, $guest);
             $this->copyBalanceUpdates($source, $guest, $holdings);
             $this->copyTaxPayments($source, $guest);
@@ -571,9 +571,10 @@ class GuestFleet
 
     /**
      * @param  array<int, int>  $flows
+     * @param  array<int, int>  $holdings
      * @return array<int, int> New id by old.
      */
-    private function copyScenarios(User $source, User $guest, array $flows): array
+    private function copyScenarios(User $source, User $guest, array $flows, array $holdings): array
     {
         $ids = [];
 
@@ -589,6 +590,9 @@ class GuestFleet
                 'windfall_amount' => $this->money($row['windfall_amount']),
                 'replaces_flow_id' => $this->mapped($flows, $row['replaces_flow_id']),
                 'lost_flow_id' => $this->mapped($flows, $row['lost_flow_id']),
+                'holding_id' => $this->mapped($holdings, $row['holding_id']),
+                'cost_basis' => $this->money($row['cost_basis']),
+                'monthly_rent' => $this->money($row['monthly_rent']),
             ]);
         }
 

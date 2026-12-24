@@ -62,6 +62,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read array{on: string|null, interest: float}|null $payoff
  * @property-read string $full_name
  * @property-read bool $is_asset
+ * @property-read bool $is_rented
  * @property-read float $value
  * @property-read float $signed_value
  * @property-read ?float $available_credit
@@ -505,11 +506,22 @@ class Holding extends OwnedModel
     }
 
     /**
-     * The walk behind both: each month's payment, keyed "Y-m", and what is
-     * owed at the end of each year.
+     * What will be owed as a month opens, before its payment: today's
+     * balance for this one.
      *
      * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting
-     * @return array{payments: array<string, float>, balances: array<int, float>}
+     */
+    public function balanceBefore(Carbon $month, array $setting = []): float
+    {
+        return $this->ahead($month->year, $setting)['openings'][$month->format('Y-m')] ?? 0.0;
+    }
+
+    /**
+     * The walk behind these: each month's payment and what is owed as it
+     * opens, keyed "Y-m", and what is owed at the end of each year.
+     *
+     * @param  array{annual_rate?: float|null, monthly_contribution?: float|null, overrides?: array<int|string, float|int>|null}  $setting
+     * @return array{payments: array<string, float>, openings: array<string, float>, balances: array<int, float>}
      */
     private function ahead(int $lastYear, array $setting): array
     {
@@ -521,6 +533,7 @@ class Holding extends OwnedModel
         $isMade = ! $this->isPaymentToCome();
         $settledFrom = $this->firstPaymentDue()?->format('Y-m') ?? '';
         $months = [];
+        $openings = [];
         $balances = [];
 
         for ($year = $today->year; $year <= $lastYear; $year++) {
@@ -528,6 +541,7 @@ class Holding extends OwnedModel
 
             for ($month = $isThisYear ? $today->month : 1; $month <= 12; $month++) {
                 $key = sprintf('%d-%02d', $year, $month);
+                $openings[$key] = $balance;
                 $refinanced = $key < $settledFrom ? $this->refinancedPaymentIn(Carbon::create($year, $month, 1)) : null;
 
                 if ($refinanced !== null) {
@@ -550,7 +564,7 @@ class Holding extends OwnedModel
             $balances[$year] = $balance;
         }
 
-        return ['payments' => $months, 'balances' => $balances];
+        return ['payments' => $months, 'openings' => $openings, 'balances' => $balances];
     }
 
     /** The month the loan as it stands is first paid: after its latest refinance, or else its closing. Null when not recorded. */
@@ -1118,6 +1132,12 @@ class Holding extends OwnedModel
     protected function propertyKey(): Attribute
     {
         return Attribute::get(fn (): string => $this->flotilla_id ? "flotilla-{$this->flotilla_id}" : 'holding-'.($this->secured_by_id ?? $this->id));
+    }
+
+    /** Whether rent comes in from it, now or to come: from its flotilla, if it is in one. */
+    protected function isRented(): Attribute
+    {
+        return Attribute::get(fn (): bool => ($this->flotilla?->flows ?? $this->flows)->contains(fn (Flow $flow): bool => $flow->is_rental && ! $flow->is_past));
     }
 
     protected function props(): Attribute

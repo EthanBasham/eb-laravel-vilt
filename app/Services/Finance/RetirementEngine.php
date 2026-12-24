@@ -152,6 +152,9 @@ class RetirementEngine
 
     /** No year loses more than this, however unlucky a market. */
     public const WORST_RETURN = -95.0;
+
+    /** The most depreciation recaptured on a sale is taxed at, federally. */
+    private const RECAPTURE_RATE = 0.25;
     public function __construct(
         private Fleet $fleet,
         private TaxCalculator $tax,
@@ -660,14 +663,23 @@ class RetirementEngine
             // state may exclude some of, as it may Social Security — whose
             // taxed part moves with the rest.
             $kinds = $years[$year]['kinds'] ?? ['social_security' => 0.0, 'retirement' => 0.0];
-            $taxOnYear = function (float $extra, float $realised, array $less = []) use ($taxOn, $taxed, $kinds, $taxedBenefit, $index, $age): float {
+            // A property sold this year may have depreciation to recapture:
+            // ordinary income, but at no more than 25% federally.
+            $recapture = $years[$year]['recapture'] ?? 0.0;
+            $taxOnYear = function (float $extra, float $realised, array $less = []) use ($taxOn, $taxed, $kinds, $taxedBenefit, $index, $age, $recapture): float {
                 $fromBenefit = $taxedBenefit($extra, $realised);
 
-                return $taxOn([
+                $tax = fn (float $leftOut): array => $taxOn([
                     ...$taxed,
-                    'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit - ($less['income_only'] ?? 0.0),
+                    'income_only' => ($taxed['income_only'] ?? 0.0) + $extra + $fromBenefit - ($less['income_only'] ?? 0.0) - $leftOut,
                     'capital_gains' => ($taxed['capital_gains'] ?? 0.0) + $realised - ($less['capital_gains'] ?? 0.0),
-                ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra])['total'];
+                ], $index, $age, [...$kinds, 'social_security' => $kinds['social_security'] + $fromBenefit, 'retirement' => $kinds['retirement'] + $extra]);
+                $whole = $tax(0.0);
+
+                // What is left out is the sale's own, recapture and all.
+                return $recapture <= 0 || $less !== []
+                    ? $whole['total']
+                    : $whole['total'] - max(0.0, $whole['income'] - $tax($recapture)['income'] - self::RECAPTURE_RATE * $recapture);
             };
 
             // What can be taken without a penalty: at 59½, everything but an
@@ -716,6 +728,12 @@ class RetirementEngine
             if ($target !== null) {
                 $received = $years[$year]['windfall'] ?? [];
                 $taxedPart = array_filter($received, fn (string $taxation): bool => $taxation !== '', ARRAY_FILTER_USE_KEY);
+
+                // What a sale is taxed on is not what it brings in.
+                foreach ($years[$year]['sale_taxed'] ?? [] as $taxation => $amount) {
+                    $taxedPart[$taxation] = ($taxedPart[$taxation] ?? 0.0) + $amount;
+                }
+
                 $windfall = array_sum($received) - ($taxedPart === [] ? 0.0 : $taxOnYear($rmd, 0.0) - $taxOnYear($rmd, 0.0, $taxedPart));
                 $target += ($years[$year]['extra_costs'] ?? 0.0) - $windfall;
             }

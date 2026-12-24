@@ -55,6 +55,7 @@ use Database\Factories\Finance\FlotillaFactory;
  * @property-read float $vacancy_loss
  * @property-read array{total: float, appreciation: float, principal: float, cash_flow: float}|null $return_on_equity
  * @property-read ?float $cash_invested
+ * @property-read ?float $cost_basis
  * @property-read ?float $depreciable_basis
  * @property-read ?Carbon $in_service_on
  * @property-read array<string, mixed> $props
@@ -329,6 +330,12 @@ class Flotilla extends OwnedModel
         });
     }
 
+    /** What it cost, for tax: the price, closing costs and improvements. Null without a price. */
+    protected function costBasis(): Attribute
+    {
+        return Attribute::get(fn (): ?float => $this->purchase_price === null ? null : $this->purchase_price + (float) $this->closing_costs + (float) $this->improvements);
+    }
+
     /**
      * What a rental is depreciated on: the price, closing costs and
      * improvements, less the land (config finance.real_estate.land_percent
@@ -337,13 +344,13 @@ class Flotilla extends OwnedModel
     protected function depreciableBasis(): Attribute
     {
         return Attribute::get(function (): ?float {
-            if ($this->purchase_price === null) {
+            if ($this->cost_basis === null) {
                 return null;
             }
 
             $land = $this->land_percent ?? (float) config('finance.real_estate.land_percent');
 
-            return ($this->purchase_price + (float) $this->closing_costs + (float) $this->improvements) * (1 - $land / 100);
+            return $this->cost_basis * (1 - $land / 100);
         });
     }
 

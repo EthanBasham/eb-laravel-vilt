@@ -6726,3 +6726,16 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   equity and 1031 exchanges.
 - Found by rerunning the engine once per buying year: six plans, four of them buying, take about 2.3 s.
 - Checked: 2,976 runs of the retirement tabs identical.
+
+## 2026-12-23 — Finance: selling a property and renting out a home (Operation Plans phase 4, steps 2 and 3)
+
+- Two scenario kinds, `sell` and `rent_out`, on six new `fin_scenarios` columns. `PropertyEvents` does both, called by `ScenarioEvents`.
+- **A sale** is at the plan's own value for the property that month, less selling costs and its loans. Its rent, costs and payments stop. Taxed
+  in `yearly()`: depreciation recaptured at up to 25%, the rest as a long-term gain, less the $250,000/$500,000 home exclusion if it was
+  lived in; losses carried by the rentals are used up. The cost comes from the flotilla, or is asked for.
+- **A home rented out** keeps its costs and loan, now set against the rent, and is depreciated on the lower of its cost and its value then.
+- `spent` stays level across both, as for other scenarios. New `covered_by_rent` so a set spending amount is only cut by costs the rent
+  was not paying.
+- `PlanPurchases`' reserve now counts a rental's costs only in years it has rent, since a home can become one later.
+- Limits: a loss on a sale saves no tax, no net investment income tax (nowhere in the app), and only what is linked to the property ends.
+- Checked: 2,976 runs of the retirement tabs identical.

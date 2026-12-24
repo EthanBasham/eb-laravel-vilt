@@ -8,7 +8,6 @@ use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
-use App\Models\Finance\OutlookHolding;
 use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\RealEstateStrategy;
@@ -63,6 +62,7 @@ class OperationPlanBoard
         private Fleet $fleet,
         private OutlookBoard $outlooks,
         private PlanPurchases $purchases,
+        private PropertyEvents $properties,
         private RetirementEngine $engine,
         private SavingsSchedule $savings,
         private ScenarioEvents $scenarios,
@@ -220,7 +220,7 @@ class OperationPlanBoard
                 return [...$settings, 'without' => null, ...$without];
             }
 
-            $events = $this->scenarios->apply($projected, $plan->scenarios, $profile);
+            $events = $this->scenarios->apply($projected, $plan->scenarios, $profile, $leaves, $plan->outlook);
 
             return [
                 ...$settings,
@@ -270,7 +270,7 @@ class OperationPlanBoard
         foreach ($years as $year => $figures) {
             $years[$year] = [
                 ...$figures,
-                'extra_costs' => ($figures['extra_costs'] ?? 0.0) + ($events['costs'][$year] ?? 0.0),
+                'extra_costs' => ($figures['extra_costs'] ?? 0.0) + ($events['costs'][$year] ?? 0.0) + ($events['covered_by_rent'][$year] ?? 0.0),
                 'windfall' => $events['windfalls'][$year] ?? [],
                 'contribution_share' => $events['contribution_shares'][$year] ?? 1.0,
             ];
@@ -280,8 +280,8 @@ class OperationPlanBoard
     }
 
     /**
-     * What the rentals already owned cost each year, their loans' payments
-     * included: what a reserve for them is measured by.
+     * What the rentals already owned cost in each year they are rented, their
+     * loans' payments included: what a reserve for them is measured by.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  Collection<int, Holding>  $holdings
@@ -289,13 +289,25 @@ class OperationPlanBoard
      */
     private function rentalCosts(Collection $rows, Collection $holdings): array
     {
-        $rentals = $rows->where('is_rental', true)->pluck('property')->flip();
-        $loans = $holdings->filter(fn (Holding $holding): bool => ! $holding->is_asset && $rentals->has("flotilla-{$holding->flotilla_id}"))->pluck('id')->flip();
+        // Each rental's years with rent: a home may be rented out later on.
+        $rented = [];
+
+        foreach ($rows->where('is_rental', true) as $row) {
+            foreach ($row['series'] as $point) {
+                if ($point['amount'] > 0) {
+                    $rented[$row['property']][$point['year']] = true;
+                }
+            }
+        }
+
+        $loans = $holdings->reject->is_asset->mapWithKeys(fn (Holding $holding): array => [$holding->id => $holding->property_key]);
         $costs = [];
 
         foreach ($rows->where('direction', 'expense') as $row) {
-            if ($rentals->has($row['property'] ?? '') || $loans->has($row['holding_id'] ?? '')) {
-                foreach ($row['series'] as $point) {
+            $property = $row['property'] ?? $loans->get($row['holding_id'] ?? '') ?? '';
+
+            foreach ($row['series'] as $point) {
+                if (isset($rented[$property][$point['year']])) {
                     $costs[$point['year']] = ($costs[$point['year']] ?? 0.0) + $point['amount'];
                 }
             }
@@ -354,6 +366,14 @@ class OperationPlanBoard
                 'plans' => $plans->filter(fn (OperationPlan $plan): bool => $plan->scenarios->contains($scenario))->pluck('name')->values()->all(),
             ])->values(),
             'scenario_kinds' => config('finance.scenario_kinds'),
+            // What can be sold, or rented out if it is not already.
+            'properties' => $this->fleet->leaves($this->fleet->holdings($user))->where('type', 'real_estate')->map(fn (Holding $holding): array => [
+                'id' => $holding->id,
+                'name' => $holding->name,
+                // For tax: null when it is not recorded, and has to be asked for.
+                'cost' => $holding->flotilla?->cost_basis,
+                'is_rented' => $holding->is_rented,
+            ])->values(),
             'max_scenarios' => (int) config('finance.scenarios.max'),
             'expenses' => $recurring->reject->is_income->map($choice)->sortBy('name')->values(),
             'pay' => $recurring->filter(fn (Flow $flow): bool => $flow->is_income && $flow->is_earned)->map($choice)->sortBy('name')->values(),
@@ -377,8 +397,8 @@ class OperationPlanBoard
         $years = array_column($run['rows'], 'year');
         $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
         [$assets, $debts] = $besides->partition(fn (Holding $holding): bool => $holding->is_asset);
-        $property = $this->yearEnds($assets, $years, $settings);
-        $owed = $this->yearEnds($debts, $years, $settings);
+        $property = $this->properties->yearEnds($assets, $years, $settings);
+        $owed = $this->properties->yearEnds($debts, $years, $settings);
         $inflation = 1 + $this->engine->inflationRate($world) / 100;
         $prices = 1.0;
         $rows = [];
@@ -444,6 +464,8 @@ class OperationPlanBoard
                 'retirement_age' => $world['ages']['retirement'],
             ],
             'rows' => $rows,
+            // What scenarios sell or rent out, in today's dollars.
+            'properties' => array_map(fn (array $event): array => array_map(fn (mixed $figure): mixed => is_float($figure) ? round($figure) : $figure, $event), $events['properties'] ?? []),
             'purchases' => $rentals === null ? null : [
                 'years' => array_column($rentals['bought'], 'year'),
                 // A lender's minimum it did not meet, though the cash was there.
@@ -474,34 +496,5 @@ class OperationPlanBoard
                 'heirs_keep' => $last['net_worth'] - $run['summary']['heir_tax'],
             ],
         ];
-    }
-
-    /**
-     * What these holdings come to between them at the end of each year, in
-     * that year's dollars.
-     *
-     * @param  Collection<int, Holding>  $holdings
-     * @param  list<int>  $years
-     * @param  Collection<int, OutlookHolding>  $settings  The outlook's, by holding.
-     * @return array<int, float>
-     */
-    private function yearEnds(Collection $holdings, array $years, Collection $settings): array
-    {
-        $totals = array_fill_keys($years, 0.0);
-
-        foreach ($holdings as $holding) {
-            $setting = $settings->get($holding->id)?->only(['annual_rate', 'monthly_contribution', 'overrides']) ?? [];
-            $value = $holding->value;
-            $isHeld = $holding->type === 'credit_card' && ($setting['monthly_contribution'] ?? $holding->contribution) <= 0;
-            $owed = $holding->is_asset || $isHeld ? [] : $holding->balancesByYear(max($years), $setting);
-            $growth = $isHeld ? 1.0 : 1 + ($setting['annual_rate'] ?? $holding->expected_rate) / 100;
-
-            foreach ($years as $year) {
-                $value = $owed[$year] ?? (float) ($setting['overrides'][$year] ?? $value * $growth);
-                $totals[$year] += $value;
-            }
-        }
-
-        return $totals;
     }
 }

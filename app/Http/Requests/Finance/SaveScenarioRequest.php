@@ -5,6 +5,7 @@ namespace App\Http\Requests\Finance;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Validation\Rule;
 use App\Models\Finance\Flow;
+use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Scenario;
 
@@ -44,6 +45,12 @@ class SaveScenarioRequest extends FinanceRequest
                 'interim_monthly_income' => ['nullable', ...$money],
                 'pay_after_percent' => ['required', 'numeric', 'between:0,300'],
                 'windfall_amount' => ['required', ...$money, 'gt:0'],
+                'holding_id' => ['required', 'integer', $this->owned(Holding::class)->where('type', 'real_estate')],
+                'selling_percent' => ['required', 'numeric', 'between:0,30'],
+                'cost_basis' => ['nullable', ...$money],
+                'is_own_home' => ['nullable', 'boolean'],
+                'monthly_rent' => ['required', ...$money, 'gt:0'],
+                'vacancy_percent' => ['nullable', 'numeric', 'between:0,100'],
                 'windfall_taxation' => ['nullable', Rule::in(['income_only', 'capital_gains'])],
             ], array_flip($this->kindFields())),
         ];
@@ -61,6 +68,20 @@ class SaveScenarioRequest extends FinanceRequest
 
             if ($this->input('kind') === 'other' && ! $this->input('upfront_cost') && ! $this->input('monthly_cost')) {
                 $validator->errors()->add('upfront_cost', 'Give a one-time cost, a monthly one, or both.');
+            }
+
+            if (! in_array('holding_id', $this->kindFields(), true) || $validator->errors()->has('holding_id')) {
+                return;
+            }
+
+            $property = Holding::query()->with('flotilla')->find($this->input('holding_id'));
+
+            if ($this->input('cost_basis') === null && $property->flotilla?->cost_basis === null) {
+                $validator->errors()->add('cost_basis', 'What it cost is not recorded, so give it here: tax is worked out from it.');
+            }
+
+            if ($this->input('kind') === 'rent_out' && $property->is_rented) {
+                $validator->errors()->add('holding_id', 'It is rented out already.');
             }
         }];
     }

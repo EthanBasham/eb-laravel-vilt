@@ -786,6 +786,8 @@ class OutlookBoard
         // part of it that rises with inflation, and what is set against it.
         $properties = [];
         $rentals = $rows->where('is_rental', true)->pluck('property')->flip();
+        // A plan's properties sold, by year (PropertyEvents).
+        $sales = $rows->pluck('sale')->filter()->groupBy('year');
 
         foreach ($rows as $row) {
             $property = $row['property'] ?? null;
@@ -901,7 +903,7 @@ class OutlookBoard
         foreach (array_keys($years) as $year) {
             $byProperty = $properties[$year] ?? [];
 
-            if ($byProperty === [] && $carried <= 0) {
+            if ($byProperty === [] && $carried <= 0 && ! $sales->has($year)) {
                 continue;
             }
 
@@ -919,6 +921,28 @@ class OutlookBoard
                         $years[$year]['indexed_taxed'][$taxation] -= $reduction * $property['indexed'][$taxation] / $property['taxed'][$taxation];
                     }
                 }
+            }
+
+            if (! $sales->has($year)) {
+                continue;
+            }
+
+            // A sale's gain is taxed once the rents are settled. A rental's
+            // takes up losses carried so far, and the last rental's all that
+            // are left, against other income too.
+            [$ofRentals, $ofHomes] = $sales[$year]->partition(fn (array $sale): bool => $sale['is_rental']);
+            $isLast = $ofRentals->isNotEmpty() && ! collect($properties)->contains(fn (array $rented, int $in): bool => $in > $year && collect($rented)->contains(fn (array $property): bool => array_sum($property['taxed'] ?? []) > 0));
+            $freed = $isLast ? $carried : min($carried, $ofRentals->sum('recapture') + $ofRentals->sum('gain'));
+            $carried -= $freed;
+            $years[$year]['suspended_losses'] = $carried;
+            $years[$year]['recapture'] = $sales[$year]->sum('recapture');
+            $years[$year]['sale_taxed'] = [
+                'income_only' => $years[$year]['recapture'] - $freed,
+                'capital_gains' => $ofRentals->sum('gain') + $ofHomes->sum('gain'),
+            ];
+
+            foreach ($years[$year]['sale_taxed'] as $taxation => $amount) {
+                $years[$year]['taxed'][$taxation] = ($years[$year]['taxed'][$taxation] ?? 0.0) + $amount;
             }
         }
 

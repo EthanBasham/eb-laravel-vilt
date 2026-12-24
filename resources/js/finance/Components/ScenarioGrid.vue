@@ -17,6 +17,7 @@ const props = defineProps({
     max: { type: Number, required: true },
     expenses: { type: Array, required: true },
     pay: { type: Array, required: true },
+    properties: { type: Array, required: true },
 });
 
 const form = ref({ open: false, scenario: null });
@@ -59,7 +60,12 @@ const nameIn = (list, id) => list.find((item) => item.id === id)?.name;
 const details = (scenario) => {
     const down = scenario.down_percent >= 100 ? 'all cash' : `${scenario.down_percent}% down`;
 
+    const isProperty = ['sell', 'rent_out'].includes(scenario.kind);
+
     return [
+        isProperty && (nameIn(props.properties, scenario.holding_id) ?? 'The property is gone: pick another'),
+        scenario.kind === 'sell' && `${scenario.selling_percent}% to sell`,
+        scenario.monthly_rent && `rents for ${money(scenario.monthly_rent)} a month`,
         scenario.price && `${money(scenario.price)}, ${down}`,
         scenario.windfall_amount && money(scenario.windfall_amount),
         scenario.kind === 'job' && (scenario.loses_all_pay ? 'All pay' : nameIn(props.pay, scenario.lost_flow_id) ?? 'The income it stopped is gone: pick another'),
@@ -80,7 +86,7 @@ const details = (scenario) => {
         </template>
 
         <p v-if="!scenarios.length" class="px-5 pb-5 text-sm text-fin-grey-500">
-            None yet. Add a house, a car, a child, time out of work or a windfall, and see what it does to each plan.
+            None yet. Add a house, a car, a child, time out of work, a windfall or a property sold, and see what it does to each plan.
         </p>
 
         <div v-else class="overflow-x-auto">
@@ -117,6 +123,6 @@ const details = (scenario) => {
             </table>
         </div>
 
-        <ScenarioForm :open="form.open" :scenario="form.scenario" :kinds="kinds" :expenses="expenses" :pay="pay" @close="form.open = false" />
+        <ScenarioForm :open="form.open" :scenario="form.scenario" :kinds="kinds" :expenses="expenses" :pay="pay" :properties="properties" @close="form.open = false" />
     </Card>
 </template>

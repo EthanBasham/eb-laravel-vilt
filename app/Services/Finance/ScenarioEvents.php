@@ -3,6 +3,8 @@
 namespace App\Services\Finance;
 
 use Illuminate\Support\Collection;
+use App\Models\Finance\Holding;
+use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Scenario;
 
@@ -22,14 +24,19 @@ use App\Models\Finance\Scenario;
  * account contributions, the employer's included, there being no paycheck to
  * take them from.
  *
+ * What happens to a property already owned is PropertyEvents'.
+ *
  * A scenario whose month has gone by does nothing.
  */
 class ScenarioEvents
 {
+    public function __construct(private PropertyEvents $properties) {}
+
     /**
      * @param  Collection<int, array<string, mixed>>  $rows  From OutlookBoard::plan(). Left as they are.
      * @param  Collection<int, Scenario>  $scenarios
      * @param  Profile  $profile  The one projected with, under its outlook and retirement age.
+     * @param  Collection<int, Holding>  $holdings  Everything owned and owed, for what happens to a property.
      * @return array{
      *     rows: Collection<int, array<string, mixed>>,
      *     costs: array<int, float>,
@@ -37,15 +44,21 @@ class ScenarioEvents
      *     contribution_shares: array<int, float>,
      *     property: array<int, float>,
      *     debts: array<int, float>,
+     *     covered_by_rent: array<int, float>,
+     *     properties: list<array<string, mixed>>,
      * } All but the rows by year. `costs` is what they add to the year's
-     *   expenses, less what they save; `windfalls` is by tax treatment, '' for none.
+     *   expenses, less what they save; `windfalls` is by tax treatment, '' for none;
+     *   `covered_by_rent` is what of a change in `costs` is only rent lost with
+     *   them (or come in with them, below nothing); `properties` is what was
+     *   sold or rented out, for the page, in today's dollars.
      */
-    public function apply(Collection $rows, Collection $scenarios, Profile $profile): array
+    public function apply(Collection $rows, Collection $scenarios, Profile $profile, Collection $holdings, ?Outlook $outlook = null): array
     {
         $years = array_column($rows->first()['series'] ?? [], 'year') ?: range(now()->year, max(now()->year, $profile->birth_year + $profile->life_expectancy));
         $zeros = array_fill_keys($years, 0.0);
         $plan = ['years' => $years, 'birth_year' => $profile->birth_year, 'retirement_year' => $profile->retirement_year, 'inflation' => 1 + $profile->inflation_rate / 100];
-        $result = ['rows' => $rows->collect(), 'costs' => $zeros, 'windfalls' => [], 'contribution_shares' => [], 'property' => $zeros, 'debts' => $zeros];
+        $result = ['rows' => $rows->collect(), 'costs' => $zeros, 'windfalls' => [], 'contribution_shares' => [], 'property' => $zeros, 'debts' => $zeros, 'covered_by_rent' => $zeros, 'properties' => []];
+        $settings = $outlook?->outlookHoldings->keyBy('holding_id') ?? collect();
         $pay = $this->payByYear($rows);
 
         foreach ($scenarios->reject->is_past as $scenario) {
@@ -54,6 +67,10 @@ class ScenarioEvents
             $this->addCosts($result, $scenario, $plan);
             $this->addPurchase($result, $scenario, $plan);
             $this->addWindfall($result, $scenario, $plan);
+
+            if (in_array($scenario->kind, ['sell', 'rent_out'], true)) {
+                $this->properties->apply($result, $scenario, $plan, $profile, $holdings, $settings);
+            }
         }
 
         foreach ($this->payByYear($result['rows']) as $year => $left) {
@@ -82,8 +99,8 @@ class ScenarioEvents
                 return $row;
             }
 
-            return $this->scaled($row, function (int $year, float $amount) use (&$result, $scenario): float {
-                $left = $amount * (1 - $this->monthsIn($scenario, $year) / 12);
+            return self::scaled($row, function (int $year, float $amount) use (&$result, $scenario): float {
+                $left = $amount * (1 - $scenario->monthsIn($year) / 12);
                 $result['costs'][$year] += $left - $amount;
 
                 return $left;
@@ -114,22 +131,22 @@ class ScenarioEvents
                 return 1.0;
             }
 
-            $out = $this->monthsIn($scenario, $year, $scenario->months);
+            $out = $scenario->monthsIn($year, $scenario->months);
 
-            return 1 - ($out + ($this->monthsIn($scenario, $year) - $out) * (1 - $after)) / 12;
+            return 1 - ($out + ($scenario->monthsIn($year) - $out) * (1 - $after)) / 12;
         };
 
         $result['rows'] = $result['rows']->map(fn (array $row): array => $stopped->has($row['id']) || $stopped->has($row['percent_of_id'] ?? null)
-            ? $this->scaled($row, fn (int $year, float $amount): float => $amount * $share($year))
+            ? self::scaled($row, fn (int $year, float $amount): float => $amount * $share($year))
             : $row);
 
         foreach ($plan['years'] as $year) {
             if ($year < $plan['retirement_year']) {
-                $interim[$year] = ($scenario->interim_monthly_income ?? 0.0) * $this->monthsIn($scenario, $year, $scenario->months) * $this->prices($year, $plan);
+                $interim[$year] = ($scenario->interim_monthly_income ?? 0.0) * $scenario->monthsIn($year, $scenario->months) * self::prices($year, $plan);
             }
         }
 
-        $result['rows']->push($this->row($scenario, 'income', $interim, $plan, 'income_only'));
+        $result['rows']->push(self::row($scenario, 'income', $interim, $plan, 'income_only'));
     }
 
     /**
@@ -141,10 +158,12 @@ class ScenarioEvents
     private function addCosts(array &$result, Scenario $scenario, array $plan): void
     {
         $costs = [];
+        // A landlord's are the rental's own, set against its rent (PropertyEvents).
+        $monthly = $scenario->kind === 'rent_out' ? 0.0 : $scenario->monthly_cost ?? 0.0;
 
         foreach ($plan['years'] as $year) {
             $once = $year === $scenario->starts_on->year ? $scenario->upfront_cost ?? 0.0 : 0.0;
-            $costs[$year] = ($once + ($scenario->monthly_cost ?? 0.0) * $this->monthsIn($scenario, $year, $scenario->months)) * $this->prices($year, $plan);
+            $costs[$year] = ($once + $monthly * $scenario->monthsIn($year, $scenario->months)) * self::prices($year, $plan);
         }
 
         $this->addExpense($result, $scenario, $costs, $plan);
@@ -165,11 +184,11 @@ class ScenarioEvents
             return;
         }
 
-        $price = $scenario->price * $this->prices($bought, $plan);
+        $price = $scenario->price * self::prices($bought, $plan);
         $down = $price * min(100.0, $scenario->down_percent ?? 100.0) / 100;
         $balance = $price - $down;
         $growth = 1 + ($scenario->value_growth_rate ?? 0.0) / 100;
-        $value = $price * $growth ** ($this->monthsIn($scenario, $bought) / 12);
+        $value = $price * $growth ** ($scenario->monthsIn($bought) / 12);
         $monthlyRate = ($scenario->loan_rate ?? 0.0) / 1200;
         $term = max(1, $scenario->loan_months ?? 1);
         $payment = $monthlyRate > 0 ? $balance * $monthlyRate / (1 - (1 + $monthlyRate) ** -$term) : $balance / $term;
@@ -187,7 +206,7 @@ class ScenarioEvents
             }
 
             // The first payment is due the month after it is bought.
-            $due = $year === $bought ? $this->monthsIn($scenario, $year) - 1 : 12;
+            $due = $year === $bought ? $scenario->monthsIn($year) - 1 : 12;
 
             for ($month = 0; $month < $due && $balance > 0.005; $month++) {
                 $owed = $balance * (1 + $monthlyRate);
@@ -216,10 +235,10 @@ class ScenarioEvents
             return;
         }
 
-        $amount = $scenario->windfall_amount * $this->prices($year, $plan);
+        $amount = $scenario->windfall_amount * self::prices($year, $plan);
         $taxation = $scenario->windfall_taxation;
         $result['windfalls'][$year][$taxation ?? ''] = ($result['windfalls'][$year][$taxation ?? ''] ?? 0.0) + $amount;
-        $result['rows']->push($this->row($scenario, 'income', [$year => $amount], $plan, $taxation));
+        $result['rows']->push(self::row($scenario, 'income', [$year => $amount], $plan, $taxation));
     }
 
     /**
@@ -233,7 +252,7 @@ class ScenarioEvents
             $result['costs'][$year] += $amount;
         }
 
-        $result['rows']->push([...$this->row($scenario, 'expense', $amounts, $plan), 'is_loan' => $isLoan]);
+        $result['rows']->push([...self::row($scenario, 'expense', $amounts, $plan), 'is_loan' => $isLoan]);
     }
 
     /**
@@ -243,7 +262,7 @@ class ScenarioEvents
      * @param  array<string, mixed>  $plan
      * @return array<string, mixed>
      */
-    private function row(Scenario $scenario, string $direction, array $amounts, array $plan, ?string $taxation = null): array
+    public static function row(Scenario $scenario, string $direction, array $amounts, array $plan, ?string $taxation = null): array
     {
         return [
             'id' => "scenario-{$scenario->id}",
@@ -262,21 +281,9 @@ class ScenarioEvents
      * @param  callable(int, float): float  $amountIn  The year's new amount, from the year and the old.
      * @return array<string, mixed>
      */
-    private function scaled(array $row, callable $amountIn): array
+    public static function scaled(array $row, callable $amountIn): array
     {
         return [...$row, 'series' => array_map(fn (array $point): array => [...$point, 'amount' => $amountIn($point['year'], (float) $point['amount'])], $row['series'])];
-    }
-
-    /**
-     * How many months of a year fall within `$months` of its start, or, with
-     * none given, on or after it.
-     */
-    private function monthsIn(Scenario $scenario, int $year, ?int $months = null): int
-    {
-        // Months are counted from the start of the year.
-        $from = ($scenario->starts_on->year - $year) * 12 + $scenario->starts_on->month - 1;
-
-        return max(0, min(12, $months === null ? 12 : $from + $months) - max(0, $from));
     }
 
     /**
@@ -284,7 +291,7 @@ class ScenarioEvents
      *
      * @param  array<string, mixed>  $plan
      */
-    private function prices(int $year, array $plan): float
+    public static function prices(int $year, array $plan): float
     {
         return $plan['inflation'] ** max(0, $year - now()->year);
     }
