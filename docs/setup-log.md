@@ -6739,3 +6739,13 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - `PlanPurchases`' reserve now counts a rental's costs only in years it has rent, since a home can become one later.
 - Limits: a loss on a sale saves no tax, no net investment income tax (nowhere in the app), and only what is linked to the property ends.
 - Checked: 2,976 runs of the retirement tabs identical.
+
+## 2026-12-23 — Finance: earliest retirement age and passive income (Operation Plans phase 5, step 1)
+
+- **Earliest you could retire**, for each plan with everything else as set: the age at which the money lasts and a year sooner it does not,
+  found by halving. Deferred, so the page draws first. Two projections are spliced at each age tried rather than one made for each.
+- **Passive income covers living**: rent after costs and loans plus the interest and dividends taxable savings pay out, before tax, against
+  projected living costs. Growth, Social Security and retirement accounts are left out. A year-by-year column shows the share covered.
+- **Vacancy recorded on a flotilla now comes off its rent in plans**, from next year, with whatever is paid as a share of the rent. Plans'
+  figures moved for this; no other tab's did.
+- The age leans on flat expenses more than anything else on the page, so the notice about them says so.
