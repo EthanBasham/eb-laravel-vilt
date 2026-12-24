@@ -25,13 +25,16 @@ use Database\Factories\Finance\OperationPlanFactory;
  * Its health premium is paid from retirement until Medicare: null is not
  * set, 0 is none needed.
  *
+ * A real estate strategy buys rentals with the plan's own taxable savings
+ * until retirement, leaving `purchase_cushion` of them alone.
+ *
  * Scenarios are switched on for a plan one by one: a new one has none.
  *
  * It holds settings only; the figures are worked out by OperationPlanBoard.
  *
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'health_premium', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id', 'savings_strategy_id'])]
+#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'health_premium', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id', 'savings_strategy_id', 'real_estate_strategy_id', 'purchase_cushion'])]
 class OperationPlan extends OwnedModel
 {
     /** @use HasFactory<OperationPlanFactory> */
@@ -54,6 +57,8 @@ class OperationPlan extends OwnedModel
             'withdrawal_strategy_id' => 'integer',
             'conversion_strategy_id' => 'integer',
             'savings_strategy_id' => 'integer',
+            'real_estate_strategy_id' => 'integer',
+            'purchase_cushion' => 'float',
         ];
     }
 
@@ -103,6 +108,8 @@ class OperationPlan extends OwnedModel
             'withdrawal_strategy_id' => $this->withdrawal_strategy_id,
             'conversion_strategy_id' => $this->conversion_strategy_id,
             'savings_strategy_id' => $this->savings_strategy_id,
+            'real_estate_strategy_id' => $this->real_estate_strategy_id,
+            'purchase_cushion' => $this->purchase_cushion,
         ]);
     }
 
@@ -126,6 +133,12 @@ class OperationPlan extends OwnedModel
     public function outlook(): BelongsTo
     {
         return $this->belongsTo(Outlook::class);
+    }
+
+    /** @return BelongsTo<RealEstateStrategy, $this> */
+    public function realEstateStrategy(): BelongsTo
+    {
+        return $this->belongsTo(RealEstateStrategy::class);
     }
 
     /** @return BelongsTo<SavingsStrategy, $this> */

@@ -36,6 +36,8 @@ const props = defineProps({
     // Each with its steps, the plans using it and any limit it goes over.
     savings_strategies: Array,
     max_savings_strategies: Number,
+    // { id, name, description, is_partial }: from the Real Estate Strategizer.
+    real_estate_strategies: Array,
     // { id, name, own, employer, is_taxable }: what a step can pay into.
     accounts: Array,
     // Employer money that names no account, so no plan counts it.
@@ -70,6 +72,7 @@ const madeOf = (plan) => [
     nameIn(props.outlooks, plan.outlook_id) ?? 'As entered',
     `Retires at ${plan.assumptions.retirement_age}`,
     nameIn(props.savings_strategies, plan.savings_strategy_id),
+    plan.purchases && `Buys rentals: ${nameIn(props.real_estate_strategies, plan.real_estate_strategy_id)}`,
     nameIn(props.social_security_strategies, plan.social_security_strategy_id),
     nameIn(props.withdrawal_strategies, plan.withdrawal_strategy_id),
     nameIn(props.conversion_strategies, plan.conversion_strategy_id),
@@ -82,6 +85,27 @@ const madeOf = (plan) => [
  */
 // Only worth a row where some plan changes it.
 const changesSaving = computed(() => props.plans.some((plan) => plan.savings_strategy_id));
+
+const buysRentals = computed(() => props.plans.some((plan) => plan.purchases));
+
+// What each plan that buys does, or why it cannot.
+const purchases = computed(() => props.plans.filter((plan) => plan.purchases).map((plan) => {
+    const { years, refused_in: refusedIn, first_needs: needs, monthly_today: monthly } = plan.purchases;
+    const refused = refusedIn ? ` From ${refusedIn} a lender would turn it down: the rent does not cover enough of the payment.` : '';
+
+    const losing = monthly < 0;
+    const each = `Bought today, one would ${losing ? 'lose' : 'leave'} ${money(Math.abs(monthly))} a month after its costs and loan.`;
+
+    if (!years.length) {
+        const why = needs === null ? 'It is retired already, and a plan buys only until then.' : `Its taxable savings never reach the ${money(needs)} a first purchase takes, reserve included.`;
+
+        return { id: plan.id, name: plan.name, text: `Buys nothing. ${refused ? '' : why}${refused}`, each, losing };
+    }
+
+    const counts = years.reduce((all, year) => ({ ...all, [year]: (all[year] ?? 0) + 1 }), {});
+
+    return { id: plan.id, name: plan.name, text: `Buys in ${Object.entries(counts).map(([year, count]) => (count > 1 ? `${year} (${count})` : year)).join(', ')}.${refused}`, each, losing };
+}));
 
 const hasHealth = computed(() => props.plans.some((plan) => plan.summary.health > 0));
 
@@ -98,6 +122,10 @@ const figures = computed(() => [
     ...(hasHealth.value ? [{ key: 'health', label: 'Health insurance until 65' }] : []),
     ...(changesSaving.value ? [{ key: 'paid_in', label: 'You pay into accounts, until retirement' }] : []),
     ...(changesSaving.value && props.plans.some((plan) => plan.summary.employer_paid_in > 0) ? [{ key: 'employer_paid_in', label: 'Your employer adds' }] : []),
+    ...(buysRentals.value ? [
+        { key: 'bought', label: 'Rentals bought', isCount: true },
+        { key: 'rent_at_retirement', label: 'Left from their rent, first retired year' },
+    ] : []),
     { key: 'net_worth_at_retirement', label: 'Net worth at retirement' },
     { key: 'net_worth_at_end', label: 'Net worth at the end', best: 'high' },
     { key: 'heirs_keep', label: 'What heirs keep', best: 'high', strong: true },
@@ -112,6 +140,13 @@ const bestOf = (figure) => {
     if (figure.retiredOnly && !isSameRetirement.value) return null;
 
     return Math.max(...props.plans.map((plan) => plan.summary[figure.key] ?? -Infinity));
+};
+
+// Within a couple of dollars is a tie: each figure is rounded on its own.
+const isBest = (plan, figure) => {
+    const best = bestOf(figure);
+
+    return best !== null && plan.summary[figure.key] !== null && plan.summary[figure.key] >= best - 2;
 };
 
 const columnOf = (key) => selected.value.rows.map((row) => ({ x: row.age, y: row[key] }));
@@ -197,10 +232,10 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                     <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left" :class="figure.strong ? 'font-semibold text-fin-black' : 'font-medium text-fin-charcoal'">{{ figure.label }}</th>
                                     <td
                                         v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right"
-                                        :class="[figure.strong ? 'font-semibold' : '', plan.summary[figure.key] !== null && plan.summary[figure.key] === bestOf(figure) ? 'text-fin-green-600' : 'text-fin-black']"
-                                        :title="plan.summary[figure.key] === null ? undefined : money(plan.summary[figure.key])"
+                                        :class="[figure.strong ? 'font-semibold' : '', isBest(plan, figure) ? 'text-fin-green-600' : 'text-fin-black']"
+                                        :title="plan.summary[figure.key] === null || figure.isCount ? undefined : money(plan.summary[figure.key])"
                                     >
-                                        {{ plan.summary[figure.key] === null ? '—' : moneyBrief(plan.summary[figure.key]) }}
+                                        {{ plan.summary[figure.key] === null ? '—' : figure.isCount ? plan.summary[figure.key] : moneyBrief(plan.summary[figure.key]) }}
                                     </td>
                                 </tr>
                                 <tr v-if="hasScenarios" class="border-t border-fin-grey-100">
@@ -212,6 +247,15 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                             </tbody>
                         </table>
                     </div>
+                </Card>
+
+                <Card v-if="buysRentals" title="Rentals bought" subtitle="Each January until you retire, when your taxable savings at the end of the year before cover it.">
+                    <ul class="flex flex-col gap-1.5 text-sm text-fin-charcoal">
+                        <li v-for="plan in purchases" :key="plan.id"><span class="font-medium text-fin-black">{{ plan.name }}</span>: {{ plan.text }} <span :class="{ 'text-fin-red-600': plan.losing }">{{ plan.each }}</span></li>
+                    </ul>
+                    <p class="mt-3 text-xs leading-relaxed text-fin-grey-500">
+                        The property, its loan and its reserve are the ones set in the <Link href="/finance/real-estate" class="underline">Real Estate Strategizer</Link>, at this plan's inflation. The cash and monthly amount set there are not used: the plan's own savings pay. Nothing bought is ever sold.
+                    </p>
                 </Card>
 
                 <SavingsStrategyList :strategies="savings_strategies" :accounts="accounts" :unlinked-benefits="unlinked_benefits" :max="max_savings_strategies" />
@@ -248,6 +292,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <th v-if="costsMore" class="px-3 py-2.5 text-right font-medium" title="What its scenarios cost, less what they save">Scenarios</th>
                                         <th v-if="selected.summary.health" class="px-3 py-2.5 text-right font-medium" title="Health insurance until Medicare">Health</th>
                                         <th v-if="selected.savings_strategy_id" class="px-3 py-2.5 text-right font-medium" title="Into your accounts, by you and your employer. Anything else left over goes to taxable savings.">Paid in</th>
+                                        <th v-if="selected.summary.bought" class="px-3 py-2.5 text-right font-medium" title="What the rentals bought leave after costs and loan payments, before tax">Rentals</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Cash</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Property</th>
@@ -272,6 +317,10 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <td v-if="costsMore" class="px-3 py-2 text-right" :class="row.scenarios ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.scenarios ? money(row.scenarios) : '—' }}</td>
                                         <td v-if="selected.summary.health" class="px-3 py-2 text-right" :class="row.health ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.health ? money(row.health) : '—' }}</td>
                                         <td v-if="selected.savings_strategy_id" class="px-3 py-2 text-right" :class="row.paid_in + row.employer_paid_in ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.paid_in + row.employer_paid_in ? money(row.paid_in + row.employer_paid_in) : '—' }}</td>
+                                        <td v-if="selected.summary.bought" class="px-3 py-2 text-right" :class="row.doors ? 'text-fin-charcoal' : 'text-fin-grey-400'">
+                                            {{ row.doors ? moneySigned(row.rent_left) : '—' }}
+                                            <span v-if="row.spent_on_rentals" class="block text-[11px] text-fin-grey-500">{{ money(row.spent_on_rentals) }} to buy</span>
+                                        </td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
@@ -296,7 +345,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
 
         <OperationPlanForm
             :open="form.open" :plan="form.strategy" :profile="profile" :outlooks="outlooks" :social-security-strategies="social_security_strategies"
-            :withdrawal-strategies="withdrawal_strategies" :conversion-strategies="conversion_strategies" :savings-strategies="savings_strategies" :has-traditional="has_traditional" @close="form.open = false"
+            :withdrawal-strategies="withdrawal_strategies" :conversion-strategies="conversion_strategies" :savings-strategies="savings_strategies" :real-estate-strategies="real_estate_strategies" :has-traditional="has_traditional" @close="form.open = false"
         />
     </FinShell>
 </template>

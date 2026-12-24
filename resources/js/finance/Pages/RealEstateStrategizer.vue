@@ -13,6 +13,7 @@ import StatTile from '../Components/StatTile.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import { useStrategyBoard } from '../composables/useStrategyBoard';
 import { asMonth, colorOf, money, moneyBrief } from '../lib/format';
+import { plansWarning } from '../lib/plans';
 
 /**
  * The Real Estate Strategizer: ways of building a rental portfolio, each
@@ -48,7 +49,7 @@ const addStarters = () => router.post('/finance/real-estate/strategies/starters'
 const duplicate = (strategy) => router.post(`/finance/real-estate/strategies/${strategy.id}/duplicate`, {}, { preserveScroll: true });
 
 const remove = (strategy) => {
-    if (window.confirm(`Remove ${strategy.name}?`)) {
+    if (window.confirm(`Remove ${strategy.name}?${plansWarning(strategy.plans)}`)) {
         router.delete(`/finance/real-estate/strategies/${strategy.id}`, { preserveScroll: true });
     }
 };
