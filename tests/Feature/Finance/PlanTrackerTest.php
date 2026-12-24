@@ -172,3 +172,34 @@ it('follows and stops only one\'s own', function () {
 
     expect(FollowedPlan::query()->sole()->user_id)->toBe($owner->id);
 });
+
+it('leaves what has a date on its date', function () {
+    $user = follower();
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $plan->scenarios()->attach(Scenario::factory()->create(['user_id' => $user->id, 'kind' => 'windfall', 'starts_on' => '2026-12-01', 'windfall_amount' => 100000, 'windfall_taxation' => null]));
+    $once = ['user_id' => $user->id, 'frequency' => 'once', 'annual_growth_rate' => 0];
+    Flow::factory()->create([...$once, 'amount' => 5000, 'starts_on' => '2026-03-10']);
+    Flow::factory()->create([...$once, 'amount' => 700, 'starts_on' => '2026-11-10']);
+
+    $money = app(PlanTracker::class)->follow($user, $plan)->money;
+
+    // All of the windfall and November's bill to come, March's paid long ago, and 92 days of saving.
+    expect($money[2026])->toEqualWithDelta(10000 + 100000 - 700 + 24000 * 92 / 365, 5)
+        ->and($money[2027] - $money[2026])->toEqualWithDelta(24000, 5);
+});
+
+it('says the plan has changed when a scenario on it is edited or removed', function (Closure $change) {
+    $user = follower();
+    $scenario = Scenario::factory()->create(['user_id' => $user->id, 'kind' => 'windfall', 'name' => 'Gift', 'starts_on' => '2027-01-01', 'windfall_amount' => 1000]);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $plan->scenarios()->attach($scenario);
+    app(PlanTracker::class)->follow($user, $plan);
+    test()->travelTo('2026-10-02 12:00:00');
+
+    $change($this->actingAs($user), $scenario)->assertSessionHasNoErrors()->assertRedirect();
+
+    expect(FollowedPlan::query()->sole()->is_edited)->toBeTrue();
+})->with([
+    'edited' => [fn ($test, $scenario) => $test->patch(route('finance.scenarios.update', $scenario), ['kind' => 'windfall', 'name' => 'Gift', 'starts_on' => '2027-01', 'windfall_amount' => 50])],
+    'removed' => [fn ($test, $scenario) => $test->delete(route('finance.scenarios.destroy', $scenario))],
+]);

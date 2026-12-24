@@ -18,7 +18,8 @@ use App\Models\User;
  * An engine run counts the year it starts in as a whole one, whatever the
  * date. Someone who follows a plan in November has not a year's saving to
  * come by New Year, so what the part gone would have added is taken off, with
- * its growth, from every year. Dated events keep their dates.
+ * its growth, from every year. What has a date is not spread so: a scenario or
+ * a one-time amount still to come is all to come, and one gone by all gone.
  */
 class PlanTracker
 {
@@ -41,12 +42,12 @@ class PlanTracker
 
         $path = function (string $figure, float $opening) use ($forecast, $left, $prices, $growth): array {
             $expected = [];
-            $gone = null;
+            $even = $forecast['even'][$figure] * $prices;
+            $gone = ($even - $opening) * (1 - $left) + $forecast['behind'][$figure] * $prices - $even;
 
             foreach ($forecast['rows'] as $step => $row) {
                 // Out of today's dollars: a year's end is in the prices of the next.
                 $ending = $row[$figure] * $prices ** ($step + 1);
-                $gone ??= ($ending - $opening) * (1 - $left);
                 $expected[$row['year']] = round($ending - $gone * $growth ** $step, 2);
             }
 

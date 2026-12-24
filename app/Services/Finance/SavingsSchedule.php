@@ -69,6 +69,20 @@ class SavingsSchedule
     }
 
     /**
+     * What each account takes in the last year of work, by its id. Empty
+     * with none left.
+     *
+     * @param  array<string, mixed>  $world
+     * @return array<int, float>
+     */
+    public function paidAtTheEnd(array $world, SavingsStrategy $strategy): array
+    {
+        $years = $this->workingYears($world);
+
+        return $years === [] ? [] : array_map(array_sum(...), $this->paidIn($world, $strategy, max($years)));
+    }
+
+    /**
      * The first year each kind of account is given more than the IRS lets
      * the household pay in, where a step is what does it. Only what is
      * surely over: a couple is allowed two people's, and an HSA a family's.

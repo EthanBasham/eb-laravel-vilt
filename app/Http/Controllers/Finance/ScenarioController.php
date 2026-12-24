@@ -28,6 +28,11 @@ class ScenarioController extends Controller
 
         $scenario->update($request->scenarioAttributes());
 
+        // An edit of the plans it is on: see FollowedPlan::isEdited().
+        if ($scenario->wasChanged()) {
+            $scenario->operationPlans->each->touch();
+        }
+
         return back(fallback: route('finance.plans'))->with('success', "{$scenario->name} updated.");
     }
 
@@ -35,6 +40,7 @@ class ScenarioController extends Controller
     {
         abort_unless($scenario->isOwnedBy($request->user()), 404);
 
+        $scenario->operationPlans->each->touch();
         $scenario->delete();
 
         return back(fallback: route('finance.plans'))->with('success', "{$scenario->name} removed.");

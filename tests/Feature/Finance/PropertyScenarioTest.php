@@ -267,3 +267,33 @@ it('saves a sale, and asks for what it cannot do without', function () {
         ->where('properties.0', ['id' => $home->id, 'name' => 'Oak St', 'cost' => null, 'is_rented' => false])
         ->where('properties.1', ['id' => $rental->id, 'name' => 'Oak St', 'cost' => 275000, 'is_rented' => true]));
 });
+
+it('finds the tax a sale does not cover once, under an amount set to be spent', function () {
+    $user = propertyOwner(['retirement_age' => 40]);
+    $house = scenarioHouse($user);
+    Holding::query()->where('name', 'Oak St loan')->update(['balance' => 280000]);
+    $rule = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'fixed', 'spending_amount' => 20000]);
+    $sale = saleOf($house, '2028-01-01', ['cost_basis' => 50000]);
+
+    [$with, $without] = propertyRuns($user, [$sale], ['withdrawal_strategy_id' => $rule->id]);
+    $extraTax = $with['rows'][2028]['tax'] - $without['rows'][2028]['tax'];
+
+    // Little is left of it, and more than that is owed on the gain.
+    expect($with['properties'][0]['left'])->toBeLessThan($extraTax - 500)
+        ->and($with['rows'][2028]['spent'])->toEqualWithDelta($without['rows'][2028]['spent'], 2);
+});
+
+it('rents out a home that was let before, taking its depreciation and interest once', function () {
+    $user = propertyOwner();
+    $house = scenarioRental($user);
+    Flow::query()->onlyOwnedBy($user)->where('category', 'rental')->update(['starts_on' => '2024-01-01', 'ends_on' => '2025-06-30']);
+    $rented = Scenario::factory()->create(['user_id' => $user->id, 'kind' => 'rent_out', 'starts_on' => '2028-01-01', 'holding_id' => $house->id, 'monthly_rent' => 2000, 'cost_basis' => 275000]);
+    Flow::query()->onlyOwnedBy($user)->where('name', 'Pay')->update(['amount' => 4000]);
+
+    [$with, $without] = propertyRuns($user, [$rented]);
+
+    expect($with['properties'][0])->toMatchArray(['kind' => 'rent_out', 'rent' => 2000])
+        ->and($with['rows'][2029]['income'] - $without['rows'][2029]['income'])->toEqualWithDelta(24000, 1)
+        // Never more taken in a year than what is left of $275,000 over 27.5 years.
+        ->and($with['rows'][2029]['tax'] - $without['rows'][2029]['tax'])->toBeGreaterThan(0.12 * (24000 - 2400 - 10000) - 5);
+});
