@@ -2,6 +2,7 @@
 
 namespace App\Services\Finance;
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
@@ -339,24 +340,54 @@ class OperationPlanBoard
      */
     public function acrossMarkets(User $user): array
     {
-        $flows = $this->fleet->flows($user);
-        $realEstate = RealEstatePlan::for($user);
+        return $this->plans($user)->mapWithKeys(fn (OperationPlan $plan): array => [$plan->id => [
+            ...$this->asPlanned($user, $plan)['markets'],
+            'spends_share' => $plan->withdrawalStrategy?->spending_rule === 'percent',
+        ]])->all();
+    }
+
+    /**
+     * What a plan expects from here: today's money and net worth, its years
+     * and how far markets may carry it from them. What following one keeps
+     * (PlanTracker).
+     *
+     * @return array{opening_money: float, opening_net_worth: float, inflation_rate: float, growth_rate: float, rows: list<array<string, mixed>>, balances: list<array{age: int, p10: float, p50: float, p90: float}>}
+     */
+    public function forecast(User $user, OperationPlan $plan): array
+    {
+        ['world' => $world, 'holdings' => $holdings, 'planned' => $planned, 'markets' => $markets] = $this->asPlanned($user, $this->plans($user)->findOrFail($plan->id));
+
+        return [
+            'opening_money' => array_sum($world['balances']) + $world['reserve'],
+            'opening_net_worth' => $this->fleet->totals($holdings)['net_worth'],
+            ...Arr::only($planned['assumptions'], ['inflation_rate', 'growth_rate']),
+            'rows' => $planned['rows'],
+            'balances' => $markets['balances'],
+        ];
+    }
+
+    /**
+     * A plan as it is set, its scenarios with it, run steady and through many
+     * markets.
+     *
+     * @return array{world: array<string, mixed>, holdings: Collection<int, Holding>, planned: array<string, mixed>, markets: array<string, mixed>}
+     */
+    private function asPlanned(User $user, OperationPlan $plan): array
+    {
         $settings = MonteCarloRun::for($user);
+        $world = $this->world($user, $plan, $plan->retirement_age);
+        $holdings = $this->fleet->holdings($user, $world['profile']);
+        $run = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $this->project($plan, $this->fleet->flows($user), $holdings, $world['profile']), withScenarios: true);
+        $steady = $run['market'](['shocks' => [], 'inflation' => []])['rows'];
+        $planned = $run['plan']();
+        // What a year has to spend beside what is said to be for living on.
+        $beside = array_map(fn (array $row, array $year): float => $row['spendable'] - $year['spent'], $steady, $planned['rows']);
+        $markets = [
+            ...$this->markets->spread($run, $world, $settings, $this->engine->inflationRate($world), $beside),
+            'return_volatility' => $settings->return_volatility,
+        ];
 
-        return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, $settings): array {
-            $world = $this->world($user, $plan, $plan->retirement_age);
-            $holdings = $this->fleet->holdings($user, $world['profile']);
-            $run = $this->runner($plan, $realEstate, $world, $holdings, $this->project($plan, $flows, $holdings, $world['profile']), withScenarios: true);
-            $steady = $run['market'](['shocks' => [], 'inflation' => []])['rows'];
-            // What a year has to spend beside what is said to be for living on.
-            $beside = array_map(fn (array $row, array $year): float => $row['spendable'] - $year['spent'], $steady, $run['plan']()['rows']);
-
-            return [$plan->id => [
-                ...$this->markets->spread($run, $world, $settings, $this->engine->inflationRate($world), $beside),
-                'spends_share' => $plan->withdrawalStrategy?->spending_rule === 'percent',
-                'return_volatility' => $settings->return_volatility,
-            ]];
-        })->all();
+        return compact('world', 'holdings', 'planned', 'markets');
     }
 
     /**
@@ -623,12 +654,18 @@ class OperationPlanBoard
     private function world(User $user, OperationPlan $plan, ?int $retirementAge): array
     {
         $world = $this->engine->world($user, $plan->outlook, $retirementAge);
-        $world['reserve'] = (float) $this->fleet->leaves($this->fleet->holdings($user, $world['profile']))->filter($this->isReserve(...))->sum->value;
+        $world['reserve'] = (float) $this->fleet->leaves($this->fleet->holdings($user, $world['profile']))->filter(self::isReserve(...))->sum->value;
 
         return $world;
     }
 
-    private function isReserve(Holding $holding): bool
+    /** Whether a holding is money that could be spent: an account a plan draws on, or its reserve. */
+    public static function isMoney(Holding $holding): bool
+    {
+        return $holding->is_investable || self::isReserve($holding);
+    }
+
+    private static function isReserve(Holding $holding): bool
     {
         return $holding->is_asset && ! $holding->is_investable && config("finance.holding_types.{$holding->type}.group") === 'Cash';
     }
@@ -685,7 +722,7 @@ class OperationPlanBoard
     {
         $profile = $world['profile'];
         $leaves = $this->fleet->leaves($holdings);
-        $besides = $leaves->reject(fn (Holding $holding): bool => $this->isReserve($holding) || $holding->is_investable);
+        $besides = $leaves->reject(fn (Holding $holding): bool => self::isReserve($holding) || $holding->is_investable);
         $health = $this->healthCosts($plan, $world);
         $events = $withScenarios && ! $plan->scenarios->every->is_past ? $this->scenarios->apply($rows, $plan->scenarios, $profile, $leaves, $plan->outlook) : null;
         $rows = $events['rows'] ?? $rows;

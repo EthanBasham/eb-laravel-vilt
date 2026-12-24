@@ -17,6 +17,9 @@ const props = defineProps({
     band: { type: Array, required: true },
     line: { type: Array, default: () => [] },
     lineLabel: { type: String, default: 'Steady market' },
+    middleLabel: { type: String, default: 'Typical market' },
+    // The line is what happened, not a comparison: drawn over the rest, a dot to a point.
+    isActual: { type: Boolean, default: false },
     color: { type: String, default: 'var(--color-fin-chart-1)' },
     height: { type: Number, default: 240 },
     formatX: { type: Function, default: (x) => String(x) },
@@ -42,9 +45,11 @@ const medianPath = computed(() => `M${trace(props.band, (point) => point.p50)}`)
 const linePath = computed(() => (props.line.length ? `M${trace(props.line, (point) => point.y)}` : ''));
 
 const xLabels = computed(() => {
-    const every = Math.max(1, Math.ceil(props.band.length / Math.max(2, Math.floor(plotWidth.value / 60))));
+    // Points may fall closer than a label apart: two days of a month.
+    const named = props.band.filter((point, index) => index === 0 || props.formatX(point.x) !== props.formatX(props.band[index - 1].x));
+    const every = Math.max(1, Math.ceil(named.length / Math.max(2, Math.floor(plotWidth.value / 60))));
 
-    return props.band.filter((point, index) => index % every === 0);
+    return named.filter((point, index) => index % every === 0);
 });
 
 const hoverX = ref(null);
@@ -70,10 +75,10 @@ const hovered = computed(() => {
             <li class="flex items-center gap-1.5"><span class="h-2.5 w-4 rounded-sm" :style="{ backgroundColor: color, opacity: 0.2 }" /> Bad to good market (10th–90th)</li>
             <li class="flex items-center gap-1.5">
                 <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" :stroke="color" stroke-width="2" /></svg>
-                Typical market
+                {{ middleLabel }}
             </li>
             <li v-if="line.length" class="flex items-center gap-1.5">
-                <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" stroke="var(--color-fin-grey-500)" stroke-width="1.5" stroke-dasharray="4 4" /></svg>
+                <svg width="18" height="6" aria-hidden="true"><line x1="0" y1="3" x2="18" y2="3" :stroke="isActual ? 'var(--color-fin-black)' : 'var(--color-fin-grey-500)'" :stroke-width="isActual ? 2 : 1.5" :stroke-dasharray="isActual ? undefined : '4 4'" /></svg>
                 {{ lineLabel }}
             </li>
         </ul>
@@ -90,8 +95,13 @@ const hovered = computed(() => {
                 </text>
 
                 <path :d="bandPath" :fill="color" fill-opacity="0.18" />
-                <path v-if="linePath" :d="linePath" fill="none" stroke="var(--color-fin-grey-500)" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" />
+                <path v-if="linePath && !isActual" :d="linePath" fill="none" stroke="var(--color-fin-grey-500)" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" />
                 <path :d="medianPath" fill="none" :stroke="color" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+
+                <template v-if="isActual && line.length">
+                    <path :d="linePath" fill="none" stroke="var(--color-fin-black)" stroke-width="2" stroke-linejoin="round" />
+                    <circle v-for="point in line" :key="point.x" :cx="px(point.x)" :cy="py(point.y)" r="3" fill="var(--color-fin-black)" />
+                </template>
 
                 <line v-if="hovered" :x1="hovered.left" :x2="hovered.left" :y1="pad.top" :y2="height - pad.bottom" stroke="var(--color-fin-grey-400)" stroke-width="1" />
             </svg>
@@ -103,7 +113,7 @@ const hovered = computed(() => {
             >
                 <p class="mb-1 font-medium text-fin-black">{{ formatX(hovered.point.x) }}</p>
                 <p class="flex justify-between gap-4 text-fin-grey-600">Good market <span class="tabular-nums text-fin-black">{{ money(hovered.point.p90) }}</span></p>
-                <p class="flex justify-between gap-4 text-fin-grey-600">Typical <span class="font-medium tabular-nums text-fin-black">{{ money(hovered.point.p50) }}</span></p>
+                <p class="flex justify-between gap-4 text-fin-grey-600">{{ isActual ? middleLabel : 'Typical' }} <span class="font-medium tabular-nums text-fin-black">{{ money(hovered.point.p50) }}</span></p>
                 <p class="flex justify-between gap-4 text-fin-grey-600">Bad market <span class="tabular-nums text-fin-black">{{ money(hovered.point.p10) }}</span></p>
                 <p v-if="hovered.steady" class="mt-1 flex justify-between gap-4 text-fin-grey-500">{{ lineLabel }} <span class="tabular-nums">{{ money(hovered.steady.y) }}</span></p>
             </div>

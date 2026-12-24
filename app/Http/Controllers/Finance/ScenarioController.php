@@ -44,7 +44,10 @@ class ScenarioController extends Controller
     {
         abort_unless($plan->isOwnedBy($request->user()) && $scenario->isOwnedBy($request->user()), 404);
 
-        $plan->scenarios()->syncWithoutDetaching([$scenario->id]);
+        // A scenario more or less is an edit of the plan: see FollowedPlan::isEdited().
+        if ($plan->scenarios()->syncWithoutDetaching([$scenario->id])['attached'] !== []) {
+            $plan->touch();
+        }
 
         return back(fallback: route('finance.plans'));
     }
@@ -53,7 +56,9 @@ class ScenarioController extends Controller
     {
         abort_unless($plan->isOwnedBy($request->user()) && $scenario->isOwnedBy($request->user()), 404);
 
-        $plan->scenarios()->detach($scenario);
+        if ($plan->scenarios()->detach($scenario) > 0) {
+            $plan->touch();
+        }
 
         return back(fallback: route('finance.plans'));
     }

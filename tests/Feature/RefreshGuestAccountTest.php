@@ -7,6 +7,7 @@ use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
+use App\Models\Finance\FollowedPlan;
 use App\Models\Finance\Holding;
 use App\Models\Finance\IncomeDeferral;
 use App\Models\Finance\IncomeShift;
@@ -86,6 +87,7 @@ function ownerFleet(User $owner): array
     $withdrawal = WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
     OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'real_estate_strategy_id' => RealEstateStrategy::factory()->create(['user_id' => $owner->id])->id, 'purchase_cushion' => 5000, 'health_premium' => 700, 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id, 'savings_strategy_id' => SavingsStrategy::factory()->paying($inside, 300, 200)->create(['user_id' => $owner->id, 'name' => 'Lakehouse fund'])->id])
         ->scenarios()->attach(Scenario::factory()->home(400000)->create(['user_id' => $owner->id, 'name' => 'Move by the lake', 'upfront_cost' => 1000, 'monthly_cost' => 100, 'interim_monthly_income' => 100, 'windfall_amount' => 1000, 'holding_id' => $inside->id, 'cost_basis' => 1000, 'monthly_rent' => 100, 'replaces_flow_id' => Flow::query()->onlyOwnedBy($owner)->where('direction', 'expense')->firstOrFail()->id]));
+    FollowedPlan::factory()->create(['user_id' => $owner->id, 'operation_plan_id' => OperationPlan::query()->onlyOwnedBy($owner)->sole()->id, 'name' => 'Leave BRI', 'opening_money' => 1000, 'money' => ['2026' => 2000], 'net_worth' => ['2026' => 3000]]);
 
     LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
 
@@ -216,6 +218,9 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and(Holding::query()->onlyOwnedBy($guest)->where('type', 'retirement')->sole()->contributed)->toEqual(round(800 * config('guest.finance.scale'), 2))
         ->and($scenario = OperationPlan::query()->onlyOwnedBy($guest)->sole()->scenarios->sole())->name->toBe('Scenario 1')
         ->and($scenario->user_id)->toBe($guest->id)
+        ->and($followed = FollowedPlan::query()->onlyOwnedBy($guest)->sole())->name->toBe('Plan 1')
+        ->and($followed->operation_plan_id)->toBe(OperationPlan::query()->onlyOwnedBy($guest)->sole()->id)
+        ->and([$followed->opening_money, $followed->money, $followed->net_worth])->toEqual([1000 * config('guest.finance.scale'), [2026 => 2000 * config('guest.finance.scale')], [2026 => 3000 * config('guest.finance.scale')]])
         ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->health_premium)->toEqual(round(700 * config('guest.finance.scale'), 2))
         ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->realEstateStrategy->user_id)->toBe($guest->id)
         ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->purchase_cushion)->toEqual(round(5000 * config('guest.finance.scale'), 2))

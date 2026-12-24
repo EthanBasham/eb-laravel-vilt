@@ -542,6 +542,21 @@ class GuestFleet
         foreach ($this->rowsOf('fin_operation_plan_scenario', 'operation_plan_id', array_keys($ids)) as $row) {
             $this->insert('fin_operation_plan_scenario', ['operation_plan_id' => $ids[$row['operation_plan_id']], 'scenario_id' => $this->mapped($scenarios, $row['scenario_id'])]);
         }
+
+        foreach ($this->rowsOf('fin_followed_plans', 'user_id', [$source->id]) as $row) {
+            $plan = $this->mapped($ids, $row['operation_plan_id']);
+
+            $this->insert('fin_followed_plans', [
+                ...$row,
+                'user_id' => $guest->id,
+                'operation_plan_id' => $plan,
+                'name' => $plan === null ? 'A plan' : DB::table('fin_operation_plans')->where('id', $plan)->value('name'),
+                'opening_money' => $this->money($row['opening_money']),
+                'opening_net_worth' => $this->money($row['opening_net_worth']),
+                'money' => $this->moneyList($row['money']),
+                'net_worth' => $this->moneyList($row['net_worth']),
+            ]);
+        }
     }
 
     /**

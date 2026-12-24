@@ -6777,3 +6777,14 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 
 - In "What would it take?": pick a share of markets (85% to start, 50 to 99) and it finds the youngest age the plan lasts from in that many,
   with the odds a year sooner. By halving, on the same markets and cache as the odds elsewhere, and only when asked for.
+
+## 2026-12-23 — Finance: following a plan (Operation Plans phase 6, step 3)
+
+- `fin_followed_plans`, one a user: what a plan expected at the end of each year, copied the day it is followed. A plan is worked out afresh
+  from today's balances each time, so set against itself it is always on course; this copy does not move.
+- `PlanTracker` sets each month's last balance update, and today's balances, against it: accounts and cash, and net worth, in the dollars of
+  the day. It says whether a gap is more than good and bad markets would explain, from `PlanMarkets`' own spread.
+- **The engine counts the year it starts in whole.** What the part gone would have added comes off every year, with its growth.
+- Editing the plan, or switching a scenario on or off, marks it as changed since. A strategy or outlook edited is not noticed.
+- Limits: a year's change is taken to come evenly; a month with an account since removed shows no figure for money.
+- One new migration to run in production.
