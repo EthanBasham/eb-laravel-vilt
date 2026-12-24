@@ -637,6 +637,16 @@ class Holding extends OwnedModel
         return Attribute::get(fn (): bool => (bool) config("finance.holding_types.{$this->type}.has_loan_records", false));
     }
 
+    /**
+     * A card's APR on a day: its intro rate while it has one, else its own.
+     * Only the card's page and its statements know of an intro rate; the
+     * payoff date and the projections use `annual_rate`.
+     */
+    public function aprOn(CarbonInterface $day): float
+    {
+        return (float) ($this->cardOffers->first(fn (CardOffer $offer): bool => $offer->kind === 'intro_apr' && $offer->covers($day))->rate ?? $this->annual_rate);
+    }
+
     /** Whether its type is a card expenses are charged to, earning cashback: a credit card. */
     protected function hasRewards(): Attribute
     {
@@ -1354,6 +1364,16 @@ class Holding extends OwnedModel
     public function cardCredits(): HasMany
     {
         return $this->hasMany(CardCredit::class)->inDefaultOrder();
+    }
+
+    /**
+     * A card's welcome bonuses and intro APRs, over or not.
+     *
+     * @return HasMany<CardOffer, $this>
+     */
+    public function cardOffers(): HasMany
+    {
+        return $this->hasMany(CardOffer::class)->inDefaultOrder();
     }
 
     /**

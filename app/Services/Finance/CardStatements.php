@@ -39,7 +39,7 @@ use App\Models\Finance\Profile;
  * On autopay (Holding::is_autopaid) each statement is paid in full on its
  * due date, from the card's payment account, and nothing is carried.
  * Otherwise the card's monthly payment is paid, at most what is owed, and
- * the rest carries over at the card's APR.
+ * the rest carries over at the card's APR, or its intro rate while it has one.
  */
 class CardStatements
 {
@@ -56,6 +56,7 @@ class CardStatements
      */
     public function between(Holding $card, Collection $leaves, Profile $profile, Carbon $from, Carbon $to, ?array $shares = null): array
     {
+        $card->loadMissing('cardOffers');
         $charges = $this->rewards->chargesOn($card, $leaves);
         $shares ??= $this->rewards->shares($charges, collect([$card->loadMissing('cardRewards')]));
         $today = today();
@@ -94,7 +95,7 @@ class CardStatements
                 $opening = max(0.0, $known - $paidFromKnown);
             } else {
                 $opening = $carried;
-                $interest = $card->is_autopaid ? 0.0 : $carried * $card->annual_rate / 100 / 12;
+                $interest = $card->is_autopaid ? 0.0 : $carried * $card->aprOn($close) / 100 / 12;
             }
 
             $balance = max(0.0, $opening + $interest + $charged - $credit);
@@ -204,7 +205,7 @@ class CardStatements
             'good_threshold' => (float) config('finance.card_utilization.good'),
             'excellent_threshold' => (float) config('finance.card_utilization.excellent'),
             // What a month's charges cost if left on the card a month.
-            'monthly_interest_if_carried' => round($monthlySpend * $card->annual_rate / 100 / 12, 2),
+            'monthly_interest_if_carried' => round($monthlySpend * $card->aprOn(today()) / 100 / 12, 2),
             'interest_ahead' => round((float) $future->sum('interest'), 2),
         ];
     }

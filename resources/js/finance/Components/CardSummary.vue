@@ -1,18 +1,19 @@
 <script setup>
 import { Link, router } from '@inertiajs/vue3';
-import { IconAlertTriangle, IconCheck, IconPencil, IconPlus } from '@tabler/icons-vue';
+import { IconAlertTriangle, IconCheck, IconGift, IconPencil, IconPercentage, IconPlus } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
 import CardComparisonDialog from './CardComparisonDialog.vue';
 import CardFeeForm from './CardFeeForm.vue';
+import CardOfferForm from './CardOfferForm.vue';
 import CardRewardForm from './CardRewardForm.vue';
 import { asDate, asMonth, money, moneyExact, percent } from '../lib/format';
 
 /**
  * A credit card at a glance, at the top of its page: what is owed and due,
- * what it pays back, and under those its cashback rates, its fees and
- * credits and whether it is worth keeping, and how it reads to the credit
- * bureaus. Every figure is CardBoard's.
+ * what it pays back, any offer running, and under those its cashback rates,
+ * its fees and credits and whether it is worth keeping, and how it reads to
+ * the credit bureaus. Every figure is CardBoard's.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
@@ -49,6 +50,17 @@ const removeFeeOrCredit = ({ id, name }) => {
     }
 };
 
+const offerForm = ref({ open: false, offer: null });
+
+const removeOffer = (offer) => {
+    if (window.confirm('Remove this offer?')) {
+        router.delete(`/finance/card-offers/${offer.id}`, { preserveScroll: true, onSuccess: () => { offerForm.value.open = false; } });
+    }
+};
+
+// The page's own "Offer" button, up beside Edit.
+defineExpose({ addOffer: () => { offerForm.value = { open: true, offer: null }; } });
+
 const isComparing = ref(false);
 
 const grades = {
@@ -69,6 +81,41 @@ const barColor = computed(() => {
 });
 
 const daysLeft = (days, onTheDay) => (days === 0 ? onTheDay : `${days} ${days === 1 ? 'day' : 'days'} left`);
+
+// What each running offer's strip says.
+const offers = computed(() => props.card.offers.map((offer) => {
+    const until = dayOfMonth(offer.ends_on);
+
+    if (offer.kind === 'intro_apr') {
+        return {
+            ...offer,
+            icon: IconPercentage,
+            title: `${percent(offer.rate)} APR ends ${asDate(offer.ends_on)}`,
+            note: `Then ${percent(props.holding.annual_rate)}. ${offer.left_owing > 0 ? `About ${money(offer.left_owing)} will be left owing.` : 'Nothing should be left owing.'}`,
+            isBehind: offer.left_owing > 0,
+            progress: offer.elapsed,
+            left: '',
+            right: daysLeft(offer.days_left, 'Last day'),
+        };
+    }
+
+    const isMet = offer.remaining <= 0;
+    let pace = 'At the pace planned, it will be missed.';
+
+    if (isMet) pace = 'Done.';
+    else if (offer.is_on_track) pace = `On track for ${dayOfMonth(offer.met_on)}.`;
+
+    return {
+        ...offer,
+        icon: IconGift,
+        title: `${money(offer.bonus)} welcome bonus`,
+        note: `Spend ${money(offer.spend)} by ${until}. ${pace}`,
+        isBehind: !isMet && !offer.is_on_track,
+        progress: offer.used,
+        left: `${offer.is_estimate ? 'About ' : ''}${money(offer.spent)} spent`,
+        right: isMet ? '' : `${money(offer.remaining)} to go`,
+    };
+}));
 
 const comparison = computed(() => props.card.comparison);
 const isWorthIt = computed(() => comparison.value.ahead >= 0);
@@ -95,7 +142,7 @@ const figures = computed(() => {
     const payoff = holding.payoff && (holding.payoff.on ? `Paid off ${asMonth(holding.payoff.on)}, ${money(holding.payoff.interest)} more in interest` : 'Does not cover its interest');
 
     return [
-        { label: 'Balance owed', value: money(holding.value), hint: `At ${percent(holding.annual_rate)} APR` },
+        { label: 'Balance owed', value: money(holding.value), hint: `At ${percent(card.apr)} APR` },
         { label: 'Next statement', value: statement ? money(statement.balance) : '—', hint: statement ? `Closes ${dayOfMonth(statement.closes_on)}, due ${dayOfMonth(statement.due_on)}` : '' },
         { label: 'Payment', value: holding.is_autopaid ? 'In full' : `${money(holding.payment)}/mo`, hint: payoff ?? '', isBad: Boolean(holding.payoff && !holding.payoff.on), account: holding.payment_account_name },
         card.activity ? { label: 'Charged this statement', value: money(card.activity.spent), hint: `Of ${money(card.activity.planned)} planned, ${daysLeft(card.activity.days_left, 'closes today')}` } : { label: 'Charged a month', value: money(card.monthly_spend), hint: card.effective_rate === null ? 'Nothing charged to it yet' : `Earning ${percent(card.effective_rate)} overall` },
@@ -118,6 +165,26 @@ const figures = computed(() => {
                 <dd v-if="figure.hint" class="text-xs" :class="figure.isBad ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ figure.hint }}</dd>
             </div>
         </dl>
+
+        <div v-if="offers.length" class="mt-5 grid gap-3" :class="offers.length > 1 ? 'lg:grid-cols-2' : ''">
+            <div v-for="offer in offers" :key="offer.id" class="flex flex-wrap items-center gap-x-3.5 gap-y-2 rounded-xl px-3.5 py-3" :class="offer.isBehind ? 'bg-fin-gold-100' : 'bg-fin-green-50'">
+                <component :is="offer.icon" :size="18" class="shrink-0" :class="offer.isBehind ? 'text-fin-gold-600' : 'text-fin-green-600'" aria-hidden="true" />
+                <div class="min-w-0 flex-[1_1_13rem]">
+                    <p class="text-sm font-semibold text-fin-black">{{ offer.title }}</p>
+                    <p class="text-xs text-fin-grey-600">{{ offer.note }}</p>
+                </div>
+                <div class="min-w-0 flex-[1_1_9rem]">
+                    <div class="flex justify-between gap-2 text-xs">
+                        <span class="font-medium text-fin-black">{{ offer.left }}</span>
+                        <span class="text-fin-grey-600">{{ offer.right }}</span>
+                    </div>
+                    <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-fin-white">
+                        <div class="h-full rounded-full" :class="offer.isBehind ? 'bg-fin-gold-400' : 'bg-fin-green-500'" :style="{ width: `${offer.progress}%` }" />
+                    </div>
+                </div>
+                <button type="button" class="fin-icon-btn shrink-0" :aria-label="`Edit ${offer.title}`" @click="offerForm = { open: true, offer: card.offers.find(({ id }) => id === offer.id) }"><IconPencil :size="14" /></button>
+            </div>
+        </div>
 
         <div class="mt-6 grid gap-x-10 gap-y-6 border-t border-fin-grey-100 pt-5 md:grid-cols-2 xl:grid-cols-3">
             <section aria-label="Cashback rates">
@@ -213,7 +280,7 @@ const figures = computed(() => {
                         Best day for a big purchase: <strong class="font-medium text-fin-black">{{ dayOfMonth(insights.best_purchase_on) }}</strong>, not due for {{ insights.best_float_days }} days.
                         <template v-if="!holding.statement_day"> Set the card's statement day to be sure of it.</template>
                     </li>
-                    <li v-if="card.monthly_spend > 0">
+                    <li v-if="insights.monthly_interest_if_carried > 0">
                         A month's charges left unpaid cost {{ moneyExact(insights.monthly_interest_if_carried) }} in interest, against {{ moneyExact(card.monthly_cashback) }} back.
                     </li>
                     <li v-if="insights.interest_ahead > 0">{{ money(insights.interest_ahead) }} of interest over the statements below, at today's payment.</li>
@@ -224,5 +291,6 @@ const figures = computed(() => {
 
     <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" @remove="removeReward" />
     <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" :credit="feeForm.credit" @close="feeForm.open = false" @remove="removeFeeOrCredit" />
+    <CardOfferForm :open="offerForm.open" :card="holding" :offer="offerForm.offer" @close="offerForm.open = false" @remove="removeOffer" />
     <CardComparisonDialog v-if="comparison" :open="isComparing" :name="holding.name" :card="card" :verdict="verdict" @close="isComparing = false" />
 </template>

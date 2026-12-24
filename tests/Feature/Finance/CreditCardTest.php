@@ -3,6 +3,7 @@
 use Illuminate\Support\Carbon;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\CardCredit;
+use App\Models\Finance\CardOffer;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
@@ -454,20 +455,22 @@ it('adds, edits and removes a statement credit, which counts toward the card\'s 
     expect(CardCredit::query()->count())->toBe(0);
 });
 
-it('keeps credits to the owner\'s own cards', function () {
-    $payload = ['name' => 'Streaming', 'amount' => 5, 'period' => 'month'];
+it('keeps credits and offers to the owner\'s own cards', function (string $kind, array $payload) {
     ['user' => $user] = rewardsCard();
     ['card' => $theirs] = rewardsCard();
     $loan = Holding::factory()->liability('auto_loan')->create(['user_id' => $user->id]);
-    $record = CardCredit::factory()->on($theirs)->create();
+    $record = $kind === 'credits' ? CardCredit::factory()->on($theirs)->create() : CardOffer::factory()->on($theirs)->create();
 
-    $this->actingAs($user)->post(route('finance.card-credits.store', $theirs), $payload)->assertNotFound();
-    $this->actingAs($user)->post(route('finance.card-credits.store', $loan), $payload)->assertNotFound();
-    $this->actingAs($user)->patch(route('finance.card-credits.update', $record), $payload)->assertNotFound();
-    $this->actingAs($user)->delete(route('finance.card-credits.destroy', $record))->assertNotFound();
+    $this->actingAs($user)->post(route("finance.card-{$kind}.store", $theirs), $payload)->assertNotFound();
+    $this->actingAs($user)->post(route("finance.card-{$kind}.store", $loan), $payload)->assertNotFound();
+    $this->actingAs($user)->patch(route("finance.card-{$kind}.update", $record), $payload)->assertNotFound();
+    $this->actingAs($user)->delete(route("finance.card-{$kind}.destroy", $record))->assertNotFound();
 
     expect($record->newQuery()->count())->toBe(1);
-});
+})->with([
+    'credits' => ['credits', ['name' => 'Streaming', 'amount' => 5, 'period' => 'month']],
+    'offers' => ['offers', ['kind' => 'intro_apr', 'rate' => 0, 'starts_on' => '2026-10-01', 'ends_on' => '2027-10-01']],
+]);
 
 it('sets a card against the next best one, within what is left of that card\'s caps', function () {
     ['user' => $user, 'card' => $card] = rewardsCard();
@@ -560,6 +563,73 @@ it('has no statement so far on a card with no bank account', function () {
     chargeTo($card);
 
     expect(cardPageOf($card)['activity'])->toBeNull();
+});
+
+// Offers
+
+it('adds, edits and removes an offer, keeping only its kind\'s figures', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $payload = ['kind' => 'welcome_bonus', 'bonus' => 600, 'spend' => 4000, 'rate' => 0, 'starts_on' => '2026-10-01', 'ends_on' => '2027-01-01'];
+
+    $this->actingAs($user)->post(route('finance.card-offers.store', $card), $payload)->assertSessionHasNoErrors();
+    $offer = CardOffer::query()->sole();
+    expect($offer)->bonus->toBe(600.0)->rate->toBeNull();
+
+    $this->actingAs($user)->patch(route('finance.card-offers.update', $offer), [...$payload, 'kind' => 'intro_apr'])->assertSessionHasNoErrors();
+    expect($offer->fresh())->bonus->toBeNull()->spend->toBeNull()->rate->toBe(0.0);
+
+    $this->actingAs($user)->delete(route('finance.card-offers.destroy', $offer))->assertRedirect();
+    expect(CardOffer::query()->count())->toBe(0);
+});
+
+it('refuses an offer without its kind\'s figures, or one ending before it starts', function (array $payload, string $field) {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+
+    $this->actingAs($user)->post(route('finance.card-offers.store', $card), ['starts_on' => '2026-10-01', 'ends_on' => '2027-01-01', ...$payload])->assertSessionHasErrors($field);
+})->with([
+    'a bonus of nothing' => [['kind' => 'welcome_bonus', 'spend' => 4000], 'bonus'],
+    'a bonus for nothing' => [['kind' => 'welcome_bonus', 'bonus' => 600], 'spend'],
+    'an intro APR with no rate' => [['kind' => 'intro_apr'], 'rate'],
+    'dates the wrong way round' => [['kind' => 'intro_apr', 'rate' => 0, 'ends_on' => '2026-09-01'], 'ends_on'],
+]);
+
+it('measures a welcome bonus by the bank\'s charges since it started, fees left out', function () {
+    ['card' => $card] = rewardsCard();
+    $account = bankAccountFor($card);
+    chargeTo($card, ['amount' => 730]);
+    $fee = chargeTo($card, ['holding_id' => $card->id, 'cashback_rate' => 0, 'frequency' => 'annual', 'schedule' => ['month' => 3, 'day' => 5]]);
+    CardOffer::factory()->on($card)->create(['spend' => 1000, 'starts_on' => '2026-09-01', 'ends_on' => '2026-11-01']);
+    BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'amount' => 760, 'on' => '2026-09-01']);
+    BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'amount' => 500, 'on' => '2026-08-31']);
+    BankTransaction::factory()->approved($fee->id)->create(['plaid_account_id' => $account->id, 'amount' => 95, 'on' => '2026-09-10']);
+
+    // $240 to go, at $24 a day.
+    expect(cardPageOf($card)['offers'][0])->spent->toEqual(760)->remaining->toEqual(240)->used->toEqual(76)
+        ->is_estimate->toBeFalse()->met_on->toBe('2026-10-25')->is_on_track->toBeTrue();
+});
+
+it('estimates a welcome bonus from the plan with no bank, says when it will be missed, and drops it once over', function () {
+    ['card' => $card] = rewardsCard();
+    chargeTo($card);
+    CardOffer::factory()->on($card)->create(['spend' => 4000, 'starts_on' => '2026-09-01', 'ends_on' => '2026-11-01']);
+    CardOffer::factory()->on($card)->create(['starts_on' => '2026-01-01', 'ends_on' => '2026-10-14']);
+
+    $offers = cardPageOf($card)['offers'];
+
+    expect($offers)->toHaveCount(1)
+        ->and($offers[0])->spent->toEqual(300)->is_estimate->toBeTrue()->is_on_track->toBeFalse();
+});
+
+it('charges no interest on statements closing within an intro APR, and says what it leaves owing', function () {
+    ['card' => $card] = rewardsCard(['pays_in_full' => false, 'monthly_contribution' => 100]);
+    CardOffer::factory()->on($card)->introApr()->create(['starts_on' => '2026-09-01', 'ends_on' => '2026-12-24']);
+
+    $page = cardPageOf($card);
+
+    // $1,000 less $100 on each of the Oct, Nov and Dec statements; January's takes 2% of what is left.
+    expect($page['apr'])->toEqual(0)
+        ->and($page['offers'][0])->left_owing->toEqual(700)->days_left->toBe(70)
+        ->and(collect($page['statements'])->pluck('interest', 'closes_on')->take(4)->all())->toEqual(['2026-10-24' => 0, '2026-11-24' => 0, '2026-12-24' => 0, '2027-01-24' => 14]);
 });
 
 // Statements

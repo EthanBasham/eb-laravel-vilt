@@ -76,6 +76,7 @@ const rateHint = computed(() => {
 // A debt with a limit recorded gets a fifth tile, for the credit left on it.
 const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
 
+const cardSummary = ref(null);
 const editing = ref(false);
 const editingEscrow = ref(false);
 // The loan record form: `record` is the one being edited, or null to record a refinance.
@@ -156,12 +157,13 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
             <Link v-else href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
             <button v-if="holding.has_loan_records" type="button" class="fin-btn fin-btn-quiet" @click="recordForm = { open: true, record: null }"><IconRefresh :size="16" /> Refinance</button>
             <button v-if="holding.has_escrow" type="button" class="fin-btn fin-btn-quiet" @click="editingEscrow = true"><IconHistory :size="16" /> Escrow history</button>
+            <button v-if="card" type="button" class="fin-btn fin-btn-quiet" @click="cardSummary.addOffer()"><IconPlus :size="16" /> Offer</button>
             <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
             <button type="button" class="fin-btn fin-btn-danger" @click="removeHolding"><IconTrash :size="16" /> Remove</button>
         </template>
 
         <div class="flex flex-col gap-5">
-            <CardSummary v-if="card" :holding="holding" :card="card" @edit-flow="editFlow" />
+            <CardSummary v-if="card" ref="cardSummary" :holding="holding" :card="card" @edit-flow="editFlow" />
             <div v-else class="grid gap-4 sm:grid-cols-2" :class="hasCreditLimit ? 'xl:grid-cols-5' : 'xl:grid-cols-4'">
                 <StatTile
                     feature :label="isAsset ? 'Value' : 'Balance owed'" :value="money(holding.value)"

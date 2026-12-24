@@ -9,6 +9,7 @@ use App\Http\Controllers\Finance\BillSkipController;
 use App\Http\Controllers\Finance\CalculatorController;
 use App\Http\Controllers\Finance\CardChargeController;
 use App\Http\Controllers\Finance\CardCreditController;
+use App\Http\Controllers\Finance\CardOfferController;
 use App\Http\Controllers\Finance\CardRewardController;
 use App\Http\Controllers\Finance\ConversionReportController;
 use App\Http\Controllers\Finance\ConversionStrategyController;
@@ -92,10 +93,13 @@ Route::delete('/loan-records/{loanRecord}', [LoanRecordController::class, 'destr
 Route::post('/fleet/{holding}/card-rewards', [CardRewardController::class, 'store'])->name('card-rewards.store');
 Route::patch('/card-rewards/{cardReward}', [CardRewardController::class, 'update'])->name('card-rewards.update');
 Route::delete('/card-rewards/{cardReward}', [CardRewardController::class, 'destroy'])->name('card-rewards.destroy');
-// A card's statement credits.
+// A card's statement credits, and its welcome bonus or intro APR.
 Route::post('/fleet/{holding}/card-credits', [CardCreditController::class, 'store'])->name('card-credits.store');
 Route::patch('/card-credits/{cardCredit}', [CardCreditController::class, 'update'])->name('card-credits.update');
 Route::delete('/card-credits/{cardCredit}', [CardCreditController::class, 'destroy'])->name('card-credits.destroy');
+Route::post('/fleet/{holding}/card-offers', [CardOfferController::class, 'store'])->name('card-offers.store');
+Route::patch('/card-offers/{cardOffer}', [CardOfferController::class, 'update'])->name('card-offers.update');
+Route::delete('/card-offers/{cardOffer}', [CardOfferController::class, 'destroy'])->name('card-offers.destroy');
 // An expense moved onto a card from the card's page.
 Route::post('/fleet/{holding}/charges', [CardChargeController::class, 'store'])->name('card-charges.store');
 

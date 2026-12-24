@@ -28,6 +28,7 @@ class CardBoard
         private CardStatements $statements,
         private CardActivity $activity,
         private CardComparison $comparison,
+        private CardOffers $offers,
     ) {}
 
     /**
@@ -39,7 +40,7 @@ class CardBoard
         $flows = $this->fleet->flows($user);
         $leaves = $this->fleet->flowLeaves($flows);
         $cards = $this->cards($user);
-        $card->load(['cardRewards', 'cardCredits', 'rewardsAccount', 'paymentAccount']);
+        $card->load(['cardRewards', 'cardCredits', 'cardOffers', 'rewardsAccount', 'paymentAccount']);
 
         $rewards = $this->rewards->forCard($card, $leaves);
         $statements = $this->statements->upcoming($card, $leaves, $profile);
@@ -63,6 +64,8 @@ class CardBoard
             'annual_credits' => round($annualCredits, 2),
             'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12 + $annualCredits, 2),
             'comparison' => $this->comparison->for($card, $rewards, $monthlyFees * 12, $annualCredits, $leaves, $cards),
+            'offers' => $this->offers->running($card, $leaves, $profile, $rewards['monthly_spend'], $isLinked),
+            'apr' => $card->aprOn(today()),
             // This statement so far, from the bank. Null on a card not matched to one.
             'activity' => $isLinked
                 ? $this->activity->statement($card, $leaves, $profile, $chargedIds->all(), Carbon::parse($statements[0]['opens_on']), Carbon::parse($statements[0]['closes_on']))

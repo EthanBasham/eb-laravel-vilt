@@ -6798,3 +6798,11 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - `PropertyEvents`: a home let in the past can be rented out again; depreciation already taken is not taken twice.
 - Editing or removing a scenario touches the plans it is on, so a followed plan says it has changed.
 - "Work it out" for a plan already retired no longer calls off its own request.
+
+## 2026-12-24 — Finance: credit card fees, credits, offers, and charges against the plan
+
+- A card's fee is an expense that belongs to the card and is charged to it (no table). A statement credit is `fin_card_credits`, and a welcome
+  bonus or intro APR is `fin_card_offers`. **Two new migrations to run in production.**
+- Credits count only on the card's page: in its net cashback and in whether it is worth keeping. No statement or projection has them.
+- An intro APR changes the interest on the card's own statements. The payoff date and the projections still use the card's own APR.
+- `CardActivity` reads charges by the day they were made, for the open statement. Only a card matched to a bank has it.
