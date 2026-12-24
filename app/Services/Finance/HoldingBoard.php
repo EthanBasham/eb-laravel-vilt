@@ -16,6 +16,7 @@ class HoldingBoard
         private LoanHistory $history,
         private CardBoard $cards,
         private BalanceHistoryBoard $balances,
+        private CashAccountBoard $cash,
     ) {}
 
     /**
@@ -61,6 +62,8 @@ class HoldingBoard
             'change' => $this->changeThisYear($holding, $months),
             // A credit card's rewards, charges and statements.
             'card' => $holding->has_rewards ? $this->cards->for($user, $holding) : null,
+            // What goes into and out of a cash account, and its days ahead.
+            'cash' => $this->cash->appliesTo($holding) ? $this->cash->for($user, $holding) : null,
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
             'secured_debts' => $holding->securedDebts->map->props->values(),
             'summary' => [

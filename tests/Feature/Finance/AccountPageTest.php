@@ -4,6 +4,7 @@ use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\Profile;
+use App\Models\Finance\Transfer;
 use App\Models\User;
 
 beforeEach(function () {
@@ -23,6 +24,70 @@ function accountPage(Holding $holding, ?string $prop, array $query = []): mixed
 {
     return test()->actingAs(test()->user)->get(route('finance.fleet.show', [$holding, ...$query]))->assertOk()->inertiaProps($prop);
 }
+
+// Cash accounts
+
+it('lists everything paid into and out of a cash account, not only what belongs to it', function () {
+    $checking = anAccount('checking', ['name' => 'Checking', 'balance' => 1000]);
+    $savings = anAccount('savings', ['name' => 'Savings', 'balance' => 6000]);
+    $flow = fn (array $attributes): Flow => Flow::factory()->create(['user_id' => $this->user->id, 'frequency' => 'monthly', 'account_id' => $checking->id, ...$attributes]);
+    $flow(['name' => 'Rent', 'amount' => 700, 'schedule' => ['day' => 20]]);
+    Flow::factory()->income()->create(['user_id' => $this->user->id, 'name' => 'Salary', 'amount' => 3000, 'frequency' => 'monthly', 'schedule' => ['day' => 28], 'account_id' => $checking->id]);
+    // Not from here, over, and one time.
+    $flow(['name' => 'Elsewhere', 'amount' => 50, 'account_id' => $savings->id]);
+    $flow(['name' => 'Over', 'amount' => 50, 'ends_on' => '2026-10-01']);
+    $flow(['name' => 'New tyres', 'amount' => 400, 'frequency' => 'once', 'starts_on' => '2026-11-03']);
+    anAccount('auto_loan', ['name' => 'Car loan', 'balance' => 5000, 'monthly_contribution' => 250, 'payment_day' => 22, 'payment_account_id' => $checking->id]);
+    $card = anAccount('credit_card', ['name' => 'Card', 'balance' => 0, 'cashback_rate' => 0, 'statement_day' => 24, 'payment_day' => 19, 'pays_in_full' => true, 'payment_account_id' => $checking->id]);
+    $flow(['name' => 'Groceries', 'amount' => 300, 'account_id' => null, 'card_id' => $card->id]);
+    Transfer::factory()->between($checking, $savings)->create(['kind' => 'fixed', 'amount' => 200]);
+
+    $cash = accountPage($checking, 'cash');
+
+    expect(array_column($cash['out'], 'amount', 'name'))->toEqual(['Rent' => 700, 'New tyres' => 400, 'Card' => 300, 'Car loan' => 250, 'To Savings' => 200])
+        ->and(array_column($cash['in'], 'amount', 'name'))->toEqual(['Salary' => 3000])
+        // The one-time tyres are listed, but are no part of a month.
+        ->and($cash)->monthly_out->toEqual(1450)->monthly_in->toEqual(3000)->monthly_net->toEqual(1550)->has_varying->toBeFalse()
+        ->and(collect($cash['out'])->pluck('next_on', 'name'))->toMatchArray(['Rent' => '2026-10-20', 'Car loan' => '2026-10-22', 'To Savings' => '2026-10-31', 'New tyres' => '2026-11-03']);
+});
+
+it('finds the lowest day in the next 30, and agrees with Month at a Glance', function () {
+    $checking = anAccount('checking', ['balance' => 1000]);
+    Flow::factory()->create(['user_id' => $this->user->id, 'name' => 'Rent', 'amount' => 700, 'frequency' => 'monthly', 'schedule' => ['day' => 20], 'account_id' => $checking->id]);
+    Flow::factory()->income()->create(['user_id' => $this->user->id, 'amount' => 3000, 'frequency' => 'monthly', 'schedule' => ['day' => 28], 'account_id' => $checking->id]);
+
+    $ahead = accountPage($checking, 'cash.ahead');
+    $glance = $this->get(route('finance.glance.month', ['year' => 2026, 'month' => 10]))->inertiaProps('month_glance.cash.accounts.0.series');
+
+    expect($ahead['days'])->toHaveCount(31)
+        ->and($ahead['days'][0])->toEqual(['date' => '2026-10-15', 'balance' => 1000])
+        ->and($ahead['low'])->toEqual(['date' => '2026-10-20', 'balance' => 300, 'after' => 'Rent'])
+        ->and(array_column($ahead['upcoming'], 'on'))->toBe(['2026-10-20', '2026-10-28'])
+        ->and(array_slice($ahead['days'], 0, 17))->toEqual(array_slice($glance, 14));
+});
+
+it('shows a sweep as varying, and what a savings account earns, covers and is given', function () {
+    $checking = anAccount('checking', ['balance' => 5000]);
+    $savings = anAccount('savings', ['balance' => 12000, 'annual_rate' => 4, 'monthly_contribution' => 100]);
+    Transfer::factory()->between($checking, $savings)->create(['kind' => 'sweep', 'keep_balance' => 2000]);
+    Flow::factory()->create(['user_id' => $this->user->id, 'amount' => 3000, 'frequency' => 'monthly', 'account_id' => null]);
+
+    expect(accountPage($checking, 'cash'))->has_varying->toBeTrue()->monthly_out->toEqual(0)->monthly_interest->toBeNull()->months_covered->toBeNull()
+        ->and(accountPage($checking, 'cash.ahead.upcoming.0'))->on->toBe('2026-10-31')->amount->toEqual(-3000)
+        ->and(accountPage($savings, 'cash'))->monthly_interest->toEqual(40)->months_covered->toEqual(4)->monthly_in->toEqual(100)
+        ->and(accountPage($savings, 'cash.ahead.days.30.balance'))->toEqual(12100)
+        // What checking has over decides the sweep, so savings' own days can't count it.
+        ->and(accountPage($savings, 'cash.not_ahead'))->toBe(["From {$checking->full_name}"])
+        ->and(accountPage($checking, 'cash.not_ahead'))->toBe([]);
+});
+
+it('gives each kind of account its own page, and no other', function (string $type, ?string $given) {
+    $page = accountPage(anAccount($type), null);
+
+    expect(array_keys(array_filter(array_intersect_key($page, array_flip(['card', 'cash'])), fn (mixed $prop): bool => $prop !== null)))->toBe($given === null ? [] : [$given]);
+})->with([
+    ['checking', 'cash'], ['cash', 'cash'], ['savings', 'cash'],
+]);
 
 // Any holding
 

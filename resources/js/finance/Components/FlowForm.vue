@@ -20,6 +20,8 @@ const props = defineProps({
     flow: { type: Object, default: null },
     direction: { type: String, default: 'expense' },
     holdingId: { type: Number, default: null },
+    // The account a new flow is paid into or from, on that account's page.
+    accountId: { type: Number, default: null },
     // Holdings to offer in "belongs to". Empty hides the field.
     holdings: { type: Array, default: () => [] },
     // The flow a new one is an item of, as { id, name, direction } — set when
@@ -242,6 +244,7 @@ watch(() => props.open, (open) => {
     costKind.value = 'amount';
     form.direction = props.parent?.direction ?? (props.parent ? 'expense' : props.direction);
     form.holding_id = props.holdingId;
+    form.account_id = props.accountId;
     form.armada_id = props.armadaId ?? armadas.value.find((armada) => armada.is_default)?.id ?? null;
     form.parent_id = props.parent?.id ?? null;
     form.category = props.category ?? firstCategory();

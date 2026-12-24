@@ -16,6 +16,7 @@ import HoldingForm from '../Components/HoldingForm.vue';
 import HoldingSummary from '../Components/HoldingSummary.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
 import LoanRecordForm from '../Components/LoanRecordForm.vue';
+import MoneyList from '../Components/MoneyList.vue';
 import { money, percent } from '../lib/format';
 
 const props = defineProps({
@@ -36,6 +37,9 @@ const props = defineProps({
     secured_debts: Array,
     // A credit card's rewards, charges and statements (CardBoard); null otherwise.
     card: { type: Object, default: null },
+    // What a cash account takes in and pays out (CashAccountBoard); null on
+    // anything else.
+    cash: { type: Object, default: null },
     // The paycheck lines paid into it, which set its contribution.
     payroll: Array,
     summary: Object,
@@ -136,13 +140,14 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
 /*
  * What this kind of account could have and doesn't yet: a button each at the
- * foot of the page, rather than an empty section.
+ * foot of the page, rather than an empty section. A cash account adds its
+ * money in and out from those lists.
  */
 const unused = computed(() => [
     { label: 'Account inside', isOffered: canHoldAccounts.value && !isCompound.value, add: () => { addingChild.value = true; } },
     { label: 'Position', isOffered: isAsset.value && takesPositions.value && !props.positions.length, add: () => openPosition() },
-    { label: 'Income', isOffered: !props.card && !income.value.length, add: () => addFlow('income') },
-    { label: 'Expense', isOffered: !props.card && !expenses.value.length, add: () => addFlow('expense') },
+    { label: 'Income', isOffered: !props.card && !props.cash && !income.value.length, add: () => addFlow('income') },
+    { label: 'Expense', isOffered: !props.card && !props.cash && !expenses.value.length, add: () => addFlow('expense') },
 ].filter(({ isOffered }) => isOffered));
 </script>
 
@@ -164,6 +169,7 @@ const unused = computed(() => [
             <HoldingSummary
                 v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
                 :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
+                :cash="cash"
             />
 
             <p v-if="holding.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>
@@ -243,6 +249,17 @@ const unused = computed(() => [
 
             <CardPanel v-if="card" :holding="holding" :card="card" @edit-flow="editFlow" />
 
+            <div v-if="cash" class="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+                <MoneyList
+                    title="Money out" :subtitle="`${money(cash.monthly_out)} a month leaves this account.`" :rows="cash.out" add-label="Expense"
+                    empty="Nothing is paid from here yet. Choose this account under &quot;Paid from&quot; on an expense, a loan or a card." @add="addFlow('expense')"
+                />
+                <MoneyList
+                    title="Money in" :subtitle="`${money(cash.monthly_in)} a month is paid into it.`" :rows="cash.in" add-label="Income"
+                    empty="Nothing is paid into it yet. Choose this account under &quot;Paid into&quot; on an income." @add="addFlow('income')"
+                />
+            </div>
+
             <LoanHistory v-if="history.length" :history="history" @edit-record="(entry) => recordForm = { open: true, record: entry }" @edit-escrow="editingEscrow = true" />
 
             <!-- An income on a card still shows, though none can be added there, so nothing is counted unseen. -->
@@ -278,7 +295,8 @@ const unused = computed(() => [
         <HoldingForm :open="addingChild" :parent="holding" @close="addingChild = false" />
 
         <FlowForm
-            :open="flowForm.open" :flow="flowForm.flow" :direction="flowForm.direction" :holding-id="holding.id"
+            :open="flowForm.open" :flow="flowForm.flow" :direction="flowForm.direction"
+            :holding-id="cash ? null : holding.id" :account-id="cash ? holding.id : null"
             :value-of="holding.type === 'real_estate' ? { name: holding.name, value: holding.value, rate: holding.expected_rate } : null"
             @close="flowForm.open = false"
         />

@@ -2,12 +2,13 @@
 import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Card from './Card.vue';
+import CashAhead from './CashAhead.vue';
 import SummaryFigures from './SummaryFigures.vue';
 import { asDate, asMonth, money, moneyExact, moneySigned, percent, signTone } from '../lib/format';
 
 /**
  * A holding at a glance, at the top of its page: the figures that matter for
- * its kind, and what it is tied to.
+ * its kind, what those need spelled out under them, and what it is tied to.
  * A credit card has CardSummary instead.
  */
 const props = defineProps({
@@ -22,9 +23,12 @@ const props = defineProps({
     hasFlows: { type: Boolean, default: false },
     // { amount, since }, or null with nothing recorded to measure from.
     change: { type: Object, default: null },
+    // What its kind of page adds; at most one is given.
+    cash: { type: Object, default: null },
 });
 
 const count = (amount, one, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
+const day = (value) => asDate(value, { month: 'short', day: 'numeric' });
 
 const valueHint = computed(() => {
     if (props.childrenCount) return `Sum of ${count(props.childrenCount, 'account')} inside`;
@@ -43,6 +47,34 @@ const growthHint = computed(() => {
 const changeFigure = computed(() => (props.change ? [{
     label: 'Change this year', value: moneySigned(props.change.amount), tone: signTone(props.change.amount), hint: `Since ${asDate(props.change.since)}`,
 }] : []));
+
+const cashFigures = () => {
+    const { cash, holding } = props;
+    const low = cash.ahead.low;
+    const inAndOut = [
+        { label: 'Money in a month', value: money(cash.monthly_in), hint: cash.in.some(({ amount }) => amount === null) ? 'Transfers that vary not counted' : count(cash.in.length, 'source') },
+        { label: 'Money out a month', value: money(cash.monthly_out), hint: cash.out.some(({ amount }) => amount === null) ? 'Transfers that vary not counted' : count(cash.out.length, 'payment') },
+    ];
+
+    if (cash.monthly_interest !== null) {
+        return [
+            { label: 'Balance', value: money(holding.value), hint: valueHint.value },
+            { label: 'Interest a month', value: moneyExact(cash.monthly_interest), tone: cash.monthly_interest > 0 ? 'text-fin-green-600' : null, hint: `At ${percent(holding.expected_rate)} a year` },
+            ...(cash.months_covered === null ? [] : [{ label: 'Would cover', value: count(cash.months_covered, 'month'), hint: 'Of everything you spend today' }]),
+            ...inAndOut,
+        ];
+    }
+
+    return [
+        { label: 'Balance', value: money(holding.value), hint: valueHint.value },
+        {
+            label: 'Lowest in the next 30 days', value: money(low.balance), tone: low.balance < 0 ? 'text-fin-red-600' : null, isBad: low.balance < 0,
+            hint: [`On ${day(low.date)}`, low.after ? `after ${low.after}` : null].filter(Boolean).join(', '),
+        },
+        ...inAndOut,
+        { label: 'Left each month', value: moneySigned(cash.monthly_net), tone: signTone(cash.monthly_net), hint: cash.has_varying ? 'Before transfers that vary' : cash.monthly_net < 0 ? 'More goes out than comes in' : 'Builds up here' },
+    ];
+};
 
 const loanFigures = () => {
     const { holding } = props;
@@ -83,17 +115,23 @@ const assetFigures = () => {
 };
 
 const figures = computed(() => {
+    if (props.cash) return cashFigures();
     if (props.holding.side !== 'asset') return loanFigures();
 
     return assetFigures();
 });
 
-const hasTies = computed(() => props.parent || props.flotilla || props.securedBy || props.securedDebts.length || props.payroll.length);
+// A cash account's paychecks are in its money in.
+const hasTies = computed(() => props.parent || props.flotilla || props.securedBy || props.securedDebts.length || (props.payroll.length && !props.cash));
 </script>
 
 <template>
     <Card>
         <SummaryFigures :figures="figures" />
+
+        <div v-if="cash" class="mt-6 border-t border-fin-grey-100 pt-4">
+            <CashAhead :ahead="cash.ahead" :left-out="cash.not_ahead" />
+        </div>
 
         <ul v-if="hasTies" class="mt-5 flex flex-col gap-1 border-t border-fin-grey-100 pt-4 text-sm text-fin-grey-600">
             <li v-if="parent">
@@ -102,7 +140,7 @@ const hasTies = computed(() => props.parent || props.flotilla || props.securedBy
             <li v-if="flotilla">
                 Part of <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>, and sails in its armada.
             </li>
-            <li v-if="payroll.length">
+            <li v-if="payroll.length && !cash">
                 Paid into by payroll:
                 <template v-for="(line, index) in payroll" :key="line.id">
                     <Link :href="`/finance/paychecks/${line.flow_id}`" class="font-medium text-fin-green-600 hover:underline">{{ line.label }}</Link>

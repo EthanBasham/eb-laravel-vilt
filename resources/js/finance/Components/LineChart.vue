@@ -32,6 +32,10 @@ const props = defineProps({
     // For a chart of surplus and shortfall: wash the plot green above zero and
     // red below it, and ring each point where a line crosses zero.
     zeroBands: { type: Boolean, default: false },
+    // Hold each value until the next, for a balance that moves on set days.
+    stepped: { type: Boolean, default: false },
+    // One point to call out, as { x, y, label }.
+    mark: { type: Object, default: null },
 });
 
 const pad = { top: 12, right: 16, bottom: 28, left: 56 };
@@ -66,7 +70,11 @@ const px = (x) => {
 
 const py = (y) => pad.top + (1 - (y - yScale.value.low) / (yScale.value.high - yScale.value.low)) * plotHeight.value;
 
-const linePath = (line) => line.points.map((point, index) => `${index ? 'L' : 'M'}${px(point.x).toFixed(1)},${py(point.y).toFixed(1)}`).join(' ');
+const linePath = (line) => line.points.map((point, index) => {
+    const [x, y] = [px(point.x).toFixed(1), py(point.y).toFixed(1)];
+
+    return index && props.stepped ? `H${x} V${y}` : `${index ? 'L' : 'M'}${x},${y}`;
+}).join(' ');
 
 const areaPath = (line) => {
     const first = line.points[0];
@@ -194,6 +202,14 @@ const hovered = computed(() => {
                 >
                     <title>{{ crossing.line.label }} crosses zero by {{ formatX(crossing.at) }}</title>
                 </circle>
+
+                <g v-if="mark && !hovered">
+                    <circle :cx="px(mark.x)" :cy="py(mark.y)" r="5" fill="var(--color-fin-gold-400)" stroke="var(--color-fin-white)" stroke-width="2" />
+                    <text
+                        :x="px(mark.x) + (px(mark.x) > width / 2 ? -10 : 10)" :y="Math.min(py(mark.y) + 18, height - pad.bottom - 5)" :text-anchor="px(mark.x) > width / 2 ? 'end' : 'start'"
+                        class="fill-fin-black text-xs font-semibold" stroke="var(--color-fin-white)" stroke-width="3" paint-order="stroke"
+                    >{{ mark.label }}</text>
+                </g>
 
                 <!-- A dot per line: at the hovered x while hovering, otherwise
                      at the line's end. The white ring keeps it legible where
