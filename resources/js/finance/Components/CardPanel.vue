@@ -49,12 +49,6 @@ const chargeLabel = (suggestion) => {
     return isChargedHere(suggestion) ? `Set Paid from to ${props.holding.name}` : `Add to ${props.holding.name}`;
 };
 
-const sources = {
-    base: { label: 'Base', class: 'bg-fin-grey-100 text-fin-grey-600' },
-    category: { label: 'Bonus', class: 'bg-fin-green-100 text-fin-green-700' },
-    custom: { label: 'Custom', class: 'bg-fin-navy-100 text-fin-navy-700' },
-};
-
 const grades = {
     excellent: { label: 'Excellent', class: 'bg-fin-green-100 text-fin-green-700' },
     good: { label: 'Good', class: 'bg-fin-gold-100 text-fin-gold-600' },
@@ -185,7 +179,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                                 <td class="px-3 py-3 text-right text-fin-charcoal">{{ moneyExact(row.monthly_amount) }}</td>
                                 <td class="px-3 py-3">
                                     <span class="whitespace-nowrap font-medium text-fin-black">{{ percent(row.effective_percent) }}</span>
-                                    <span class="ml-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px]" :class="sources[row.cashback_source].class">{{ row.card_reward_name ?? sources[row.cashback_source].label }}</span>
+                                    <span v-if="row.card_reward_name" class="ml-1.5 whitespace-nowrap rounded-full bg-fin-green-100 px-2 py-0.5 text-[11px] text-fin-green-700">{{ row.card_reward_name }}</span>
                                     <span v-if="row.is_capped" class="block text-[11px] text-fin-grey-500">{{ percent(row.cashback_percent) }} until the cap</span>
                                 </td>
                                 <td class="px-3 py-3 text-right font-medium text-fin-green-600">{{ moneyExact(row.monthly_cashback) }}</td>
