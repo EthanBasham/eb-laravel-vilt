@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Finance;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Finance\ReachPlanAgeRequest;
 use App\Http\Requests\Finance\SaveOperationPlanRequest;
 use App\Models\Finance\OperationPlan;
 use App\Services\Finance\OperationPlanBoard;
@@ -51,6 +53,18 @@ class OperationPlanController extends Controller
         $copy = $plan->duplicate();
 
         return back(fallback: route('finance.plans'))->with('success', "{$copy->name} made from {$plan->name}.");
+    }
+
+    /**
+     * What would make a plan last, retired at an age that is only tried.
+     * Plain JSON, not an Inertia visit: nothing is kept, and nothing else on
+     * the page changes.
+     */
+    public function target(ReachPlanAgeRequest $request, OperationPlan $plan, OperationPlanBoard $board): JsonResponse
+    {
+        abort_unless($plan->isOwnedBy($request->user()), 404);
+
+        return response()->json($board->reaching($request->user(), $plan, $request->integer('retirement_age')));
     }
 
     public function destroy(Request $request, OperationPlan $plan): RedirectResponse

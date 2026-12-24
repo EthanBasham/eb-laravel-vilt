@@ -6749,3 +6749,14 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - **Vacancy recorded on a flotilla now comes off its rent in plans**, from next year, with whatever is paid as a share of the rent. Plans'
   figures moved for this; no other tab's did.
 - The age leans on flat expenses more than anything else on the page, so the notice about them says so.
+
+## 2026-12-23 — Finance: the bridge to 59½ and what it would take (Operation Plans phase 5, step 2)
+
+- **Penalty-free money lasts to 59½**, for plans retiring before then: what they retire with that owes no penalty, the age it is gone at,
+  what is taken early after that and the penalties on it. Shown for the earliest retirement age too. Two new figures on the engine's rows
+  (`accessible`, `early`) carry it. The cash reserve is left out, being spent last.
+- **What would it take?** Pick a plan and an age, and the page asks for (JSON, nothing saved) the least that makes the money last: more
+  saved a month until then, less spent from January on, or less spent once retired, each on its own. In steps of $25 and 1%.
+- A cut comes off living costs only: loans, rentals, health insurance and scenarios stay, and a plan buys the same rentals as before.
+  Letting it buy more with the money saved made saving look useless wherever the rentals lose money.
+- Checked: 2,976 runs of the retirement tabs identical.

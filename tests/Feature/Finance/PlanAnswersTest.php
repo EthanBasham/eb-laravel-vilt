@@ -30,13 +30,22 @@ function answerSeeker(array $profile = []): User
     return $user;
 }
 
-/** @return array{age: int|null, status: string, lacks_premium: bool} */
+/** @return array{age: int|null, status: string, lacks_premium: bool, bridge: array<string, mixed>|null} */
 function earliestFor(User $user, array $settings = [], ?Scenario $scenario = null): array
 {
     $plan = OperationPlan::factory()->create(['user_id' => $user->id, ...$settings]);
     $plan->scenarios()->attach($scenario);
 
     return app(OperationPlanBoard::class)->earliestRetirements($user)[$plan->id];
+}
+
+/** @return array<string, mixed> What it would take to retire at an age on a new plan. */
+function reachingAt(User $user, int $age, array $settings = [], ?Scenario $scenario = null): array
+{
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id, ...$settings]);
+    $plan->scenarios()->attach($scenario);
+
+    return app(OperationPlanBoard::class)->reaching($user, $plan, $age);
 }
 
 /** @return array<string, mixed> The only plan's run, its rows by year. */
@@ -61,7 +70,7 @@ function answerRental(User $user, ?float $vacancy = null): void
 
 it('finds the youngest age a plan could retire at and still last', function (array $settings, int $age, bool $lacksPremium) {
     // 41 years, this one included: 21 worked pay for the other 20.
-    expect(earliestFor(answerSeeker(), $settings))->toBe(['age' => $age, 'status' => 'found', 'lacks_premium' => $lacksPremium]);
+    expect(earliestFor(answerSeeker(), $settings))->toBe(['age' => $age, 'status' => 'found', 'lacks_premium' => $lacksPremium, 'bridge' => null]);
 })->with([
     'as planned' => [[], 61, true],
     'whatever age the plan has' => [['retirement_age' => 50], 61, true],
@@ -154,4 +163,94 @@ it('says when passive income covers living for a time only, or never', function 
 
     Flow::query()->onlyOwnedBy($user)->where('name', 'Living')->update(['amount' => 1500]);
     expect(app(OperationPlanBoard::class)->for($user)['plans'][0]['summary'])->toMatchArray(['passive_age' => null, 'passive_holds' => false]);
+});
+
+it('says how far the money that owes no penalty goes toward 59½', function (float $savings, array $bridge) {
+    $user = answerSeeker();
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => $savings]);
+    Holding::factory()->for($user)->retirement('traditional', 'ira')->create(['balance' => 2000000, 'annual_rate' => 0]);
+    Flow::query()->onlyOwnedBy($user)->where('name', 'Pay')->delete();
+
+    // $24,000 a year with nothing coming in: ten years to 50, and ten to 60.
+    OperationPlan::factory()->create(['user_id' => $user->id, 'retirement_age' => 50]);
+    ['summary' => $summary, 'rows' => $rows] = app(OperationPlanBoard::class)->for($user)['plans'][0];
+    $penalties = collect($rows)->where('is_retired', true)->where('age', '<', 60)->sum('penalty');
+
+    expect($summary['bridge'])->toMatchArray([...$bridge, 'penalties' => $penalties])
+        ->and($summary['bridge']['early'] > 0)->toBe($bridge['gone_at_age'] !== null)
+        ->and($summary['bridge']['early'])->toEqualWithDelta($penalties * 10, 50);
+})->with([
+    'all the way' => [480000, ['opens_with' => 240000, 'gone_at_age' => null]],
+    'part of it' => [360000, ['opens_with' => 120000, 'gone_at_age' => 55]],
+]);
+
+it('has no bridge for a plan retiring once the penalty is over', function () {
+    expect(answered(answerSeeker())['summary']['bridge'])->toBeNull();
+});
+
+it('works out what it would take to retire at an age', function () {
+    // 2027 to 2035 to put by in; 2036 to 2066 to live on it. Ten years at
+    // $24,000 saved leave 21 of the 31 short: $504,000.
+    $reached = reachingAt(answerSeeker(), 50);
+
+    expect($reached)->toMatchArray([
+        'age' => 50, 'status' => 'short', 'short_at_age' => 60, 'working_years' => 9, 'lacks_premium' => true,
+        // $504,000 over 108 months is $4,667: more than the $4,000 they are paid.
+        'save' => null,
+        // 40 years at $24,000 less a share, on 10 years' pay and the $24,000 of this one spent.
+        'spend' => ['percent' => 53, 'monthly' => 1060],
+        'spend_retired' => ['percent' => 68, 'monthly' => 1360],
+    ]);
+});
+
+it('finds the least more to save, to the nearest step', function () {
+    // 19 years at $24,000 saved for 22 of spending it: $72,000 short, over
+    // the 216 months from next January, is $333.
+    expect(reachingAt(answerSeeker(), 59)['save'])->toBe(350);
+});
+
+it('leaves loans, rentals, health insurance and scenarios out of what can be cut', function () {
+    $user = answerSeeker();
+    answerRental($user);
+    Holding::factory()->liability('auto_loan')->for($user)->create(['balance' => 90000, 'annual_rate' => 0, 'monthly_contribution' => 1500]);
+    $child = Scenario::factory()->create(['user_id' => $user->id, 'kind' => 'other', 'starts_on' => '2027-01-01', 'monthly_cost' => 700]);
+
+    ['spend_retired' => $less] = reachingAt($user, 62, ['health_premium' => 500], $child);
+
+    // Of the $2,000 of living alone.
+    expect($less['monthly'])->toEqual($less['percent'] * 20);
+});
+
+it('takes a cut off the amount a withdrawal strategy sets', function () {
+    $user = answerSeeker();
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'fixed', 'spending_amount' => 36000]);
+
+    ['spend_retired' => $less] = reachingAt($user, 60, ['withdrawal_strategy_id' => $strategy->id]);
+
+    // 21 years on the $480,000 that 20 of work leave is $22,857 a year.
+    expect($less)->toBe(['percent' => 37, 'monthly' => 1110.0]);
+});
+
+it('says when nothing is needed, or nothing would tell', function (int $age, array $profile, array $rule, array $expected) {
+    $user = answerSeeker($profile);
+    $strategy = $rule === [] ? null : WithdrawalStrategy::factory()->create(['user_id' => $user->id, ...$rule]);
+
+    expect(reachingAt($user, $age, ['withdrawal_strategy_id' => $strategy?->id]))->toMatchArray($expected);
+})->with([
+    'it lasts already' => [61, [], [], ['status' => 'lasts', 'save' => null, 'spend' => null, 'spend_retired' => null]],
+    'it spends a share' => [50, [], ['spending_rule' => 'percent', 'spending_percent' => 4], ['status' => 'share', 'spend' => null]],
+    'retired already, whatever age is asked' => [60, ['retirement_age' => 40], [], ['age' => 40, 'status' => 'short', 'working_years' => 0, 'save' => null, 'spend' => null]],
+]);
+
+it('answers the page about an age, and only for a plan of one\'s own', function () {
+    $user = answerSeeker();
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $url = route('finance.plans.target', $plan);
+
+    $this->actingAs($user)->postJson($url, ['retirement_age' => 61])->assertOk()->assertJson(['age' => 61, 'status' => 'lasts']);
+    $this->postJson($url, ['retirement_age' => 39])->assertJsonValidationErrors('retirement_age');
+    $this->postJson($url, ['retirement_age' => 80])->assertJsonValidationErrors('retirement_age');
+    expect($plan->fresh()->retirement_age)->toBe($plan->retirement_age);
+
+    $this->actingAs(User::factory()->create())->postJson($url, ['retirement_age' => 61])->assertNotFound();
 });

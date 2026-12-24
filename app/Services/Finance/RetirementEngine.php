@@ -136,7 +136,7 @@ class RetirementEngine
     private const WINDOW = [65, 72];
 
     /** The first age, counted as the year turned, free of the early-withdrawal penalty (59½). */
-    private const PENALTY_FREE_AGE = 60;
+    public const PENALTY_FREE_AGE = 60;
 
     /** The additional tax on an early withdrawal from a traditional account. */
     private const EARLY_PENALTY = 0.10;
@@ -697,6 +697,8 @@ class RetirementEngine
                 $isRetired => $access['traditional_open'],
                 default => 0.0,
             };
+            // What the year opens with that owes no penalty.
+            $accessible = $taxable + $openRoth + min($openTraditional, $traditional);
 
             // The 10% additional tax on money taken out of a traditional
             // account before 59½ — counted from the year of turning 60, to
@@ -891,6 +893,7 @@ class RetirementEngine
 
             $fromTaxable = $found['taxable'];
             $fromRoth = min($roth + $conversion - $withheld, max(0.0, $wanted - $fromTaxable - $fromTraditional));
+            $early = $isPenalised ? max(0.0, $fromTraditional - $openTraditional) + max(0.0, $fromRoth - $openRoth) : 0.0;
             $unmet = max(0.0, $wanted - $fromTaxable - $fromTraditional - $fromRoth);
             $fromReserve = min($reserve + $topUp, $unmet);
             $reserve += $topUp - $fromReserve;
@@ -1006,6 +1009,10 @@ class RetirementEngine
                 // Of what was taken from the Roth, the growth or HSA money
                 // taxed as income for being taken early.
                 'early_roth' => round($rothTaxed / $level),
+                // What the accounts could give without a penalty as the year
+                // opened, and how much was taken beyond it before 59½.
+                'accessible' => round($accessible / $level),
+                'early' => round($early / $level),
                 'withdrawn' => round(($rmd + $fromTaxable + $fromTraditional + $fromRoth) / $level),
                 'spendable' => round($spendable / $level),
                 'unmet' => $target === null ? round($unmet / $level) : 0.0,
