@@ -37,7 +37,7 @@ use App\Models\User;
 class ConversionBoard
 {
     /** What the engine says of drawing the accounts down, which this tab does not show. */
-    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet', 'reserve', 'from_reserve', 'early_roth'];
+    private const NOT_SHOWN = ['is_retired', 'from_taxable', 'from_traditional', 'from_roth', 'withdrawn', 'spendable', 'least_spendable', 'unmet', 'reserve', 'from_reserve', 'early_roth', 'paid_in', 'employer_paid_in'];
 
     public function __construct(
         private Fleet $fleet,

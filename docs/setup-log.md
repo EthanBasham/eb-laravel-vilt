@@ -6698,3 +6698,17 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   `scenario_costs` became `extra_costs`, since both now use it.
 - Left out: the Marketplace subsidy (it turns on each year's income), a younger spouse's years after the user is 65, and
   Medicare's own premiums from 65, of which the engine counts only the IRMAA surcharge.
+
+## 2026-12-23 — Finance: savings strategies (Operation Plans phase 3, step 3)
+
+- `fin_savings_strategies` and `fin_savings_steps`, picked per plan (`fin_operation_plans.savings_strategy_id`): an account, a range of
+  months, what the household pays in and, optionally, what an employer adds. Outside its steps an account takes what it does today.
+  Listed on the Operation Plans page, as scenarios are; no account's own contribution changes.
+- `SavingsSchedule` works out each working year for the one engine, and moves the before-tax deductions of the pay with it
+  (`pretax_by_year`). What is no longer paid in is spare cash, which the engine already saves in taxable accounts.
+- **An employer's match formula is not recorded.** Left blank, the match is cut in proportion and never raised; other employer money
+  stays. Level dollars, as an account's own contribution is.
+- Pay in more than the IRS allows and the page says so, but the plan still counts it. Judged leniently: two people's limits for a
+  couple, a family's for an HSA. Not checked: the Roth IRA income limit. No deduction is given for a traditional IRA.
+- The page names employer money on a paycheck that names no account, since no projection counts it.
+- Checked: a strategy repeating today's contributions changes nothing, and 2,976 runs of the retirement tabs are identical.

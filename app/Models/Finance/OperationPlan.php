@@ -31,7 +31,7 @@ use Database\Factories\Finance\OperationPlanFactory;
  *
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'health_premium', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id'])]
+#[Fillable(['user_id', 'name', 'outlook_id', 'retirement_age', 'health_premium', 'social_security_strategy_id', 'withdrawal_strategy_id', 'conversion_strategy_id', 'savings_strategy_id'])]
 class OperationPlan extends OwnedModel
 {
     /** @use HasFactory<OperationPlanFactory> */
@@ -53,6 +53,7 @@ class OperationPlan extends OwnedModel
             'social_security_strategy_id' => 'integer',
             'withdrawal_strategy_id' => 'integer',
             'conversion_strategy_id' => 'integer',
+            'savings_strategy_id' => 'integer',
         ];
     }
 
@@ -101,6 +102,7 @@ class OperationPlan extends OwnedModel
             'social_security_strategy_id' => $this->social_security_strategy_id,
             'withdrawal_strategy_id' => $this->withdrawal_strategy_id,
             'conversion_strategy_id' => $this->conversion_strategy_id,
+            'savings_strategy_id' => $this->savings_strategy_id,
         ]);
     }
 
@@ -124,6 +126,12 @@ class OperationPlan extends OwnedModel
     public function outlook(): BelongsTo
     {
         return $this->belongsTo(Outlook::class);
+    }
+
+    /** @return BelongsTo<SavingsStrategy, $this> */
+    public function savingsStrategy(): BelongsTo
+    {
+        return $this->belongsTo(SavingsStrategy::class);
     }
 
     /** @return BelongsToMany<Scenario, $this> */

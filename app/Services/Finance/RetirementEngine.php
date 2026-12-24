@@ -204,6 +204,8 @@ class RetirementEngine
         // rate does: whatever is saved into it is taken to be invested so.
         $taxableHoldings = $bucket('taxable')->sum->value > 0 ? $bucket('taxable') : $investable;
         $taxableValue = (float) $taxableHoldings->sum->value;
+        $access = $this->earlyAccess($investable, $contributionOf, $profile);
+        $employer = $this->employerContributions($investable, $contributionOf);
         $yield = fn (string $kind): float => $taxableValue > 0
             ? round($taxableHoldings->sum(fn (Holding $holding): float => $holding->value * $holding->income_yield[$kind]) / $taxableValue, 2)
             : Holding::yieldFrom(config('finance.holding_types.brokerage.yield'), $growthRate)[$kind];
@@ -232,7 +234,19 @@ class RetirementEngine
             ],
             // The part of the contributions an employer pays, which no income
             // of the household's has to cover.
-            'employer_contributions' => $this->employerContributions($investable, $contributionOf),
+            'employer_contributions' => 12 * array_sum(array_column($employer, 'total')),
+            // Each account's own part of all that, a month: what a savings
+            // strategy changes (SavingsSchedule).
+            'accounts' => $investable->mapWithKeys(fn (Holding $holding): array => [$holding->id => [
+                'name' => $holding->full_name,
+                'type' => ($holding->parent ?? $holding)->type,
+                'plan_type' => ($holding->parent ?? $holding)->plan_type,
+                'bucket' => $holding->tax_treatment,
+                'part' => $access['parts'][$holding->id] ?? null,
+                'own' => $contributionOf($holding) - $employer[$holding->id]['total'],
+                'employer' => $employer[$holding->id]['total'],
+                'match' => $employer[$holding->id]['match'],
+            ]])->all(),
             'growth_rate' => $growthRate,
             'growth_rates' => [
                 'deferred' => $bucketRate('deferred'),
@@ -254,7 +268,7 @@ class RetirementEngine
             // Security is taxed. Never indexed: read in each year's dollars.
             'social_security_thresholds' => config("finance.social_security.taxation.{$status}") ?? config('finance.social_security.taxation.single'),
             'persons' => $status === 'married_joint' ? 2 : 1,
-            'access' => $this->earlyAccess($investable, $contributionOf, $profile),
+            'access' => $access,
         ];
     }
 
@@ -274,12 +288,12 @@ class RetirementEngine
      *
      * @param  Collection<int, Holding>  $accounts  The investable leaves.
      * @param  Closure(Holding): float  $contributionOf  A month's contribution to one.
-     * @return array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float, yearly: array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float}, unknown: list<string>}
+     * @return array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float, yearly: array{roth_basis: float, roth_plan_basis: float, hsa: float, traditional_open: float}, unknown: list<string>, parts: array<int, string>} `parts` is which of them each account is.
      */
     private function earlyAccess(Collection $accounts, Closure $contributionOf, Profile $profile): array
     {
         $none = ['roth_basis' => 0.0, 'roth_plan_basis' => 0.0, 'hsa' => 0.0, 'traditional_open' => 0.0];
-        $access = [...$none, 'yearly' => $none, 'unknown' => []];
+        $access = [...$none, 'yearly' => $none, 'unknown' => [], 'parts' => []];
         $isRetired = $profile->age >= $profile->retirement_age;
 
         foreach ($accounts->groupBy(fn (Holding $account): int => $account->parent_id ?? $account->id) as $parts) {
@@ -309,6 +323,7 @@ class RetirementEngine
 
             $access[$part] += $isRoth ? min($value, $account->contributed ?? 0.0) : $value;
             $access['yearly'][$part] += $yearly;
+            $access['parts'] += array_fill_keys($parts->pluck('id')->all(), $part);
         }
 
         return $access;
@@ -424,23 +439,26 @@ class RetirementEngine
     }
 
     /**
-     * What employers pay into these accounts in a year — a 401(k) match, an
-     * HSA contribution — never more than each account's own contribution,
-     * which it is part of.
+     * What employers pay into each of these accounts a month, by its id — a
+     * 401(k) match, an HSA contribution — and how much of it is a match.
+     * Never more than the account's own contribution, which it is part of.
      *
      * @param  Collection<int, Holding>  $accounts
      * @param  Closure(Holding): float  $contributionOf  What an account takes a month.
+     * @return array<int, array{total: float, match: float}>
      */
-    private function employerContributions(Collection $accounts, Closure $contributionOf): float
+    private function employerContributions(Collection $accounts, Closure $contributionOf): array
     {
         $lines = PaycheckLine::query()->whereIn('account_id', $accounts->pluck('id'))->with('flow')->get()
             ->where('section', 'benefit')
             ->groupBy('account_id');
 
-        return 12 * (float) $accounts->sum(fn (Holding $account): float => min(
-            $contributionOf($account),
-            (float) $lines->get($account->id, collect())->sum->current_monthly_amount,
-        ));
+        return $accounts->mapWithKeys(function (Holding $account) use ($contributionOf, $lines): array {
+            $paid = $lines->get($account->id, collect());
+            $total = min($contributionOf($account), (float) $paid->sum->current_monthly_amount);
+
+            return [$account->id => ['total' => $total, 'match' => min($total, (float) $paid->where('type', 'employer_match')->sum->current_monthly_amount)]];
+        })->all();
     }
 
     /**
@@ -473,7 +491,6 @@ class RetirementEngine
         $overrides = $strategy->overrides ?? [];
         $taxations = config('finance.flow_taxations');
         $oldestDivisor = array_key_last($divisors);
-        $plannedContributions = $world['contributions'];
         $bracketCeilings = array_column($this->bracketLines($world), 'value');
         $irmaaCeilings = array_column($this->irmaaLines($world), 'value');
 
@@ -522,9 +539,12 @@ class RetirementEngine
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
 
-            // Less of them in a year some of the pay they come from is lost.
+            // What is paid in: a savings strategy's, if the caller has one.
+            // Less of it in a year some of the pay it comes from is lost.
             $contributionShare = $years[$year]['contribution_share'] ?? 1.0;
-            $contributions = array_map(fn (float $amount): float => $amount * $contributionShare, $plannedContributions);
+            $contributions = array_map(fn (float $amount): float => $amount * $contributionShare, $years[$year]['contributions'] ?? $world['contributions']);
+            $employerPaid = ($years[$year]['employer_contributions'] ?? $world['employer_contributions']) * $contributionShare;
+            $access['yearly'] = $years[$year]['access_yearly'] ?? $world['access']['yearly'];
 
             // Premiums and the like, gone from a paycheck before it arrives.
             $expenses += $years[$year]['payroll_spending'] ?? 0.0;
@@ -665,7 +685,7 @@ class RetirementEngine
 
             // What a working year's income pays into the accounts, before
             // anything is spare. What an employer adds costs it nothing.
-            $saving = $topUp + ($isRetired ? 0.0 : array_sum($contributions) - $world['employer_contributions'] * $contributionShare);
+            $saving = $topUp + ($isRetired ? 0.0 : array_sum($contributions) - $employerPaid);
 
             // What a retired year is to take from the accounts, RMD
             // included, when the strategy sets it; null takes what the year
@@ -934,6 +954,9 @@ class RetirementEngine
                 'is_retired' => $isRetired,
                 'income' => round($cashIncome / $level),
                 'expenses' => round($expenses / $level),
+                // Paid into the accounts: by the household, and by employers.
+                'paid_in' => $isRetired ? 0.0 : round((array_sum($contributions) - $employerPaid) / $level),
+                'employer_paid_in' => $isRetired ? 0.0 : round($employerPaid / $level),
                 // Social Security in full, counted in `income`, and how much
                 // of it the provisional-income test taxes this year.
                 'social_security' => round($benefit / $level),

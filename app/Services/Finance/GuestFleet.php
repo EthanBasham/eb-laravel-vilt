@@ -72,7 +72,7 @@ class GuestFleet
             $this->copyRealEstateStrategies($source, $guest);
             $strategies = $this->copyConversionStrategies($source, $guest);
             $this->copyConversionReport($source, $guest, $strategies, $outlooks);
-            $this->copyOperationPlans($source, $guest, $outlooks, $claims, $withdrawals, $strategies, $this->copyScenarios($source, $guest, $flows));
+            $this->copyOperationPlans($source, $guest, $outlooks, $claims, $withdrawals, $strategies, $this->copySavingsStrategies($source, $guest, $holdings), $this->copyScenarios($source, $guest, $flows));
             $this->copyMonteCarloRun($source, $guest);
             $this->copyBalanceUpdates($source, $guest, $holdings);
             $this->copyTaxPayments($source, $guest);
@@ -515,9 +515,10 @@ class GuestFleet
      * @param  array<int, int>  $claims
      * @param  array<int, int>  $withdrawals
      * @param  array<int, int>  $conversions
+     * @param  array<int, int>  $savings
      * @param  array<int, int>  $scenarios
      */
-    private function copyOperationPlans(User $source, User $guest, array $outlooks, array $claims, array $withdrawals, array $conversions, array $scenarios): void
+    private function copyOperationPlans(User $source, User $guest, array $outlooks, array $claims, array $withdrawals, array $conversions, array $savings, array $scenarios): void
     {
         $ids = [];
 
@@ -531,12 +532,38 @@ class GuestFleet
                 'social_security_strategy_id' => $this->mapped($claims, $row['social_security_strategy_id']),
                 'withdrawal_strategy_id' => $this->mapped($withdrawals, $row['withdrawal_strategy_id']),
                 'conversion_strategy_id' => $this->mapped($conversions, $row['conversion_strategy_id']),
+                'savings_strategy_id' => $this->mapped($savings, $row['savings_strategy_id']),
             ]);
         }
 
         foreach ($this->rowsOf('fin_operation_plan_scenario', 'operation_plan_id', array_keys($ids)) as $row) {
             $this->insert('fin_operation_plan_scenario', ['operation_plan_id' => $ids[$row['operation_plan_id']], 'scenario_id' => $this->mapped($scenarios, $row['scenario_id'])]);
         }
+    }
+
+    /**
+     * @param  array<int, int>  $holdings
+     * @return array<int, int> New id by old.
+     */
+    private function copySavingsStrategies(User $source, User $guest, array $holdings): array
+    {
+        $ids = [];
+
+        foreach ($this->rowsOf('fin_savings_strategies', 'user_id', [$source->id]) as $row) {
+            $ids[$row['id']] = $this->insert('fin_savings_strategies', [...$row, 'user_id' => $guest->id, 'name' => $this->numbered('savings', 'Savings strategy', always: true)]);
+        }
+
+        foreach ($this->rowsOf('fin_savings_steps', 'savings_strategy_id', array_keys($ids)) as $row) {
+            $this->insert('fin_savings_steps', [
+                ...$row,
+                'savings_strategy_id' => $ids[$row['savings_strategy_id']],
+                'holding_id' => $this->mapped($holdings, $row['holding_id']),
+                'monthly_amount' => $this->money($row['monthly_amount']),
+                'employer_amount' => $this->money($row['employer_amount']),
+            ]);
+        }
+
+        return $ids;
     }
 
     /**

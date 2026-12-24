@@ -9,6 +9,8 @@ use App\Models\Finance\Holding;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\OutlookHolding;
+use App\Models\Finance\PaycheckLine;
+use App\Models\Finance\SavingsStrategy;
 use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
@@ -42,6 +44,10 @@ use App\Models\User;
  * reason. A Marketplace subsidy, which turns on each year's income, is left
  * out, as are a younger spouse's years after the user is 65.
  *
+ * A savings strategy says what goes into the accounts while working
+ * (SavingsSchedule). What it no longer pays in is spare cash, which the engine
+ * saves in the taxable accounts.
+ *
  * What heirs keep takes the income tax on inherited traditional money off,
  * and nothing for unsold gains, whose basis steps up.
  */
@@ -51,6 +57,7 @@ class OperationPlanBoard
         private Fleet $fleet,
         private OutlookBoard $outlooks,
         private RetirementEngine $engine,
+        private SavingsSchedule $savings,
         private ScenarioEvents $scenarios,
         private SocialSecurityFlows $socialSecurity,
     ) {}
@@ -63,7 +70,7 @@ class OperationPlanBoard
         $world = $this->engine->world($user);
         $profile = $world['profile'];
         $plans = OperationPlan::query()->onlyOwnedBy($user)->inDefaultOrder()
-            ->with(['outlook.outlookFlows', 'outlook.outlookHoldings', 'socialSecurityStrategy', 'withdrawalStrategy', 'conversionStrategy', 'scenarios.replacesFlow', 'scenarios.lostFlow'])
+            ->with(['outlook.outlookFlows', 'outlook.outlookHoldings', 'socialSecurityStrategy', 'withdrawalStrategy', 'conversionStrategy', 'savingsStrategy.steps', 'scenarios.replacesFlow', 'scenarios.lostFlow'])
             ->get();
 
         return [
@@ -87,6 +94,17 @@ class OperationPlanBoard
             'withdrawal_strategies' => WithdrawalStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()->map->only(['id', 'name'])->values(),
             'conversion_strategies' => ConversionStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->get()
                 ->map(fn (ConversionStrategy $strategy): array => ['id' => $strategy->id, 'name' => $strategy->label])->values(),
+            'savings_strategies' => $this->savingsStrategies($user, $world),
+            'max_savings_strategies' => (int) config('finance.savings_strategies.max'),
+            // What a step can be for, with what goes into each a month today.
+            'accounts' => collect($world['accounts'])->map(fn (array $account, int $id): array => [
+                'id' => $id,
+                'name' => $account['name'],
+                'own' => round($account['own'], 2),
+                'employer' => round($account['employer'], 2),
+                'is_taxable' => $account['bucket'] === 'taxable',
+            ])->sortBy('name')->values(),
+            'unlinked_benefits' => $this->unlinkedBenefits($user),
             'plans' => $this->runs($user, $plans),
             ...$this->scenarioChoices($user, $plans),
         ];
@@ -106,6 +124,38 @@ class OperationPlanBoard
             && (float) $flow->annual_growth_rate === 0.0 && $flow->ends_on === null);
 
         return ['count' => $flat->count(), 'yearly' => round($flat->sum(fn (Flow $flow): float => $flow->monthly_amount) * 12)];
+    }
+
+    /**
+     * The savings strategies, the plans that use each, and where one pays in
+     * more than is allowed.
+     *
+     * @param  array<string, mixed>  $world
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function savingsStrategies(User $user, array $world): Collection
+    {
+        $plans = OperationPlan::namesBy($user, 'savings_strategy_id');
+
+        return SavingsStrategy::query()->onlyOwnedBy($user)->inDefaultOrder()->with('steps')->get()->map(fn (SavingsStrategy $strategy): array => [
+            ...$strategy->props,
+            'plans' => $plans[$strategy->id] ?? [],
+            'over_limit' => $this->savings->overLimit($world, $strategy),
+        ])->values();
+    }
+
+    /**
+     * Employer money on a paycheck that names no account, though its kind is
+     * paid into one: it reaches no projection until it does.
+     *
+     * @return Collection<int, array{label: string, flow_id: int, monthly: float}>
+     */
+    private function unlinkedBenefits(User $user): Collection
+    {
+        return PaycheckLine::query()->onlyOwnedBy($user)->whereNull('account_id')->with('flow')->get()
+            ->filter(fn (PaycheckLine $line): bool => $line->section === 'benefit' && config("finance.paycheck_line_types.{$line->type}.account") !== null && $line->current_monthly_amount > 0)
+            ->map(fn (PaycheckLine $line): array => ['label' => $line->label, 'flow_id' => $line->flow_id, 'monthly' => round($line->current_monthly_amount, 2)])
+            ->values();
     }
 
     /**
@@ -131,7 +181,11 @@ class OperationPlanBoard
             $world['reserve'] = (float) $leaves->filter($isReserve)->sum->value;
 
             $health = $this->healthCosts($plan, $world);
-            $run = fn (Collection $rows, ?array $events = null): array => $this->engine->run($world, $this->years($rows, $health, $events), $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
+            $run = function (Collection $rows, ?array $events = null) use ($plan, $world, $health): array {
+                $saving = $plan->savingsStrategy === null ? null : $this->savings->apply($world, $rows, $plan->savingsStrategy, $events['contribution_shares'] ?? []);
+
+                return $this->engine->run($world, $this->years($saving['rows'] ?? $rows, $health, $events, $saving['years'] ?? []), $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: true);
+            };
             $besides = $leaves->reject(fn (Holding $holding): bool => $isReserve($holding) || $holding->is_investable);
 
             $without = $this->withNetWorth($run($projected), $world, $besides, $plan->outlook, $health);
@@ -158,16 +212,21 @@ class OperationPlanBoard
 
     /**
      * The projection's years, with what the engine has to be told of the
-     * scenarios beyond the rows they add, and its health insurance.
+     * scenarios beyond the rows they add, its health insurance and its saving.
      *
      * @param  Collection<int, array<string, mixed>>  $rows
      * @param  array<int, float>  $health  From healthCosts().
      * @param  array<string, mixed>|null  $events  From ScenarioEvents::apply().
+     * @param  array<int, array<string, mixed>>  $saving  From SavingsSchedule::apply(): its `years`.
      * @return array<int, array<string, mixed>>
      */
-    private function years(Collection $rows, array $health, ?array $events): array
+    private function years(Collection $rows, array $health, ?array $events, array $saving): array
     {
         $years = $this->outlooks->yearly($rows, socialSecurityWhole: true);
+
+        foreach ($saving as $year => $figures) {
+            $years[$year] = [...($years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []]), ...$figures];
+        }
 
         foreach ($health as $year => $cost) {
             $years[$year] ??= ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
@@ -286,6 +345,8 @@ class OperationPlanBoard
                 'is_retired' => $row['is_retired'],
                 'income' => $row['income'],
                 'expenses' => $row['expenses'],
+                'paid_in' => $row['paid_in'],
+                'employer_paid_in' => $row['employer_paid_in'],
                 // For living on: what the scenarios and health insurance cost is beside it.
                 'spent' => max(0.0, $row['spendable'] - $scenarios - $premiums),
                 'health' => $premiums,
@@ -330,6 +391,8 @@ class OperationPlanBoard
                 'tax_and_irmaa' => $run['summary']['tax_and_irmaa'],
                 'penalties' => $run['summary']['penalties'],
                 'health' => array_sum(array_column($rows, 'health')),
+                'paid_in' => array_sum(array_column($rows, 'paid_in')),
+                'employer_paid_in' => array_sum(array_column($rows, 'employer_paid_in')),
                 // As work ends, or today for someone already retired.
                 'net_worth_at_retirement' => $working === []
                     ? round(array_sum($world['balances']) + $world['reserve'] + (float) $assets->sum->value - (float) $debts->sum->value)

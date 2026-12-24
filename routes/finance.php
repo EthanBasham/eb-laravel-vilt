@@ -40,6 +40,7 @@ use App\Http\Controllers\Finance\RealEstateController;
 use App\Http\Controllers\Finance\RealEstateStrategyController;
 use App\Http\Controllers\Finance\ReconcileController;
 use App\Http\Controllers\Finance\RetirementController;
+use App\Http\Controllers\Finance\SavingsStrategyController;
 use App\Http\Controllers\Finance\ScenarioController;
 use App\Http\Controllers\Finance\SettingsController;
 use App\Http\Controllers\Finance\SocialSecurityController;
@@ -202,6 +203,11 @@ Route::delete('/plans/{plan}/scenarios/{scenario}', [ScenarioController::class, 
 Route::post('/scenarios', [ScenarioController::class, 'store'])->name('scenarios.store');
 Route::patch('/scenarios/{scenario}', [ScenarioController::class, 'update'])->name('scenarios.update');
 Route::delete('/scenarios/{scenario}', [ScenarioController::class, 'destroy'])->name('scenarios.destroy');
+// Savings strategies, listed on the plans' page and picked on a plan.
+Route::post('/savings-strategies', [SavingsStrategyController::class, 'store'])->name('savings-strategies.store');
+Route::patch('/savings-strategies/{strategy}', [SavingsStrategyController::class, 'update'])->name('savings-strategies.update');
+Route::post('/savings-strategies/{strategy}/duplicate', [SavingsStrategyController::class, 'duplicate'])->name('savings-strategies.duplicate');
+Route::delete('/savings-strategies/{strategy}', [SavingsStrategyController::class, 'destroy'])->name('savings-strategies.destroy');
 
 // The Retirement Strategizer is tabs, one tool to a tab; each tool's strategies
 // are saved rows.
