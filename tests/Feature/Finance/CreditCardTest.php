@@ -527,6 +527,17 @@ it('judges an only card by its own fees, and an unused one not at all', function
     expect(cardPageOf($card)['comparison'])->other_name->toBeNull()->elsewhere->toEqual(0)->ahead->toEqual(72);
 });
 
+it('names a card with no cashback set instead of comparing with it as if it paid none', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    chargeTo($card);
+    $unset = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Unset', 'cashback_rate' => null]);
+
+    expect(cardPageOf($card)['comparison'])->other_name->toBeNull()->unrated->toEqual([['id' => $unset->id, 'name' => 'Unset']]);
+
+    $unset->update(['cashback_rate' => 0]);
+    expect(cardPageOf($card)['comparison'])->other_name->toBe('Unset')->unrated->toBe([]);
+});
+
 // This statement so far
 
 it('sets this statement\'s charges against what was planned on the card', function () {

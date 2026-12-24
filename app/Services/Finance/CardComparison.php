@@ -14,7 +14,8 @@ use App\Models\Finance\Holding;
  *
  * Moved to another card, each expense earns the best that card has for its
  * category, within what its own spending leaves of a cap. The other card's
- * fees and credits are left out: they are the same either way.
+ * fees and credits are left out: they are the same either way. A card whose
+ * cashback was never filled in is named, not compared as if it paid none.
  */
 class CardComparison
 {
@@ -37,7 +38,8 @@ class CardComparison
         }
 
         $moved = $leaves->whereIn('id', collect($earned['rows'])->pluck('id'));
-        $best = $cards->reject->is($card)
+        [$unrated, $rated] = $cards->reject->is($card)->partition(fn (Holding $other): bool => $other->cashback_rate === null && $other->cardRewards->isEmpty());
+        $best = $rated
             ->map(fn (Holding $other): array => ['card' => $other, 'earns' => $this->earnedOn($other, $moved, $leaves)])
             ->sortByDesc(fn (array $option): float => array_sum($option['earns']))->first();
 
@@ -46,6 +48,7 @@ class CardComparison
 
         return [
             'other_name' => $best['card']->name ?? null,
+            'unrated' => $unrated->map(fn (Holding $other): array => ['id' => $other->id, 'name' => $other->name])->values()->all(),
             'net' => round($net, 2),
             'elsewhere' => round($elsewhere, 2),
             'ahead' => round($net - $elsewhere, 2),

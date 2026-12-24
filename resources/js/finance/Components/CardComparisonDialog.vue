@@ -1,4 +1,5 @@
 <script setup>
+import { Link } from '@inertiajs/vue3';
 import FinDialog from './FinDialog.vue';
 import { money } from '../lib/format';
 
@@ -57,6 +58,9 @@ const emit = defineEmits(['close']);
 
         <p v-if="card.comparison.other_name" class="mt-3 text-xs text-fin-grey-500">
             {{ card.comparison.other_name }}'s own fees and credits are left out: you have them either way.
+        </p>
+        <p v-for="other in card.comparison.unrated" :key="other.id" class="mt-3 text-xs text-fin-grey-500">
+            <Link :href="`/finance/fleet/${other.id}`" class="font-medium text-fin-green-600 hover:underline">{{ other.name }}</Link> isn't compared: its cashback rate isn't set.
         </p>
     </FinDialog>
 </template>

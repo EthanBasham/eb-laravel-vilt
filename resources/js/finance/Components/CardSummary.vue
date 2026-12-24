@@ -247,6 +247,7 @@ const figures = computed(() => {
                         <span class="block text-xs text-fin-grey-600">
                             <template v-if="comparison.other_name">of moving its spending to {{ comparison.other_name }}.</template>
                             <template v-else>after its fees and credits.</template>
+                            <template v-if="comparison.unrated.length">{{ ' ' }}{{ comparison.unrated.map(({ name }) => name).join(' and ') }} {{ comparison.unrated.length === 1 ? 'has' : 'have' }} no cashback rate set to compare.</template>
                             {{ ' ' }}<span class="font-medium text-fin-green-600 group-hover:underline">See why</span>
                         </span>
                     </span>
