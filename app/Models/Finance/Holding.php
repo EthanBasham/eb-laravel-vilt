@@ -59,7 +59,7 @@ use Database\Factories\Finance\HoldingFactory;
  * @property-read float $monthly_principal
  * @property-read float $payment
  * @property-read string $property_key
- * @property-read array{on: string|null, interest: float}|null $payoff
+ * @property-read array{on: string|null, interest: float, payments: int}|null $payoff
  * @property-read string $full_name
  * @property-read bool $is_asset
  * @property-read bool $is_rented
@@ -720,29 +720,46 @@ class Holding extends OwnedModel
 
     /**
      * When a debt is paid off at today's payment, and the interest it costs
-     * from here, with a card's intro APR for the payments made while it
-     * lasts. `on` is null when the payment never clears it; null itself with
-     * nothing owed or nothing paid.
+     * from here. `on` is null when the payment never clears it; null itself
+     * with nothing owed or nothing paid.
      */
     protected function payoff(): Attribute
     {
-        return Attribute::get(function (): ?array {
-            if ($this->is_asset || $this->value <= 0 || $this->contribution <= 0) {
-                return null;
-            }
+        return Attribute::get(fn (): ?array => $this->payoffPaying($this->contribution));
+    }
 
-            $offer = $this->has_rewards ? $this->cardOffers->first(fn (CardOffer $offer): bool => $offer->kind === 'intro_apr' && $offer->is_running) : null;
-            $intro = Amortization::schedule($this->value, (float) $offer?->rate, $this->contribution, $offer === null ? 0 : $this->paymentsThrough($offer->ends_on));
-            $schedule = Amortization::schedule(end($intro['balances']), (float) $this->annual_rate, $this->contribution);
+    /**
+     * When a debt would be paid off at a payment a month, and the interest it
+     * would cost from here, with a card's intro APR for the payments made
+     * while it lasts. As payoff() is.
+     *
+     * @return array{on: string|null, interest: float, payments: int}|null
+     */
+    public function payoffPaying(float $payment): ?array
+    {
+        if ($this->is_asset || $this->value <= 0 || $payment <= 0) {
+            return null;
+        }
 
-            return [
-                // The month of the last payment: counted on from this month,
-                // or from last month while this month's is still to come, or
-                // from the month before a first payment yet to come.
-                'on' => $schedule['paid_off'] ? max(now()->startOfMonth()->subMonths($this->isPaymentToCome() ? 1 : 0), $this->firstPaymentDue()?->subMonth())->copy()->addMonths($intro['months'] + $schedule['months'])->toDateString() : null,
-                'interest' => round($intro['total_interest'] + $schedule['total_interest'], 2),
-            ];
-        });
+        $offer = $this->has_rewards ? $this->cardOffers->first(fn (CardOffer $offer): bool => $offer->kind === 'intro_apr' && $offer->is_running) : null;
+        $intro = Amortization::schedule($this->value, (float) $offer?->rate, $payment, $offer === null ? 0 : $this->paymentsThrough($offer->ends_on));
+        $schedule = Amortization::schedule(end($intro['balances']), (float) $this->annual_rate, $payment);
+        $payments = $intro['months'] + $schedule['months'];
+
+        return [
+            'on' => $schedule['paid_off'] ? $this->nextPaymentMonth()->addMonths($payments - 1)->toDateString() : null,
+            'interest' => round($intro['total_interest'] + $schedule['total_interest'], 2),
+            'payments' => $payments,
+        ];
+    }
+
+    /**
+     * The month of a debt's next payment: this one while its day is still to
+     * come, else the next, and never before a first payment yet to come.
+     */
+    public function nextPaymentMonth(): Carbon
+    {
+        return max(now()->startOfMonth()->addMonths($this->isPaymentToCome() ? 0 : 1), $this->firstPaymentDue())->copy();
     }
 
     /**
@@ -963,7 +980,7 @@ class Holding extends OwnedModel
     {
         $balance = abs((float) $this->balance);
         $monthlyRate = (float) $this->annual_rate / 100 / 12;
-        $next = max(now()->startOfMonth()->addMonths($this->isPaymentToCome() ? 0 : 1), $this->firstPaymentDue());
+        $next = $this->nextPaymentMonth();
         $payments = $next->year === now()->year ? 13 - $next->month : 0;
 
         for ($payment = 0; $payment < $payments; $payment++) {

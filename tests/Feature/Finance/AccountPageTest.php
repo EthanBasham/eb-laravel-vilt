@@ -1,8 +1,11 @@
 <?php
 
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PlaidAccount;
+use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Transfer;
 use App\Models\User;
@@ -84,10 +87,52 @@ it('shows a sweep as varying, and what a savings account earns, covers and is gi
 it('gives each kind of account its own page, and no other', function (string $type, ?string $given) {
     $page = accountPage(anAccount($type), null);
 
-    expect(array_keys(array_filter(array_intersect_key($page, array_flip(['card', 'cash'])), fn (mixed $prop): bool => $prop !== null)))->toBe($given === null ? [] : [$given]);
+    expect(array_keys(array_filter(array_intersect_key($page, array_flip(['card', 'cash', 'loan'])), fn (mixed $prop): bool => $prop !== null)))->toBe($given === null ? [] : [$given]);
 })->with([
-    ['checking', 'cash'], ['cash', 'cash'], ['savings', 'cash'],
+    ['checking', 'cash'], ['cash', 'cash'], ['savings', 'cash'], ['mortgage', 'loan'], ['heloc', 'loan'], ['personal_loan', 'loan'],
 ]);
+
+// Loans
+
+it('splits a loan\'s next payment, and works out what paying more would save', function () {
+    $loan = anAccount('mortgage', ['balance' => 90000, 'annual_rate' => 6, 'monthly_contribution' => 1000, 'payment_day' => 1]);
+    $loan->loanRecords()->first()->update(['amount' => 100000, 'closed_on' => '2025-12-10', 'first_payment_on' => '2026-02-01', 'term_months' => 180]);
+    $loan->saveEscrow([['from' => null, 'amount' => 200]]);
+
+    $page = accountPage($loan, 'loan');
+
+    expect($page['next_payment'])->on->toBe('2026-11-01')->interest->toEqual(450)->principal->toEqual(550)->escrow->toEqual(200)->total->toEqual(1200)->unpaid_interest->toEqual(0)
+        ->and($page['progress'])->paid->toEqual(10000)->percent->toEqual(10)->payments_made->toBe(9)->term_months->toBe(180)
+        ->and($page['payments'])->toBeNull();
+
+    $payoff = $loan->fresh()->payoff;
+    $extra = accountPage($loan, 'loan.extra', ['extra' => 500]);
+    expect($extra)->amount->toEqual(500)->on->toBe($loan->fresh()->payoffPaying(1500)['on'])
+        ->months_sooner->toBe($payoff['payments'] - $loan->fresh()->payoffPaying(1500)['payments'])->months_sooner->toBeGreaterThan(40)
+        ->interest_saved->toBeGreaterThan(10000)
+        ->and(accountPage($loan, 'loan.extra', ['extra' => 'x']))->amount->toEqual(100);
+});
+
+it('says when a payment does not cover its interest, and has no progress to show without what was borrowed', function () {
+    $loan = anAccount('personal_loan', ['balance' => 12000, 'annual_rate' => 12, 'monthly_contribution' => 100]);
+
+    expect(accountPage($loan, 'loan'))->progress->toBeNull()
+        ->next_payment->toMatchArray(['on' => null, 'interest' => 100, 'principal' => 0, 'unpaid_interest' => 20])
+        ->extra->toMatchArray(['months_sooner' => null, 'interest_saved' => null]);
+});
+
+it('lists what the bank shows was paid on a loan against what was due', function () {
+    $checking = anAccount('checking');
+    $loan = anAccount('auto_loan', ['balance' => 5000, 'monthly_contribution' => 250, 'payment_day' => 5, 'payment_account_id' => $checking->id]);
+    $item = PlaidItem::factory()->create(['user_id' => $this->user->id, 'created_at' => '2026-08-20']);
+    $account = PlaidAccount::factory()->create(['plaid_item_id' => $item->id, 'holding_id' => $checking->id]);
+    $pay = fn (string $on, float $amount, string $status) => BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'on' => $on, 'amount' => $amount, 'status' => $status, 'guessed_as' => 'transfer', 'counter_holding_id' => $loan->id]);
+    $pay('2026-08-05', 250, 'transfer');
+    $pay('2026-10-06', 300, 'unreviewed');
+
+    expect(collect(accountPage($loan, 'loan.payments'))->map(fn (array $payment): array => [$payment['due_on'], $payment['due'], $payment['paid'], $payment['is_unreviewed'], $payment['is_to_come']])->all())
+        ->toEqual([['2026-10-05', 250, 300, true, false], ['2026-09-05', 250, null, false, false], ['2026-08-05', 250, 250, false, false]]);
+});
 
 // Any holding
 

@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Card from './Card.vue';
 import CashAhead from './CashAhead.vue';
+import LoanDetail from './LoanDetail.vue';
 import SummaryFigures from './SummaryFigures.vue';
 import { asDate, asMonth, money, moneyExact, moneySigned, percent, signTone } from '../lib/format';
 
@@ -25,6 +26,7 @@ const props = defineProps({
     change: { type: Object, default: null },
     // What its kind of page adds; at most one is given.
     cash: { type: Object, default: null },
+    loan: { type: Object, default: null },
 });
 
 const count = (amount, one, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
@@ -77,11 +79,16 @@ const cashFigures = () => {
 };
 
 const loanFigures = () => {
-    const { holding } = props;
+    const { loan, holding } = props;
+    const next = loan.next_payment;
+    const paymentHint = [
+        next ? `Next ${next.on ? day(next.on) : asMonth(next.month)}` : null,
+        holding.payment_account_name ? `from ${holding.payment_account_name}` : null,
+    ].filter(Boolean).join(', ');
 
     return [
-        { label: 'Balance owed', value: money(holding.value), hint: valueHint.value },
-        { label: 'Monthly payment', value: holding.escrow ? moneyExact(holding.payment) : money(holding.payment), hint: holding.payment_account_name ? `From ${holding.payment_account_name}` : '' },
+        { label: 'Balance owed', value: money(holding.value), hint: loan.progress ? `${percent(loan.progress.percent, 1)} of ${money(loan.progress.borrowed)} paid off` : valueHint.value },
+        { label: 'Monthly payment', value: holding.escrow ? moneyExact(holding.payment) : money(holding.payment), hint: paymentHint },
         {
             label: 'Interest rate', value: percent(holding.expected_rate, 3),
             hint: [holding.term_months ? `${holding.term_months / 12 % 1 ? `${holding.term_months} months` : count(holding.term_months / 12, 'year')}` : null, holding.closed_on ? `closed ${asMonth(holding.closed_on)}` : null].filter(Boolean).join(', ') || 'A year',
@@ -116,7 +123,7 @@ const assetFigures = () => {
 
 const figures = computed(() => {
     if (props.cash) return cashFigures();
-    if (props.holding.side !== 'asset') return loanFigures();
+    if (props.loan) return loanFigures();
 
     return assetFigures();
 });
@@ -129,8 +136,9 @@ const hasTies = computed(() => props.parent || props.flotilla || props.securedBy
     <Card>
         <SummaryFigures :figures="figures" />
 
-        <div v-if="cash" class="mt-6 border-t border-fin-grey-100 pt-4">
-            <CashAhead :ahead="cash.ahead" :left-out="cash.not_ahead" />
+        <div v-if="cash || loan" class="mt-6 border-t border-fin-grey-100 pt-4">
+            <CashAhead v-if="cash" :ahead="cash.ahead" :left-out="cash.not_ahead" />
+            <LoanDetail v-else :holding="holding" :loan="loan" />
         </div>
 
         <ul v-if="hasTies" class="mt-5 flex flex-col gap-1 border-t border-fin-grey-100 pt-4 text-sm text-fin-grey-600">

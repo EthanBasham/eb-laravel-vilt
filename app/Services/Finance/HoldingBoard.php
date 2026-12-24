@@ -17,12 +17,14 @@ class HoldingBoard
         private CardBoard $cards,
         private BalanceHistoryBoard $balances,
         private CashAccountBoard $cash,
+        private LoanBoard $loans,
     ) {}
 
     /**
+     * @param  array<string, mixed>  $input  What the page's own tools are asked, from its address (LoanBoard).
      * @return array<string, mixed>
      */
-    public function for(User $user, Holding $holding): array
+    public function for(User $user, Holding $holding, array $input = []): array
     {
         $holding->load(['positions', 'parent', 'children.positions', 'flows.holding', 'flows.account', 'flows.children', 'flotilla', 'escrowFlows', 'loanRecords.account', 'securedBy', 'securedDebts.escrowFlows', 'securedDebts.loanRecords', 'securedDebts.positions', 'securedDebts.children.positions']);
         $holding->loadExists('paycheckLines as set_by_payroll');
@@ -64,6 +66,8 @@ class HoldingBoard
             'card' => $holding->has_rewards ? $this->cards->for($user, $holding) : null,
             // What goes into and out of a cash account, and its days ahead.
             'cash' => $this->cash->appliesTo($holding) ? $this->cash->for($user, $holding) : null,
+            // A loan's next payment, progress and what paying more would do.
+            'loan' => $this->loans->appliesTo($holding) ? $this->loans->for($user, $holding, $input) : null,
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
             'secured_debts' => $holding->securedDebts->map->props->values(),
             'summary' => [

@@ -17,8 +17,10 @@ import { onBeforeUnmount, reactive, watch } from 'vue';
  *
  * The pause is so a number being typed digit by digit sends one request, not
  * one per digit.
+ *
+ * A tool that is part of a larger page names the props it reads in `only`.
  */
-export function useToolQuery(initial, { delay = 350 } = {}) {
+export function useToolQuery(initial, { delay = 350, only = [] } = {}) {
     const params = reactive(JSON.parse(JSON.stringify(initial)));
 
     // The page as it was when the tool opened: by the time the pause is
@@ -31,6 +33,7 @@ export function useToolQuery(initial, { delay = 350 } = {}) {
             preserveState: true,
             preserveScroll: true,
             replace: true,
+            only,
         });
     };
 

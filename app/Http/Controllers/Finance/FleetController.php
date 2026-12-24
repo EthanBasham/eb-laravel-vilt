@@ -26,7 +26,7 @@ class FleetController extends Controller
     {
         abort_unless($holding->isOwnedBy($request->user()), 404);
 
-        return Inertia::render('Holding', $board->for($request->user(), $holding));
+        return Inertia::render('Holding', $board->for($request->user(), $holding, $request->query()));
     }
 
     public function store(SaveHoldingRequest $request): RedirectResponse

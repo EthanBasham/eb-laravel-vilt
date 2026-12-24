@@ -15,6 +15,7 @@ import FlowTable from '../Components/FlowTable.vue';
 import HoldingForm from '../Components/HoldingForm.vue';
 import HoldingSummary from '../Components/HoldingSummary.vue';
 import LoanHistory from '../Components/LoanHistory.vue';
+import LoanPaymentsCard from '../Components/LoanPaymentsCard.vue';
 import LoanRecordForm from '../Components/LoanRecordForm.vue';
 import MoneyList from '../Components/MoneyList.vue';
 import { money, percent } from '../lib/format';
@@ -37,9 +38,10 @@ const props = defineProps({
     secured_debts: Array,
     // A credit card's rewards, charges and statements (CardBoard); null otherwise.
     card: { type: Object, default: null },
-    // What a cash account takes in and pays out (CashAccountBoard); null on
-    // anything else.
+    // What a cash account takes in and pays out (CashAccountBoard), and a
+    // loan's payments and progress (LoanBoard); null on anything else.
     cash: { type: Object, default: null },
+    loan: { type: Object, default: null },
     // The paycheck lines paid into it, which set its contribution.
     payroll: Array,
     summary: Object,
@@ -169,7 +171,7 @@ const unused = computed(() => [
             <HoldingSummary
                 v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
                 :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
-                :cash="cash"
+                :cash="cash" :loan="loan"
             />
 
             <p v-if="holding.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>
@@ -260,6 +262,11 @@ const unused = computed(() => [
                 />
             </div>
 
+            <div v-if="loan?.payments" class="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+                <LoanPaymentsCard :payments="loan.payments" />
+                <BalanceHistoryCard :key="holding.id" :months="balance_history" is-owed />
+            </div>
+
             <LoanHistory v-if="history.length" :history="history" @edit-record="(entry) => recordForm = { open: true, record: entry }" @edit-escrow="editingEscrow = true" />
 
             <!-- An income on a card still shows, though none can be added there, so nothing is counted unseen. -->
@@ -281,7 +288,7 @@ const unused = computed(() => [
                 </Card>
             </div>
 
-            <BalanceHistoryCard :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
+            <BalanceHistoryCard v-if="!loan?.payments" :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
 
             <div v-if="unused.length" class="flex flex-wrap items-center gap-2 text-xs text-fin-grey-500">
                 <span>Not used here yet:</span>
