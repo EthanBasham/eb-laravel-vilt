@@ -22,7 +22,8 @@ class OperationPlanController extends Controller
     {
         return Inertia::render('OperationPlans', [
             ...$board->for($request->user()),
-            'earliest_retirements' => Inertia::defer(fn (): array => $board->earliestRetirements($request->user())),
+            'earliest_retirements' => Inertia::defer(fn (): array => $board->earliestRetirements($request->user()), 'earliest'),
+            'markets' => Inertia::defer(fn (): array => $board->acrossMarkets($request->user()), 'markets'),
         ]);
     }
 

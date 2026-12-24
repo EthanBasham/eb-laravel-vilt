@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\PaycheckLine;
@@ -70,6 +71,7 @@ class OperationPlanBoard
     public function __construct(
         private Fleet $fleet,
         private OutlookBoard $outlooks,
+        private PlanMarkets $markets,
         private PlanPurchases $purchases,
         private PropertyEvents $properties,
         private RetirementEngine $engine,
@@ -188,22 +190,24 @@ class OperationPlanBoard
      * `age` is null when there is none to give, and `status` says why:
      * `retired` already, `never` at any age, or spending a `share` of what is
      * left, which cannot run out. `now` is an age found at once. `bridge` is
-     * bridge() of the plan retired at that age.
+     * bridge() of the plan retired at that age, and `odds` how often it lasts
+     * then across many markets (PlanMarkets).
      *
-     * @return array<int, array{age: int|null, status: string, lacks_premium: bool, bridge: array<string, mixed>|null}> By plan.
+     * @return array<int, array{age: int|null, status: string, lacks_premium: bool, bridge: array<string, mixed>|null, odds: array{success_rate: float, typical_short_age: int|null}|null}> By plan.
      */
     public function earliestRetirements(User $user): array
     {
         $flows = $this->fleet->flows($user);
         $realEstate = RealEstatePlan::for($user);
+        $settings = MonteCarloRun::for($user);
         // Working for good, and retired already: any age is the first until
         // it comes and the second from then on. By outlook and claim, which
         // plans share.
         $projections = [];
 
-        return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, &$projections): array {
+        return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, $settings, &$projections): array {
             $ages = $this->world($user, $plan, $plan->retirement_age)['ages'];
-            $none = fn (string $status): array => [$plan->id => ['age' => null, 'status' => $status, 'lacks_premium' => false, 'bridge' => null]];
+            $none = fn (string $status): array => [$plan->id => ['age' => null, 'status' => $status, 'lacks_premium' => false, 'bridge' => null, 'odds' => null]];
 
             if ($ages['retirement'] <= $ages['now']) {
                 return $none('retired');
@@ -220,22 +224,21 @@ class OperationPlanBoard
             }, ['working' => $ages['last'] + 1, 'retired' => $ages['now']]);
             ['working' => $working, 'retired' => $retired] = $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"];
 
-            $bridges = [];
-            $lasts = function (int $age) use ($user, $plan, $realEstate, $working, $retired, &$bridges): bool {
+            $retiringAt = function (int $age) use ($user, $plan, $realEstate, $working, $retired): array {
                 $world = $this->world($user, $plan, $age);
 
-                $summary = $this->run($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), self::retiringIn($world['profile']->retirement_year, $working, $retired), withScenarios: true)['summary'];
-                $bridges[$age] = $summary['bridge'];
-
-                return $summary['short_at_age'] === null;
+                return [$world, $this->runner($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), self::retiringIn($world['profile']->retirement_year, $working, $retired), withScenarios: true)];
             };
-            // By reference: $lasts has yet to be asked.
-            $found = function (int $age) use ($plan, $ages, &$bridges): array {
+            $lasts = fn (int $age): bool => $retiringAt($age)[1]['plan']()['summary']['short_at_age'] === null;
+            $found = function (int $age) use ($plan, $ages, $settings, $retiringAt): array {
+                [$world, $run] = $retiringAt($age);
+
                 return [$plan->id => [
                     'age' => $age,
                     'status' => $age === $ages['now'] ? 'now' : 'found',
                     'lacks_premium' => $plan->health_premium === null && $age < RetirementEngine::MEDICARE_AGE,
-                    'bridge' => $bridges[$age],
+                    'bridge' => $run['plan']()['summary']['bridge'],
+                    'odds' => $this->markets->odds($run, $world, $settings, $this->engine->inflationRate($world)),
                 ]];
             };
 
@@ -248,6 +251,36 @@ class OperationPlanBoard
             }
 
             return $found(self::least($ages['now'], $ages['last'], $lasts));
+        })->all();
+    }
+
+    /**
+     * Each plan through many markets, its scenarios with it: see
+     * PlanMarkets::spread(). `spends_share` marks one that spends a share of
+     * what is left, whose money lasts in any market and whose spending is what
+     * gives. A few hundred runs a plan, so for once the page has drawn.
+     *
+     * @return array<int, array<string, mixed>> By plan.
+     */
+    public function acrossMarkets(User $user): array
+    {
+        $flows = $this->fleet->flows($user);
+        $realEstate = RealEstatePlan::for($user);
+        $settings = MonteCarloRun::for($user);
+
+        return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, $settings): array {
+            $world = $this->world($user, $plan, $plan->retirement_age);
+            $holdings = $this->fleet->holdings($user, $world['profile']);
+            $run = $this->runner($plan, $realEstate, $world, $holdings, $this->project($plan, $flows, $holdings, $world['profile']), withScenarios: true);
+            $steady = $run['market'](['shocks' => [], 'inflation' => []])['rows'];
+            // What a year has to spend beside what is said to be for living on.
+            $beside = array_map(fn (array $row, array $year): float => $row['spendable'] - $year['spent'], $steady, $run['plan']()['rows']);
+
+            return [$plan->id => [
+                ...$this->markets->spread($run, $world, $settings, $this->engine->inflationRate($world), $beside),
+                'spends_share' => $plan->withdrawalStrategy?->spending_rule === 'percent',
+                'return_volatility' => $settings->return_volatility,
+            ]];
         })->all();
     }
 
@@ -296,7 +329,8 @@ class OperationPlanBoard
         $ages = $world['ages'];
         $holdings = $this->fleet->holdings($user, $world['profile']);
         $rows = $this->project($plan, $this->fleet->flows($user), $holdings, $world['profile']);
-        $try = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $rows, withScenarios: true);
+        $run = $this->runner($plan, RealEstatePlan::for($user), $world, $holdings, $rows, withScenarios: true);
+        $try = $run['plan'];
         $lasts = fn (Closure $adjust): bool => $try($adjust)['summary']['short_at_age'] === null;
 
         $asPlanned = $try();
@@ -308,6 +342,8 @@ class OperationPlanBoard
             'status' => $isShare ? 'share' : ($summary['short_at_age'] === null ? 'lasts' : 'short'),
             'short_at_age' => $summary['short_at_age'],
             'bridge' => $summary['bridge'],
+            // How often it lasts as it stands, across many markets.
+            'odds' => $isShare ? null : $this->markets->odds($run, $world, MonteCarloRun::for($user), $this->engine->inflationRate($world)),
             'lacks_premium' => $plan->health_premium === null && max($ages['now'], $ages['retirement']) < RetirementEngine::MEDICARE_AGE,
             // The years there are left to save more in.
             'working_years' => count($working),
@@ -557,7 +593,7 @@ class OperationPlanBoard
      */
     private function run(OperationPlan $plan, RealEstatePlan $realEstate, array $world, Collection $holdings, Collection $rows, bool $withScenarios): array
     {
-        return $this->runner($plan, $realEstate, $world, $holdings, $rows, $withScenarios)();
+        return $this->runner($plan, $realEstate, $world, $holdings, $rows, $withScenarios)['plan']();
     }
 
     /**
@@ -568,9 +604,9 @@ class OperationPlanBoard
      * @param  array<string, mixed>  $world  From world().
      * @param  Collection<int, Holding>  $holdings
      * @param  Collection<int, array<string, mixed>>  $rows  From project().
-     * @return Closure(Closure|null=): array<string, mixed> Given a change, which turns the plan's years, and the rows behind them, into its own.
+     * @return array{plan: Closure(Closure|null=): array<string, mixed>, market: Closure(array{shocks: array<int, float>, inflation: array<int, float>}): array<string, mixed>, inputs: string} `plan` may be given a change, which turns the plan's years, and the rows behind them, into its own; `market` is given one, and gives the engine's bare run through it in today's dollars; `inputs` is a fingerprint of all that run reads.
      */
-    private function runner(OperationPlan $plan, RealEstatePlan $realEstate, array $world, Collection $holdings, Collection $rows, bool $withScenarios): Closure
+    private function runner(OperationPlan $plan, RealEstatePlan $realEstate, array $world, Collection $holdings, Collection $rows, bool $withScenarios): array
     {
         $profile = $world['profile'];
         $leaves = $this->fleet->leaves($holdings);
@@ -581,7 +617,7 @@ class OperationPlanBoard
         $saving = $plan->savingsStrategy === null ? null : $this->savings->apply($world, $rows, $plan->savingsStrategy, $events['contribution_shares'] ?? []);
         $rows = $saving['rows'] ?? $rows;
         $yearsOf = fn (Collection $rows, ?array $rentals): array => $this->years($rows, $health, $events, $saving['years'] ?? [], $rentals);
-        $simulate = fn (array $years, bool $inTodaysDollars): array => $this->engine->run($world, $years, $plan->conversionStrategy, $plan->withdrawalStrategy, inTodaysDollars: $inTodaysDollars);
+        $simulate = fn (array $years, bool $inTodaysDollars, ?array $path = null): array => $this->engine->run($world, $years, $plan->conversionStrategy, $plan->withdrawalStrategy, $path, $inTodaysDollars);
         $rentals = $plan->realEstateStrategy === null ? null : $this->purchases->apply(
             $rows, $plan->realEstateStrategy, $realEstate, $profile, $this->rentalCosts($rows, $leaves), $plan->purchase_cushion ?? 0.0,
             fn (array $rentals): array => array_column($simulate($yearsOf($rentals['rows'], $rentals), false)['rows'], 'taxable', 'year'),
@@ -589,11 +625,19 @@ class OperationPlanBoard
         $rows = $rentals['rows'] ?? $rows;
         $planned = $yearsOf($rows, $rentals);
 
-        return function (?Closure $adjust = null) use ($plan, $world, $besides, $health, $leaves, $rows, $planned, $simulate, $events, $rentals): array {
-            $years = $adjust === null ? $planned : $adjust($planned, $rows);
+        return [
+            'plan' => function (?Closure $adjust = null) use ($plan, $world, $besides, $health, $leaves, $rows, $planned, $simulate, $events, $rentals): array {
+                $years = $adjust === null ? $planned : $adjust($planned, $rows);
 
-            return $this->withNetWorth($simulate($years, true), $world, $besides, $plan->outlook, $health, $this->unearned($rows, $years, $leaves), $events, $rentals);
-        };
+                return $this->withNetWorth($simulate($years, true), $world, $besides, $plan->outlook, $health, $this->unearned($rows, $years, $leaves), $events, $rentals);
+            },
+            'market' => fn (array $path): array => $simulate($planned, true, $path),
+            // Everything the engine is given, the tax tables being the profile's.
+            'inputs' => hash('sha256', serialize([
+                collect($world)->except(['profile', 'federal', 'tax_on'])->all(), $profile->getAttributes(), $planned,
+                $plan->conversionStrategy?->getAttributes(), $plan->withdrawalStrategy?->getAttributes(),
+            ])),
+        ];
     }
 
     /**

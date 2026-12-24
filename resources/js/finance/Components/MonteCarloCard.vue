@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import Card from './Card.vue';
 import Field from './Field.vue';
 import { moneyBrief, moneyBriefSigned, money, moneySigned, number } from '../lib/format';
+import { oddsTone } from '../lib/odds';
 
 /**
  * The Monte Carlo settings and results on the conversion tab.
@@ -95,13 +96,6 @@ const outcomeRows = [
     { key: 'p50', label: 'In a typical market', hint: 'median', strong: true },
     { key: 'p90', label: 'In a good market', hint: '90th percentile' },
 ];
-
-const successTone = (rate) => {
-    if (rate >= 90) return 'text-fin-green-600';
-    if (rate >= 75) return 'text-fin-gold-600';
-
-    return 'font-bold text-fin-red-600';
-};
 </script>
 
 <template>
@@ -187,7 +181,7 @@ const successTone = (rate) => {
                     <tr class="border-b border-fin-grey-100 bg-fin-cream-50/60">
                         <th scope="row" class="sticky left-0 bg-fin-white px-5 py-2.5 text-left font-semibold text-fin-black">Money lasts</th>
                         <td v-for="strategy in covered" :key="strategy.id" class="px-3 py-2.5 text-right">
-                            <span class="font-semibold" :class="successTone(resultFor(strategy).success_rate)">{{ resultFor(strategy).success_rate }}%</span>
+                            <span class="font-semibold" :class="oddsTone(resultFor(strategy).success_rate)">{{ resultFor(strategy).success_rate }}%</span>
                             <span class="block text-[11px] text-fin-grey-500">
                                 {{ resultFor(strategy).typical_short_age ? `of markets; else out around ${resultFor(strategy).typical_short_age}` : 'of markets' }}
                             </span>

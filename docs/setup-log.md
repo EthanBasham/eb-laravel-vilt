@@ -6760,3 +6760,15 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - A cut comes off living costs only: loans, rentals, health insurance and scenarios stay, and a plan buys the same rentals as before.
   Letting it buy more with the money saved made saving look useless wherever the rentals lose money.
 - Checked: 2,976 runs of the retirement tabs identical.
+
+## 2026-12-23 — Finance: whole plans through good and bad markets (Operation Plans phase 6, step 1)
+
+- `PlanMarkets` runs each plan, scenarios and all, through 200 random markets: how often its money lasts, what is left in a bad, typical and
+  good one, and a crash (40 points off every account) in the year work ends. The odds also sit by the earliest age and in "What would it take?".
+- Swings and seed are the retirement tab's own settings. The draws moved out of `ConversionMonteCarlo` into `RandomMarkets`, shared by both.
+- The earliest age only just lasts in a steady market, and can fail in most others: the page gives its odds beside it.
+- Results are cached for a day by a hash of everything they read. **Raise `PlanMarkets::RESULTS_VERSION` when the engine changes.**
+- A plan that buys rentals buys the same ones in every market; where its savings fell short, the engine now finds the rest like any other
+  cost, where before the rest was simply forgiven. No steady run is affected.
+- Limits: pay, rent and property do not move with a market; every account swings alike; no fat tails, and bad years do not cluster.
+- Checked: 2,976 runs of the retirement tabs identical.

@@ -18,6 +18,7 @@ paths:
   - app/Services/Finance/RealEstatePortfolio.php
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard,OutlookBoard}.php'
   - app/Services/Finance/RetirementEngine.php
+  - 'app/Services/Finance/{PlanMarkets,RandomMarkets,ConversionMonteCarlo,OperationPlanBoard,RetirementEngine}.php'
 ---
 
 # Finance
@@ -136,3 +137,6 @@ Since 2026-12-23 ConversionBoard and WithdrawalBoard are views of RetirementEngi
 
 ## Early withdrawals: penalty-free money first, unknown Roth contributions count as none
 Since 2026-12-23 RetirementEngine tracks what can be taken before 59½ in $world['access'] (earlyAccess → rothLayers/fromLayers → accessAfter), beside the three buckets and always within them. allocateEarly() draws what owes no penalty first whatever the strategy's order, HSA last until 65. A draw's cash is $fromRoth/$fromTraditional; what it adds to income is $rothTaxed too, so any new use of the year's income must include it. Holding.contributed null means not known and counts as none (pages warn through unknown_roth); never default it to the balance.
+
+## Plans across markets are cached by their inputs
+PlanMarkets caches odds and spreads for a day under a hash of all the engine reads (runner()'s `inputs`), the volatility settings and config('finance'). Raise PlanMarkets::RESULTS_VERSION whenever RetirementEngine::run() or what PlanMarkets reports changes, and add anything new the engine reads to `inputs`. Random draws live in RandomMarkets only, so both Monte Carlos use the same markets. Runs are ~5 ms each and 200 a plan: keep them behind Inertia::defer.

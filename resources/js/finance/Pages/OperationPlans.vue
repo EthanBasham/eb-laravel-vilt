@@ -7,6 +7,7 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
+import PlanMarketsCard from '../Components/PlanMarketsCard.vue';
 import PlanTarget from '../Components/PlanTarget.vue';
 import SavingsStrategyList from '../Components/SavingsStrategyList.vue';
 import ScenarioGrid from '../Components/ScenarioGrid.vue';
@@ -15,6 +16,7 @@ import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
 import { age, useStrategyBoard } from '../composables/useStrategyBoard';
 import { reachesPenaltyFree, takenEarly } from '../lib/bridge';
 import { chartColors, colorOf, money, moneyBrief, moneyBriefSigned, moneySigned } from '../lib/format';
+import { oddsTone } from '../lib/odds';
 
 /**
  * Operation Plans: whole plans, each an outlook, a retirement age and a
@@ -55,8 +57,10 @@ const props = defineProps({
     pay: Array,
     // { id, name, cost, is_rented }: what can be sold or rented out.
     properties: Array,
-    // By plan id, { age, status, lacks_premium, bridge }. Deferred: undefined until it arrives.
+    // By plan id, { age, status, lacks_premium, bridge, odds }. Deferred: undefined until it arrives.
     earliest_retirements: Object,
+    // By plan id: how each does across many markets. Deferred too, on its own request.
+    markets: Object,
 });
 
 const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
@@ -200,6 +204,7 @@ const earliest = (plan) => {
         text: found.status === 'now' ? `${found.age}, now` : found.age,
         note: found.lacks_premium ? `${against}, with no health insurance counted` : against,
         early: takenEarly(found.bridge),
+        odds: found.odds?.success_rate,
     };
 };
 
@@ -280,10 +285,14 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                     <td v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right font-semibold" :class="plan.summary.short_at_age ? 'text-fin-red-600' : 'text-fin-green-600'">
                                         {{ lasts(plan.summary) }}
                                         <span v-if="plan.without && lasts(plan.without) !== lasts(plan.summary)" class="block text-xs font-normal text-fin-grey-500">{{ lasts(plan.without) }} without scenarios</span>
+                                        <Deferred data="markets">
+                                            <template #fallback><span class="ml-auto mt-1 block h-3.5 w-28 animate-pulse rounded bg-fin-cream-200"><span class="sr-only">Working out how often</span></span></template>
+                                            <span v-if="markets?.[plan.id] && !markets[plan.id].spends_share" class="block text-xs font-normal" :class="oddsTone(markets[plan.id].success_rate)">In {{ markets[plan.id].success_rate }}% of markets</span>
+                                        </Deferred>
                                     </td>
                                 </tr>
                                 <tr class="border-b border-fin-grey-100">
-                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal" title="Retire a year sooner and the money runs out">Earliest you could retire</th>
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal" title="In a steady market: retire a year sooner and the money runs out">Earliest you could retire</th>
                                     <td v-for="plan in plans" :key="plan.id" class="px-3 py-2.5 text-right text-fin-black">
                                         <Deferred data="earliest_retirements">
                                             <template #fallback>
@@ -291,6 +300,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             </template>
                                             {{ earliest(plan).text }}
                                             <span v-if="earliest(plan).note" class="block text-xs text-fin-grey-500">{{ earliest(plan).note }}</span>
+                                            <span v-if="earliest(plan).odds !== undefined" class="block text-xs" :class="oddsTone(earliest(plan).odds)">Lasts in {{ earliest(plan).odds }}% of markets</span>
                                             <span v-if="earliest(plan).early" class="block text-xs text-fin-grey-500">{{ earliest(plan).early }}</span>
                                         </Deferred>
                                     </td>
@@ -360,6 +370,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     </Card>
                 </div>
 
+                <PlanMarketsCard v-model="selectedId" :plans="plans" :markets="markets" :last-age="profile.life_expectancy" />
+
                 <Card v-if="selected" title="A closer look" subtitle="One plan, year by year.">
                     <template v-if="plans.length > 1" #actions>
                         <StrategyPicker v-model="selectedId" :strategies="plans" :color-of="colorOf" />
@@ -428,6 +440,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                 </Card>
 
                 <p class="text-xs leading-relaxed text-fin-grey-500">
+                    Every figure is for a steady market, the same return each year, but for the shares of markets a plan lasts in. The earliest age only just lasts in a steady one, so check how many others it lasts in before counting on it.
                     Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
                     Passive income is rent after costs and loan payments, and the interest and dividends your taxable savings pay out, before tax. Growth, Social Security and retirement accounts are not in it. Rent on a property you own is less the vacancy its flotilla records, from next year.
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.

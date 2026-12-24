@@ -12,6 +12,7 @@ use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 use App\Services\Finance\OperationPlanBoard;
 use App\Services\Finance\RealEstateStrategizerBoard;
+use App\Services\Finance\RetirementEngine;
 
 beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
 
@@ -220,4 +221,19 @@ it('buys the same rentals whatever change is tried on the plan', function () {
     expect($board->for($user)['plans'][0]['purchases']['monthly_today'])->toEqual(-200)
         ->and($board->reaching($user, $plan, 64))->toMatchArray(['status' => 'short'])
         ->and($board->reaching($user, $plan, 64)['save'])->toBeGreaterThan(0);
+});
+
+it('finds the rest of a purchase elsewhere in a market that took the savings for it', function () {
+    $user = buyer();
+    $engine = app(RetirementEngine::class);
+    $world = $engine->world($user);
+    $year = ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
+    $years = array_fill_keys(range(2026, 2066), $year);
+    $years[2027]['purchase'] = 80000.0;
+
+    // $90,000 falls by half before the $80,000 is due.
+    $rows = $engine->run($world, $years, path: ['shocks' => [-50.0], 'inflation' => []])['rows'];
+
+    expect($rows[1]['taxable'])->toEqual(0)
+        ->and($rows[1]['unmet'])->toEqual(35000);
 });

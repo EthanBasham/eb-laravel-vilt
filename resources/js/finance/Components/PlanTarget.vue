@@ -5,6 +5,7 @@ import Card from './Card.vue';
 import Field from './Field.vue';
 import { reachesPenaltyFree, takenEarly } from '../lib/bridge';
 import { money } from '../lib/format';
+import { oddsTone } from '../lib/odds';
 
 /**
  * What it would take for a plan to last, retired at an age that is only
@@ -76,7 +77,7 @@ const headline = computed(() => {
     const { status, age, name, short_at_age: short } = answer.value;
 
     if (status === 'share') return `${name} spends a share of what is left each year, so it never runs out. It can get lean: see its leanest retired year above.`;
-    if (status === 'lasts') return `${name} already lasts, retired at ${age}. Nothing needs to change.`;
+    if (status === 'lasts') return `${name} lasts in a steady market, retired at ${age}.`;
 
     const verdict = changes.value.some((change) => change.isEnough) ? 'What would make it last, each by itself:' : 'No one change here is enough by itself.';
 
@@ -110,7 +111,7 @@ const bridge = computed(() => {
 
         <div aria-live="polite">
             <div v-if="answer" class="mt-5 flex flex-col gap-4">
-                <p class="text-sm font-medium" :class="answer.status === 'short' ? 'text-fin-black' : 'text-fin-green-600'">{{ headline }}</p>
+                <p class="text-sm font-medium text-fin-black">{{ headline }}</p>
 
                 <dl v-if="answer.status === 'short'" class="grid gap-3 md:grid-cols-3">
                     <div v-for="change in changes" :key="change.label" class="rounded-xl border border-fin-grey-200 bg-fin-cream-50 px-4 py-3">
@@ -120,11 +121,12 @@ const bridge = computed(() => {
                     </div>
                 </dl>
 
+                <p v-if="answer.odds" class="text-sm text-fin-charcoal">As the plan stands, retired at {{ answer.age }} it lasts in <span class="font-semibold" :class="oddsTone(answer.odds.success_rate)">{{ answer.odds.success_rate }}%</span> of markets, good and bad.</p>
                 <p v-if="bridge" class="text-sm text-fin-charcoal">{{ bridge }}</p>
                 <p v-if="answer.lacks_premium" class="text-sm text-fin-charcoal">No health insurance before 65 is counted: this plan has no premium set.</p>
 
                 <p v-if="answer.status === 'short'" class="text-xs leading-relaxed text-fin-grey-500">
-                    In today's dollars, rising with prices, and just enough to last to {{ profile.life_expectancy }}. Spending is what you live on: loan payments, rentals, health insurance and scenarios stay as they are, and a plan that buys rentals buys the same ones. The monthly figure is the first year's.
+                    In today's dollars, rising with prices, and just enough to last to {{ profile.life_expectancy }} in a steady market, so leave room for worse. Spending is what you live on: loan payments, rentals, health insurance and scenarios stay as they are, and a plan that buys rentals buys the same ones. The monthly figure is the first year's.
                 </p>
             </div>
         </div>
