@@ -7,6 +7,7 @@ import EmptyState from '../Components/EmptyState.vue';
 import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
+import SavingsStrategyList from '../Components/SavingsStrategyList.vue';
 import ScenarioGrid from '../Components/ScenarioGrid.vue';
 import StrategyPicker from '../Components/StrategyPicker.vue';
 import UnknownRothNotice from '../Components/UnknownRothNotice.vue';
@@ -32,6 +33,13 @@ const props = defineProps({
     social_security_strategies: Array,
     withdrawal_strategies: Array,
     conversion_strategies: Array,
+    // Each with its steps, the plans using it and any limit it goes over.
+    savings_strategies: Array,
+    max_savings_strategies: Number,
+    // { id, name, own, employer, is_taxable }: what a step can pay into.
+    accounts: Array,
+    // Employer money that names no account, so no plan counts it.
+    unlinked_benefits: Array,
     // Each with its rows and summary, and `without`: its summary with none of
     // its scenarios, or null if it has none that count.
     plans: Array,
@@ -61,6 +69,7 @@ const nameIn = (list, id) => list.find((item) => item.id === id)?.name;
 const madeOf = (plan) => [
     nameIn(props.outlooks, plan.outlook_id) ?? 'As entered',
     `Retires at ${plan.assumptions.retirement_age}`,
+    nameIn(props.savings_strategies, plan.savings_strategy_id),
     nameIn(props.social_security_strategies, plan.social_security_strategy_id),
     nameIn(props.withdrawal_strategies, plan.withdrawal_strategy_id),
     nameIn(props.conversion_strategies, plan.conversion_strategy_id),
@@ -71,6 +80,9 @@ const madeOf = (plan) => [
  * one to want, and marks whichever plans reach it. Tax has none: a plan that
  * earns more pays more of it.
  */
+// Only worth a row where some plan changes it.
+const changesSaving = computed(() => props.plans.some((plan) => plan.savings_strategy_id));
+
 const hasHealth = computed(() => props.plans.some((plan) => plan.summary.health > 0));
 
 // Plans retiring before Medicare that say nothing of health insurance.
@@ -84,6 +96,8 @@ const figures = computed(() => [
     { key: 'tax_and_irmaa', label: 'Tax and Medicare surcharges, lifetime' },
     ...(hasPenalties.value ? [{ key: 'penalties', label: 'Of that, early-withdrawal penalties' }] : []),
     ...(hasHealth.value ? [{ key: 'health', label: 'Health insurance until 65' }] : []),
+    ...(changesSaving.value ? [{ key: 'paid_in', label: 'You pay into accounts, until retirement' }] : []),
+    ...(changesSaving.value && props.plans.some((plan) => plan.summary.employer_paid_in > 0) ? [{ key: 'employer_paid_in', label: 'Your employer adds' }] : []),
     { key: 'net_worth_at_retirement', label: 'Net worth at retirement' },
     { key: 'net_worth_at_end', label: 'Net worth at the end', best: 'high' },
     { key: 'heirs_keep', label: 'What heirs keep', best: 'high', strong: true },
@@ -200,6 +214,8 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                     </div>
                 </Card>
 
+                <SavingsStrategyList :strategies="savings_strategies" :accounts="accounts" :unlinked-benefits="unlinked_benefits" :max="max_savings_strategies" />
+
                 <ScenarioGrid :scenarios="scenarios" :plans="plans" :kinds="scenario_kinds" :max="max_scenarios" :expenses="expenses" :pay="pay" />
 
                 <div class="grid gap-5 xl:grid-cols-2">
@@ -231,6 +247,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <th class="px-3 py-2.5 text-right font-medium">Spent</th>
                                         <th v-if="costsMore" class="px-3 py-2.5 text-right font-medium" title="What its scenarios cost, less what they save">Scenarios</th>
                                         <th v-if="selected.summary.health" class="px-3 py-2.5 text-right font-medium" title="Health insurance until Medicare">Health</th>
+                                        <th v-if="selected.savings_strategy_id" class="px-3 py-2.5 text-right font-medium" title="Into your accounts, by you and your employer. Anything else left over goes to taxable savings.">Paid in</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Cash</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Property</th>
@@ -254,6 +271,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         </td>
                                         <td v-if="costsMore" class="px-3 py-2 text-right" :class="row.scenarios ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.scenarios ? money(row.scenarios) : '—' }}</td>
                                         <td v-if="selected.summary.health" class="px-3 py-2 text-right" :class="row.health ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.health ? money(row.health) : '—' }}</td>
+                                        <td v-if="selected.savings_strategy_id" class="px-3 py-2 text-right" :class="row.paid_in + row.employer_paid_in ? 'text-fin-charcoal' : 'text-fin-grey-400'">{{ row.paid_in + row.employer_paid_in ? money(row.paid_in + row.employer_paid_in) : '—' }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
@@ -278,7 +296,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
 
         <OperationPlanForm
             :open="form.open" :plan="form.strategy" :profile="profile" :outlooks="outlooks" :social-security-strategies="social_security_strategies"
-            :withdrawal-strategies="withdrawal_strategies" :conversion-strategies="conversion_strategies" :has-traditional="has_traditional" @close="form.open = false"
+            :withdrawal-strategies="withdrawal_strategies" :conversion-strategies="conversion_strategies" :savings-strategies="savings_strategies" :has-traditional="has_traditional" @close="form.open = false"
         />
     </FinShell>
 </template>

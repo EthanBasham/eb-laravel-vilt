@@ -932,6 +932,9 @@ return [
 
     'scenarios' => ['max' => 12],
 
+    // `steps` is the most one may have.
+    'savings_strategies' => ['max' => 12, 'steps' => 20],
+
     /*
     |--------------------------------------------------------------------------
     | Scenario kinds

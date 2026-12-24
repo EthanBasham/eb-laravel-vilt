@@ -7,6 +7,7 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
+use App\Models\Finance\SavingsStrategy;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
 
@@ -32,6 +33,7 @@ class SaveOperationPlanRequest extends FinanceRequest
             'social_security_strategy_id' => ['nullable', 'integer', $this->owned(SocialSecurityStrategy::class)],
             'withdrawal_strategy_id' => ['nullable', 'integer', $this->owned(WithdrawalStrategy::class)],
             'conversion_strategy_id' => ['nullable', 'integer', $this->owned(ConversionStrategy::class)],
+            'savings_strategy_id' => ['nullable', 'integer', $this->owned(SavingsStrategy::class)],
         ];
     }
 

@@ -19,6 +19,7 @@ const props = defineProps({
     socialSecurityStrategies: { type: Array, required: true },
     withdrawalStrategies: { type: Array, required: true },
     conversionStrategies: { type: Array, required: true },
+    savingsStrategies: { type: Array, required: true },
     hasTraditional: { type: Boolean, required: true },
 });
 
@@ -34,6 +35,7 @@ const blank = {
     social_security_strategy_id: null,
     withdrawal_strategy_id: null,
     conversion_strategy_id: null,
+    savings_strategy_id: null,
 };
 
 const form = useForm({ ...blank });
@@ -92,6 +94,12 @@ const save = () => {
                 </Field>
                 <Field v-if="isBeforeMedicare" label="Health insurance until 65" prefix="$" suffix="/ mo" hint="In today's dollars, before any subsidy, from retirement until Medicare. Enter 0 if you are covered another way or it is already in your expenses." :error="form.errors.health_premium">
                     <input v-model.number="form.health_premium" type="number" min="0" max="99999" step="any">
+                </Field>
+                <Field label="Saving while you work" :hint="savingsStrategies.length ? 'What goes into each account, and when that changes.' : 'Build savings strategies on this page to use one here.'" :error="form.errors.savings_strategy_id">
+                    <select v-model="form.savings_strategy_id">
+                        <option :value="null">As entered</option>
+                        <option v-for="strategy in savingsStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
+                    </select>
                 </Field>
                 <Field label="Claim Social Security" :hint="claimingHint" :error="form.errors.social_security_strategy_id">
                     <select v-model="form.social_security_strategy_id">

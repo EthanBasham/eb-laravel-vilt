@@ -837,7 +837,7 @@ class OutlookBoard
                     $taxed = $point['amount'] * $row['taxable_share'];
 
                     // A wage's before-tax deductions come out first.
-                    $parts = TaxCalculator::splitWages($row['taxation'], $taxed, $point['amount'], $row['pretax'] ?? null);
+                    $parts = TaxCalculator::splitWages($row['taxation'], $taxed, $point['amount'], $row['pretax_by_year'][$point['year']] ?? $row['pretax'] ?? null);
 
                     foreach ($parts as $taxation => $part) {
                         $years[$point['year']]['taxed'][$taxation] = ($years[$point['year']]['taxed'][$taxation] ?? 0.0) + $part;
@@ -871,7 +871,7 @@ class OutlookBoard
                     continue;
                 }
 
-                $parts = TaxCalculator::shifted($row['taxation'], $pay, $row['taxable_share'], $row['pretax'] ?? null);
+                $parts = TaxCalculator::shifted($row['taxation'], $pay, $row['taxable_share'], $row['pretax_by_year'][$year] ?? $row['pretax'] ?? null);
 
                 foreach ($parts as $taxation => $amount) {
                     $years[$year]['taxed'][$taxation] = max(0.0, ($years[$year]['taxed'][$taxation] ?? 0.0) + $amount);
