@@ -68,6 +68,8 @@ const barColor = computed(() => {
     return props.holding.credit_utilization < insights.value.good_threshold ? 'bg-fin-gold-400' : 'bg-fin-red-600';
 });
 
+const daysLeft = (days, onTheDay) => (days === 0 ? onTheDay : `${days} ${days === 1 ? 'day' : 'days'} left`);
+
 const comparison = computed(() => props.card.comparison);
 const isWorthIt = computed(() => comparison.value.ahead >= 0);
 const verdict = computed(() => {
@@ -96,7 +98,7 @@ const figures = computed(() => {
         { label: 'Balance owed', value: money(holding.value), hint: `At ${percent(holding.annual_rate)} APR` },
         { label: 'Next statement', value: statement ? money(statement.balance) : '—', hint: statement ? `Closes ${dayOfMonth(statement.closes_on)}, due ${dayOfMonth(statement.due_on)}` : '' },
         { label: 'Payment', value: holding.is_autopaid ? 'In full' : `${money(holding.payment)}/mo`, hint: payoff ?? '', isBad: Boolean(holding.payoff && !holding.payoff.on), account: holding.payment_account_name },
-        { label: 'Charged a month', value: money(card.monthly_spend), hint: card.effective_rate === null ? 'Nothing charged to it yet' : `Earning ${percent(card.effective_rate)} overall` },
+        card.activity ? { label: 'Charged this statement', value: money(card.activity.spent), hint: `Of ${money(card.activity.planned)} planned, ${daysLeft(card.activity.days_left, 'closes today')}` } : { label: 'Charged a month', value: money(card.monthly_spend), hint: card.effective_rate === null ? 'Nothing charged to it yet' : `Earning ${percent(card.effective_rate)} overall` },
         card.annual_fees > 0 || card.annual_credits > 0
             ? { label: card.annual_fees > 0 ? 'Cashback a year, after fees' : 'Cashback a year, with credits', value: money(card.net_annual_cashback), hint: cashbackHint.value, tone: card.net_annual_cashback < 0 ? 'text-fin-red-600' : 'text-fin-green-600' }
             : { label: 'Cashback a year', value: money(card.annual_cashback), hint: holding.rewards_account_name ? `Paid into ${holding.rewards_account_name}` : 'Credited to the statement', tone: 'text-fin-green-600' },

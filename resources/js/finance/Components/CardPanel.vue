@@ -1,14 +1,15 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
 import { IconAlertTriangle, IconPlus, IconSwitchHorizontal } from '@tabler/icons-vue';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import Card from './Card.vue';
+import MakeExpenseDialog from './MakeExpenseDialog.vue';
 import NeedWantMark from './NeedWantMark.vue';
 import { asDate, money, moneyExact, percent } from '../lib/format';
 
 /**
  * The detail of a credit card's page, under its CardSummary: what is charged
- * to it, what could earn more on it, and its next statements with what
+ * to it (against this statement's charges, on a card matched to a bank), what could earn more on it, and its next statements with what
  * autopay takes for them. Every figure is CardBoard's.
  */
 const props = defineProps({
@@ -44,6 +45,30 @@ const grades = {
 };
 
 const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
+
+// This statement so far, from the bank; null on a card not matched to one.
+const activity = computed(() => props.card.activity);
+const hasCharges = computed(() => Boolean(activity.value && (activity.value.others.length || activity.value.unplanned.length)));
+const chargedSubtitle = computed(() => (activity.value
+    ? `This statement, ${dayOfMonth(activity.value.opens_on)} to ${dayOfMonth(activity.value.closes_on)}, against what you planned.`
+    : 'Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card.'));
+
+// How an expense's charges stand against its plan. Within a dollar is on it.
+const noteOn = (figures) => {
+    const quiet = 'text-fin-grey-500';
+
+    if (!figures) return { text: '', tone: quiet };
+
+    const left = figures.planned - figures.spent;
+
+    if (left <= -1) return { text: `${money(-left)} over`, tone: 'text-fin-red-600' };
+    if (left >= 1) return { text: `${money(left)} left`, tone: quiet };
+
+    return { text: figures.last_on ? `Charged ${dayOfMonth(figures.last_on)}` : '', tone: quiet };
+};
+
+// The charge being made an expense of.
+const making = ref(null);
 </script>
 
 <template>
@@ -57,11 +82,11 @@ const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
         </p>
 
         <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card class="min-w-0" :class="card.suggestions.length ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" subtitle="Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
-                <p v-if="!card.rows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
+            <Card class="min-w-0" :class="card.suggestions.length ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" :subtitle="chargedSubtitle" flush>
+                <p v-if="!card.rows.length && !hasCharges" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
                     Nothing yet. Edit an expense on Income &amp; expenses or Household expenses and choose this card under "Paid from".
                 </p>
-                <div v-else class="overflow-x-auto">
+                <div v-else-if="!activity" class="overflow-x-auto">
                     <table class="w-full text-sm">
                         <thead>
                             <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
@@ -96,6 +121,78 @@ const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
                                 <td class="px-3 py-3 text-fin-grey-600">{{ card.effective_rate === null ? '—' : percent(card.effective_rate) }}</td>
                                 <td class="px-3 py-3 text-right font-semibold text-fin-green-600">{{ moneyExact(card.monthly_cashback) }}</td>
                                 <td class="px-5 py-3 text-right font-semibold text-fin-black">{{ money(card.annual_cashback) }}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                <div v-else class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
+                                <th class="px-5 py-2.5 font-medium">Expense</th>
+                                <th class="px-3 py-2.5 text-right font-medium">Planned</th>
+                                <th class="px-3 py-2.5 text-right font-medium">So far</th>
+                                <th class="px-3 py-2.5 font-medium">Earns</th>
+                                <th class="px-5 py-2.5 text-right font-medium">Back a month</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="row in card.rows" :key="row.id" class="border-b border-fin-grey-100">
+                                <td class="px-5 py-3">
+                                    <NeedWantMark :essential="row.flow.is_essential" class="mr-2" />
+                                    <button type="button" class="text-left font-medium text-fin-black hover:text-fin-green-600 hover:underline" @click="emit('edit-flow', row.flow)">{{ row.name }}</button>
+                                    <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in {{ row.parent_name }}</template></span>
+                                </td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ activity.expenses[row.id]?.planned ? moneyExact(activity.expenses[row.id].planned) : '—' }}</td>
+                                <td class="px-3 py-3 text-right">
+                                    <span class="font-medium text-fin-black">{{ moneyExact(activity.expenses[row.id]?.spent ?? 0) }}</span>
+                                    <span class="block text-xs" :class="noteOn(activity.expenses[row.id]).tone">{{ noteOn(activity.expenses[row.id]).text }}</span>
+                                </td>
+                                <td class="px-3 py-3">
+                                    <span class="whitespace-nowrap font-medium text-fin-black">{{ percent(row.effective_percent) }}</span>
+                                    <span v-if="row.card_reward_name" class="ml-1.5 whitespace-nowrap rounded-full bg-fin-green-100 px-2 py-0.5 text-[11px] text-fin-green-700">{{ row.card_reward_name }}</span>
+                                    <span v-if="row.is_capped" class="block text-[11px] text-fin-grey-500">{{ percent(row.cashback_percent) }} until the cap</span>
+                                </td>
+                                <td class="px-5 py-3 text-right font-medium text-fin-green-600">{{ moneyExact(row.monthly_cashback) }}</td>
+                            </tr>
+                            <tr v-for="other in activity.others" :key="`other-${other.id}`" class="border-b border-fin-grey-100">
+                                <td class="px-5 py-3">
+                                    <span class="font-medium text-fin-black">{{ other.name }}</span>
+                                    <span class="block text-xs text-fin-grey-500">{{ other.kind }}</span>
+                                </td>
+                                <td class="px-3 py-3 text-right text-fin-grey-600">{{ other.planned ? moneyExact(other.planned) : '—' }}</td>
+                                <td class="px-3 py-3 text-right">
+                                    <span class="font-medium text-fin-black">{{ moneyExact(other.spent) }}</span>
+                                    <span class="block text-xs" :class="noteOn(other).tone">{{ noteOn(other).text }}</span>
+                                </td>
+                                <td colspan="2" />
+                            </tr>
+                            <template v-if="activity.unplanned.length">
+                                <tr class="border-b border-fin-grey-100 bg-fin-gold-100">
+                                    <th colspan="5" scope="colgroup" class="px-5 py-2 text-left text-xs font-medium text-fin-charcoal">
+                                        Not planned on this card: {{ activity.unplanned.length }} {{ activity.unplanned.length === 1 ? 'charge' : 'charges' }}, {{ moneyExact(activity.unplanned_total) }}
+                                    </th>
+                                </tr>
+                                <tr v-for="(charge, index) in activity.unplanned" :key="`charge-${charge.id}-${index}`" class="border-b border-fin-grey-100">
+                                    <td class="px-5 py-3">
+                                        <span class="font-medium text-fin-black">{{ charge.merchant }}</span>
+                                        <span class="block text-xs text-fin-grey-500">{{ dayOfMonth(charge.on) }}<template v-if="charge.flow_name"> · for {{ charge.flow_name }}</template></span>
+                                    </td>
+                                    <td class="px-3 py-3 text-right text-fin-grey-500">—</td>
+                                    <td class="px-3 py-3 text-right font-medium text-fin-black">{{ moneyExact(charge.amount) }}</td>
+                                    <td colspan="2" class="px-5 py-3 text-right">
+                                        <button v-if="charge.can_add" type="button" class="fin-btn fin-btn-quiet" :aria-label="`Add ${charge.merchant} to plan`" @click="making = charge">Add to plan</button>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                        <tfoot>
+                            <tr class="border-t border-fin-grey-200 bg-fin-cream-50">
+                                <td class="px-5 py-3 font-medium text-fin-black">Total</td>
+                                <td class="px-3 py-3 text-right font-semibold text-fin-black">{{ moneyExact(activity.planned) }}</td>
+                                <td class="px-3 py-3 text-right font-semibold text-fin-black">{{ moneyExact(activity.spent) }}</td>
+                                <td class="px-3 py-3 text-fin-grey-600">{{ card.effective_rate === null ? '—' : percent(card.effective_rate) }}</td>
+                                <td class="px-5 py-3 text-right font-semibold text-fin-green-600">{{ moneyExact(card.monthly_cashback) }}</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -173,5 +270,7 @@ const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
                 </table>
             </div>
         </Card>
+
+        <MakeExpenseDialog :open="making !== null" :charge="making" @close="making = null" />
     </div>
 </template>

@@ -2,6 +2,7 @@
 
 namespace App\Services\Finance;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\CardCredit;
@@ -25,6 +26,7 @@ class CardBoard
         private Fleet $fleet,
         private CardRewards $rewards,
         private CardStatements $statements,
+        private CardActivity $activity,
         private CardComparison $comparison,
     ) {}
 
@@ -46,6 +48,7 @@ class CardBoard
         $fees = $flows->filter(fn (Flow $flow): bool => $flow->is_card_fee && $flow->holding_id === $card->id && ! $flow->is_past)->values();
         $monthlyFees = (float) $fees->sum->current_monthly_amount;
         $annualCredits = (float) $card->cardCredits->sum->annual_amount;
+        $isLinked = $this->activity->isLinked($card);
 
         return [
             'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => [
@@ -60,6 +63,10 @@ class CardBoard
             'annual_credits' => round($annualCredits, 2),
             'net_annual_cashback' => round($rewards['annual_cashback'] - $monthlyFees * 12 + $annualCredits, 2),
             'comparison' => $this->comparison->for($card, $rewards, $monthlyFees * 12, $annualCredits, $leaves, $cards),
+            // This statement so far, from the bank. Null on a card not matched to one.
+            'activity' => $isLinked
+                ? $this->activity->statement($card, $leaves, $profile, $chargedIds->all(), Carbon::parse($statements[0]['opens_on']), Carbon::parse($statements[0]['closes_on']))
+                : null,
             'statements' => $statements,
             'insights' => $this->statements->insights($card, $statements, $rewards['monthly_spend']),
             // Expenses that would earn more here than where they are now, or

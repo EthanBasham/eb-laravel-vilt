@@ -209,6 +209,16 @@ class CardStatements
         ];
     }
 
+    /**
+     * What expenses are planned to come to between two days, both counted.
+     *
+     * @param  Collection<int, Flow>  $charges
+     */
+    public function plannedBetween(Collection $charges, Carbon $from, Carbon $to, Profile $profile): float
+    {
+        return $this->chargedBetween($charges, [], $from, $to, $profile)[0];
+    }
+
     /** The day a statement closes on in a month. */
     public function closeIn(Holding $card, Carbon $month): Carbon
     {

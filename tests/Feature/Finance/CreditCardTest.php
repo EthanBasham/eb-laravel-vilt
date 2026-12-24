@@ -66,6 +66,12 @@ function cardPayload(Holding $card, array $overrides = []): array
     return [...$card->only(['type', 'name', 'balance', 'annual_rate', 'monthly_contribution', 'credit_limit', 'payment_day', 'payment_account_id']), ...$overrides];
 }
 
+/** The card's account at a connected bank. */
+function bankAccountFor(Holding $card): PlaidAccount
+{
+    return PlaidAccount::factory()->create(['plaid_item_id' => PlaidItem::factory()->create(['user_id' => $card->user_id])->id, 'holding_id' => $card->id]);
+}
+
 /** A card's `card` prop on its page. */
 function cardPageOf(Holding $card): array
 {
@@ -488,6 +494,72 @@ it('judges an only card by its own fees, and an unused one not at all', function
 
     chargeTo($card);
     expect(cardPageOf($card)['comparison'])->other_name->toBeNull()->elsewhere->toEqual(0)->ahead->toEqual(72);
+});
+
+// This statement so far
+
+it('sets this statement\'s charges against what was planned on the card', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $account = bankAccountFor($card);
+    $streaming = chargeTo($card, ['name' => 'Streaming']);
+    $fee = chargeTo($card, ['name' => 'Annual fee', 'amount' => 96, 'frequency' => 'annual', 'schedule' => ['month' => 10, 'day' => 5], 'holding_id' => $card->id, 'cashback_rate' => 0]);
+    $gym = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Gym', 'amount' => 40, 'account_id' => $checking->id]);
+    $charge = fn (float $amount, array $with = []): BankTransaction => BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'amount' => $amount, 'on' => '2026-10-10', ...$with]);
+
+    // The statement runs Sep 25 to Oct 24.
+    $charge(310, ['flow_id' => $streaming->id, 'status' => 'approved', 'on' => '2026-09-25']);
+    $charge(20, ['flow_id' => $streaming->id, 'guessed_as' => 'expense']);
+    $charge(-5, ['flow_id' => $streaming->id, 'status' => 'approved']);
+    $charge(96, ['flow_id' => $fee->id, 'status' => 'approved']);
+    $charge(40, ['flow_id' => $gym->id, 'status' => 'approved', 'merchant_name' => 'The Gym']);
+    $unknown = $charge(86.4, ['merchant_name' => 'Hardware store']);
+
+    // None of these is spending in this statement.
+    $charge(999, ['on' => '2026-09-24']);
+    $charge(999, ['is_pending' => true]);
+    $charge(999, ['status' => 'ignored']);
+    $charge(999, ['removed_at' => now()]);
+    $charge(-999, ['guessed_as' => 'transfer']);
+
+    $activity = cardPageOf($card)['activity'];
+
+    expect($activity)->opens_on->toBe('2026-09-25')->closes_on->toBe('2026-10-24')->days_left->toBe(9)
+        ->planned->toEqual(396)->spent->toEqual(547.4)->unplanned_total->toEqual(126.4)
+        ->and($activity['expenses'][$streaming->id])->toEqual(['planned' => 300, 'spent' => 325, 'last_on' => '2026-10-10'])
+        ->and($activity['others'])->toHaveCount(1)
+        ->and($activity['others'][0])->name->toBe('Annual fee')->kind->toBe('Fee')->spent->toEqual(96)
+        ->and(collect($activity['unplanned'])->keyBy('merchant')->map(fn (array $row): array => [$row['flow_name'], $row['can_add']])->all())
+        ->toBe(['Hardware store' => [null, true], 'The Gym' => ['Gym', false]]);
+
+    // Added to the plan, it is a planned one-time expense on the card.
+    $this->actingAs($user)->post(route('finance.transactions.expense', $unknown), ['name' => 'Shelves', 'category' => 'other_expense', 'is_essential' => false])->assertSessionHasNoErrors();
+    $activity = cardPageOf($card)['activity'];
+    expect(collect($activity['unplanned'])->pluck('merchant')->all())->toBe(['The Gym'])
+        ->and(collect($activity['others'])->firstWhere('name', 'Shelves'))->kind->toBe('One-time')->planned->toEqual(86.4)->spent->toEqual(86.4);
+});
+
+it('counts each part of a split charge for its own expense, and an expense\'s terms as one', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard();
+    $account = bankAccountFor($card);
+    $before = chargeTo($card, ['name' => 'Phone', 'amount' => 50, 'schedule' => ['day' => 1], 'ends_on' => '2026-10-02']);
+    $now = chargeTo($card, ['name' => 'Phone', 'amount' => 60, 'schedule' => ['day' => 10], 'starts_on' => '2026-10-03', 'series_id' => $before->id]);
+    $match = TransactionMatch::query()->create(['user_id' => $user->id]);
+    $match->lines()->create(['flow_id' => $before->id, 'amount' => 50]);
+    $match->lines()->create(['flow_id' => $now->id, 'amount' => 25]);
+    BankTransaction::factory()->create(['plaid_account_id' => $account->id, 'amount' => 75, 'on' => '2026-10-01', 'status' => 'approved', 'transaction_match_id' => $match->id]);
+
+    $activity = cardPageOf($card)['activity'];
+
+    expect($activity['expenses'])->toHaveCount(1)
+        ->and($activity['expenses'][$now->id])->planned->toEqual(110)->spent->toEqual(75)
+        ->and($activity['others'])->toBeEmpty()->and($activity['unplanned'])->toBeEmpty();
+});
+
+it('has no statement so far on a card with no bank account', function () {
+    ['card' => $card] = rewardsCard();
+    chargeTo($card);
+
+    expect(cardPageOf($card)['activity'])->toBeNull();
 });
 
 // Statements
