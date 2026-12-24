@@ -1,8 +1,10 @@
 <?php
 
+use Illuminate\Support\Arr;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Profile;
 use App\Models\Finance\Scenario;
@@ -11,7 +13,11 @@ use App\Models\Finance\WithdrawalStrategy;
 use App\Models\User;
 use App\Services\Finance\OperationPlanBoard;
 
-beforeEach(fn () => test()->travelTo('2026-10-01 09:00:00'));
+beforeEach(function () {
+    test()->travelTo('2026-10-01 09:00:00');
+    // Enough to check the arithmetic by, and no more to wait for.
+    config(['finance.operation_plans.markets' => 10]);
+});
 
 /**
  * Someone of 40 paid $4,000 a month tax-free until they retire at 65 and
@@ -70,7 +76,7 @@ function answerRental(User $user, ?float $vacancy = null): void
 
 it('finds the youngest age a plan could retire at and still last', function (array $settings, int $age, bool $lacksPremium) {
     // 41 years, this one included: 21 worked pay for the other 20.
-    expect(earliestFor(answerSeeker(), $settings))->toBe(['age' => $age, 'status' => 'found', 'lacks_premium' => $lacksPremium, 'bridge' => null]);
+    expect(Arr::except(earliestFor(answerSeeker(), $settings), 'odds'))->toBe(['age' => $age, 'status' => 'found', 'lacks_premium' => $lacksPremium, 'bridge' => null]);
 })->with([
     'as planned' => [[], 61, true],
     'whatever age the plan has' => [['retirement_age' => 50], 61, true],
@@ -253,4 +259,115 @@ it('answers the page about an age, and only for a plan of one\'s own', function 
     expect($plan->fresh()->retirement_age)->toBe($plan->retirement_age);
 
     $this->actingAs(User::factory()->create())->postJson($url, ['retirement_age' => 61])->assertNotFound();
+});
+
+/** @return array<string, mixed> A plan's run through many markets. */
+function throughMarkets(User $user, array $settings = []): array
+{
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id, ...$settings]);
+
+    return app(OperationPlanBoard::class)->acrossMarkets($user)[$plan->id];
+}
+
+/** Swings of this many points a year, and prices that hold still. */
+function marketsSwinging(User $user, float $points): void
+{
+    MonteCarloRun::query()->updateOrCreate(['user_id' => $user->id], ['return_volatility' => $points, 'inflation_volatility' => 0]);
+}
+
+it('says how often a plan lasts, and what it leaves, across many markets', function () {
+    $user = answerSeeker();
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 200000, 'annual_rate' => 3]);
+    config(['finance.operation_plans.markets' => 60]);
+    marketsSwinging($user, 15);
+
+    ['success_rate' => $rate, 'typical_short_age' => $short, 'ending' => $ending, 'balances' => $balances, 'markets' => $count] = throughMarkets($user, ['retirement_age' => 54]);
+
+    expect($count)->toBe(60)
+        ->and($rate)->toBeGreaterThan(0)->toBeLessThan(100)
+        ->and($short)->toBeGreaterThan(54)->toBeLessThanOrEqual(80)
+        ->and($ending['p10'])->toBeLessThan($ending['p50'])
+        ->and($ending['p50'])->toBeLessThan($ending['p90'])
+        ->and($balances)->toHaveCount(41)
+        ->and($balances[40])->toMatchArray(['age' => 80, ...$ending]);
+});
+
+it('is the plan itself when markets hold steady', function (int $age, float $rate) {
+    $user = answerSeeker();
+    Holding::factory()->ofType('checking')->for($user)->create(['balance' => 5000, 'annual_rate' => 0]);
+    marketsSwinging($user, 0);
+
+    $through = throughMarkets($user, ['retirement_age' => $age]);
+    $steady = app(OperationPlanBoard::class)->for($user)['plans'][0];
+
+    expect($through['success_rate'])->toEqual($rate)
+        ->and($through['typical_short_age'])->toBe($steady['summary']['short_at_age'])
+        ->and(array_column($through['balances'], 'p50'))->toEqual(array_column($steady['rows'], 'money'))
+        ->and($through['leanest']['p50'])->toEqual($steady['summary']['leanest_year']);
+})->with(['one that lasts' => [62, 100], 'one that does not' => [50, 0]]);
+
+it('tries a crash in the year work ends', function () {
+    $user = answerSeeker();
+    marketsSwinging($user, 0);
+
+    // 21 years' saving is $504,001 at 61, for 20 years at $24,000. It opens
+    // the year with $504,001 and loses 40% of it, less what is drawn mid-year.
+    ['crash' => $crash] = throughMarkets($user, ['retirement_age' => 61]);
+
+    expect($crash['age'])->toBe(61)
+        // $302,401 less $18,590 is eleven years' more living and part of a twelfth.
+        ->and($crash['short_at_age'])->toBe(73)
+        ->and($crash['ending'])->toEqual(0);
+});
+
+it('keeps what a share of the balance leaves to spend, which is what gives', function () {
+    $user = answerSeeker();
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 500000]);
+    $strategy = WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'percent', 'spending_percent' => 5]);
+    marketsSwinging($user, 15);
+
+    $through = throughMarkets($user, ['withdrawal_strategy_id' => $strategy->id, 'health_premium' => 500, 'retirement_age' => 60]);
+
+    expect($through)->toMatchArray(['success_rate' => 100, 'spends_share' => true])
+        ->and($through['leanest']['p10'])->toBeGreaterThan(0)->toBeLessThan($through['leanest']['p90']);
+});
+
+it('gives the odds of the earliest age, and of an age asked about', function () {
+    $user = answerSeeker();
+    marketsSwinging($user, 0);
+
+    expect(earliestFor($user)['odds'])->toEqual(['success_rate' => 100, 'typical_short_age' => null])
+        ->and(reachingAt($user, 50)['odds'])->toEqual(['success_rate' => 0, 'typical_short_age' => 60]);
+});
+
+it('works the markets out again once anything they read has changed', function (Closure $change) {
+    $user = answerSeeker();
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 200000]);
+    marketsSwinging($user, 10);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $ending = fn (): array => app(OperationPlanBoard::class)->acrossMarkets($user)[$plan->id]['ending'];
+
+    $before = $ending();
+    expect($ending())->toBe($before);
+
+    $change($user, $plan);
+    expect($ending())->not->toBe($before);
+})->with([
+    'an expense' => [fn (User $user) => Flow::query()->onlyOwnedBy($user)->where('name', 'Living')->update(['amount' => 2100])],
+    'the balance' => [fn (User $user) => Holding::query()->onlyOwnedBy($user)->update(['balance' => 210000])],
+    'the swings' => [fn (User $user) => marketsSwinging($user, 11)],
+    'the filing status' => [function (User $user): void {
+        Flow::query()->onlyOwnedBy($user)->where('name', 'Pay')->update(['taxation' => 'w2']);
+        Profile::query()->onlyOwnedBy($user)->update(['filing_status' => 'married_joint']);
+    }],
+    'its strategy' => [fn (User $user, OperationPlan $plan) => $plan->update(['withdrawal_strategy_id' => WithdrawalStrategy::factory()->create(['user_id' => $user->id, 'spending_rule' => 'fixed', 'spending_amount' => 10000])->id])],
+]);
+
+it('gives the page the markets on a request of their own', function () {
+    $user = answerSeeker();
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->get(route('finance.plans'))->assertInertia(fn ($page) => $page
+        ->missing('markets')
+        ->loadDeferredProps('markets', fn ($reload) => $reload->has("markets.{$plan->id}.success_rate")->missing('earliest_retirements')));
 });

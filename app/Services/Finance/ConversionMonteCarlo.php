@@ -8,8 +8,6 @@ use App\Jobs\Finance\RunConversionMonteCarlo;
 use App\Models\Finance\ConversionReportEntry;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\User;
-use Random\Engine\Mt19937;
-use Random\Randomizer;
 
 /**
  * The Roth report's columns — each a conversion strategy on an outlook —
@@ -36,9 +34,6 @@ use Random\Randomizer;
  */
 class ConversionMonteCarlo
 {
-    /** Nor does deflation run deeper than this. */
-    private const WORST_INFLATION = -5.0;
-
     /** The figures of a run's summary that describe() reports on. */
     private const REPORTED = ['short_at_age', 'inheritable', 'inheritable_stepped_up', 'leftover_tax', 'heir_tax', 'lifetime_tax', 'irmaa', 'converted'];
 
@@ -48,9 +43,6 @@ class ConversionMonteCarlo
      * figures. 2: the stepped-up figures (2026-12-10).
      */
     private const RESULTS_VERSION = 2;
-
-    /** The outcomes reported for each figure: a bad, a typical and a good one. */
-    private const PERCENTILES = ['p10' => 10, 'p50' => 50, 'p90' => 90];
 
     public function __construct(
         private ConversionBoard $board,
@@ -170,19 +162,15 @@ class ConversionMonteCarlo
 
         $worlds = $context['worlds'];
         $steps = $world['ages']['last'] - $world['ages']['now'] + 1;
-        $draws = $this->draws($settings->runs, $steps, $settings->seed);
+        $draws = RandomMarkets::draws($settings->runs, $steps, $settings->seed);
 
         $outcomes = [];
 
         foreach ($entries as $entry) {
             $inflation = $this->engine->inflationRate($worlds[$entry->id]);
 
-            foreach ($draws as $run => [$returnScores, $inflationScores]) {
-                $path = [
-                    // Points either side of each bucket's average return.
-                    'shocks' => array_map(fn (float $score): float => $settings->return_volatility * $score, $returnScores),
-                    'inflation' => array_map(fn (float $score): float => max(self::WORST_INFLATION, $inflation + $settings->inflation_volatility * $score), $inflationScores),
-                ];
+            foreach ($draws as $run => $draw) {
+                $path = RandomMarkets::path($draw, $settings, $inflation);
 
                 // In today's dollars: each market has its own inflation, so
                 // only one year's prices let them be ranked against each other.
@@ -220,7 +208,7 @@ class ConversionMonteCarlo
      */
     private function describe(array $runs, ?array $baseline, array $ages): array
     {
-        $figure = fn (string $key): array => $this->percentiles(array_map(fn (array $run): float => (float) $run['summary'][$key], $runs));
+        $figure = fn (string $key): array => RandomMarkets::percentiles(array_map(fn (array $run): float => (float) $run['summary'][$key], $runs));
         $lasts = count(array_filter($runs, fn (array $run): bool => $run['summary']['short_at_age'] === null));
 
         // Measured on what can be inherited, the report's own bottom line,
@@ -236,7 +224,7 @@ class ConversionMonteCarlo
             'success_rate' => round($lasts / count($runs) * 100, 1),
             // The age the money runs out at in the typical market that runs
             // short, when any do.
-            'typical_short_age' => $shortAges === [] ? null : (int) round($this->percentile(array_values($shortAges), 50)),
+            'typical_short_age' => $shortAges === [] ? null : (int) round(RandomMarkets::percentile(array_values($shortAges), 50)),
             'beats_baseline' => $drawn['beats'],
             // Null for not converting itself, and for a column whose
             // outlook has no no-conversion column to set it against.
@@ -255,7 +243,7 @@ class ConversionMonteCarlo
             // Everything left in the three buckets each year: the fan chart.
             'balances' => array_map(fn (int $age, int $step): array => [
                 'age' => $age,
-                ...$this->percentiles(array_column(array_column($runs, 'balances'), $step)),
+                ...RandomMarkets::percentiles(array_column(array_column($runs, 'balances'), $step)),
             ], $ages, array_keys($ages)),
         ];
     }
@@ -285,72 +273,13 @@ class ConversionMonteCarlo
         return [
             'beats' => round($wins / count($runs) * 100, 1),
             'versus' => [
-                ...$this->percentiles($differences),
+                ...RandomMarkets::percentiles($differences),
                 // How far behind it falls, on average, in the markets it
                 // falls behind in — and the share of markets that is.
                 'average_shortfall' => $losses === [] ? null : round(array_sum($losses) / count($losses)),
                 'behind_rate' => round(count($losses) / count($runs) * 100, 1),
             ],
         ];
-    }
-
-    /**
-     * @param  list<float>  $values
-     * @return array{p10: float, p50: float, p90: float}
-     */
-    private function percentiles(array $values): array
-    {
-        return array_map(fn (int $percentile): float => round($this->percentile($values, $percentile)), self::PERCENTILES);
-    }
-
-    /**
-     * The value a percentage of the way along sorted values, interpolating
-     * between the two either side.
-     *
-     * @param  list<float|int>  $sorted
-     */
-    private function percentile(array $sorted, float $percentile): float
-    {
-        sort($sorted);
-        $position = (count($sorted) - 1) * $percentile / 100;
-        $below = (int) floor($position);
-        $above = (int) ceil($position);
-
-        return $sorted[$below] + ($sorted[$above] - $sorted[$below]) * ($position - $below);
-    }
-
-    /**
-     * The random draws every strategy shares: for each run, a standard score
-     * for each year's return and another for each year's inflation.
-     *
-     * Box–Muller turns two uniform draws into two independent normal ones.
-     *
-     * @return list<array{0: list<float>, 1: list<float>}>
-     */
-    private function draws(int $runs, int $steps, int $seed): array
-    {
-        $random = new Randomizer(new Mt19937($seed));
-        $normal = function () use ($random): float {
-            $first = 1.0 - $random->nextFloat();
-
-            return sqrt(-2 * log($first)) * cos(2 * M_PI * $random->nextFloat());
-        };
-
-        $draws = [];
-
-        for ($run = 0; $run < $runs; $run++) {
-            $returns = [];
-            $inflation = [];
-
-            for ($step = 0; $step < $steps; $step++) {
-                $returns[] = $normal();
-                $inflation[] = $normal();
-            }
-
-            $draws[] = [$returns, $inflation];
-        }
-
-        return $draws;
     }
 
     /**

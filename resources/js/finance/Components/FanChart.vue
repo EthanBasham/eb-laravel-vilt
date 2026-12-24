@@ -24,7 +24,7 @@ const props = defineProps({
 
 const pad = { top: 12, right: 16, bottom: 28, left: 56 };
 
-const { frame, width } = useChartWidth();
+const { frame, width } = useChartWidth(220);
 
 const scale = computed(() => niceScale(0, Math.max(1000, ...props.band.map((point) => point.p90), ...props.line.map((point) => point.y))));
 const plotWidth = computed(() => width.value - pad.left - pad.right);

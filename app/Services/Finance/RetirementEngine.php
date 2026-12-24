@@ -545,7 +545,11 @@ class RetirementEngine
             // A property bought as the year opens is paid for by selling
             // taxable savings, whose gain is taxed this year. The caller
             // has seen that they cover it (PlanPurchases).
-            $purchase = min($taxable, $years[$year]['purchase'] ?? 0.0);
+            $asked = $years[$year]['purchase'] ?? 0.0;
+            $purchase = min($taxable, $asked);
+            // In a market that fell first they may not: the rest is found
+            // like any other cost.
+            $unpaid = $asked - $purchase;
 
             if ($purchase > 0) {
                 $taxed['capital_gains'] = ($taxed['capital_gains'] ?? 0.0) + max(0.0, $purchase * (1 - $basis / $taxable));
@@ -571,7 +575,7 @@ class RetirementEngine
             // would. A loan's payment is the same whatever prices do.
             $drift = $index / $steadyIndex;
             $fixedExpenses = $years[$year]['fixed_expenses'] ?? 0.0;
-            $expenses = ($expenses - $fixedExpenses) * $drift + $fixedExpenses;
+            $expenses = ($expenses - $fixedExpenses) * $drift + $fixedExpenses + $unpaid;
             $cashIncome += ($years[$year]['indexed_income'] ?? 0.0) * ($drift - 1);
 
             foreach ($years[$year]['indexed_taxed'] ?? [] as $taxation => $amount) {
@@ -737,7 +741,7 @@ class RetirementEngine
                 }
 
                 $windfall = array_sum($received) - ($taxedPart === [] ? 0.0 : $taxOnYear($rmd, 0.0) - $taxOnYear($rmd, 0.0, $taxedPart));
-                $target += ($years[$year]['extra_costs'] ?? 0.0) - $windfall;
+                $target += ($years[$year]['extra_costs'] ?? 0.0) + $unpaid - $windfall;
             }
 
             // How much traditional money still fits under the top of the

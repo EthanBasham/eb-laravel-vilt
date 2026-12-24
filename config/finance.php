@@ -930,7 +930,9 @@ return [
     'conversion_comparison' => ['default' => 6, 'max' => 12],
 
     // How many Operation Plans a user keeps: every one kept is run and compared.
-    'operation_plans' => ['max' => 6],
+    // `markets` is how many random markets each is put through as the page
+    // loads: 200 settles how often a plan lasts to within 3 or 4 points.
+    'operation_plans' => ['max' => 6, 'markets' => 200],
 
     'scenarios' => ['max' => 12],
 
