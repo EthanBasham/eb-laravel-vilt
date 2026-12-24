@@ -6,16 +6,13 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use App\Models\Finance\Actual;
 use App\Models\Finance\BankTransaction;
-use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
 use App\Models\Finance\LoanRecord;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\Profile;
-use App\Models\Finance\TaxPayment;
 use App\Models\Finance\TransactionMatchLine;
-use App\Models\Finance\Transfer;
 use App\Models\User;
 
 /**
@@ -34,35 +31,13 @@ use App\Models\User;
  * refinanced in the month is listed with what it did. It lands on the loan's
  * payment day, or is spread over the month when it has none.
  *
- * Cash on hand walks an account a day at a time from a known balance — the
- * latest dated one by the month's end (a balance update's, or the account's
- * own balance_on), so the current month starts from the newest — through what
- * lands in it:
- *
- *  - flows paid into or out of it, an income with a paycheck by what is
- *    left after its taxes and deductions; money with no day is spread over
- *    its month;
- *  - cash taken out of a refinance, on the day it closed;
- *  - a credit card on autopay's statements, paid whole on their due dates
- *    from the account it is paid from, and its cashback paid into its
- *    rewards account on the day each statement closes (CardStatements) —
- *    the expenses charged to it leave no account of their own;
- *  - estimated tax payments, when the profile says this account pays them:
- *    what was recorded on the day it was paid, and what is still due on its
- *    due date;
- *  - transfers, which have no day, on the month's last day: a fixed amount
- *    either way, a sweep out of it down to what it keeps, a top-up into it.
- *    Walking back from a balance, only fixed amounts can be undone.
- *
- * Growth and monthly contributions are left out: for a checking account
- * they are nothing, and a cash chart is what this is for.
+ * Cash on hand is each account's balance day by day, as CashWalk works it out.
  */
 class MonthGlanceBoard
 {
     public function __construct(
         private Fleet $fleet,
-        private TaxBoard $taxes,
-        private CardStatements $statements,
+        private CashWalk $walk,
         private BalanceRecorder $recorder,
         private LoanPayments $loanPayments,
         private BalanceHistoryBoard $history,
@@ -366,8 +341,7 @@ class MonthGlanceBoard
     }
 
     /**
-     * One account's balance at the end of each day of the month, walked from
-     * the nearest balance known.
+     * One account's balance at the end of each day of the month (CashWalk).
      *
      * @param  Collection<int, Flow>  $leaves
      * @param  Collection<int, Holding>  $loans
@@ -375,45 +349,8 @@ class MonthGlanceBoard
      */
     private function cashOnHand(User $user, Holding $account, Carbon $month, Collection $leaves, Collection $loans, Profile $profile): array
     {
-        $end = $month->copy()->endOfMonth()->startOfDay();
-        [$anchorOn, $anchorBalance, $anchorLabel] = $this->anchor($user, $account, $month);
-
-        $from = $anchorOn->lt($month) ? $anchorOn->copy() : $month->copy();
-        $to = $anchorOn->gt($end) ? $anchorOn->copy() : $end->copy();
-        $changes = $this->dailyChanges($user, $account, $from, $to, $leaves, $loans, $profile);
-        $transfers = Transfer::query()->onlyOwnedBy($user)->onlyActive()->inDefaultOrder()
-            ->where(fn ($query) => $query->where('from_holding_id', $account->id)->orWhere('to_holding_id', $account->id))->get();
-
-        // The balance at the start of each day, from the anchor both ways.
-        $opening = [$anchorOn->toDateString() => $anchorBalance];
-
-        for ($day = $anchorOn->copy(); $day->lt($to); $day->addDay()) {
-            $close = $opening[$day->toDateString()] + ($changes[$day->toDateString()] ?? 0.0);
-
-            if ($day->isLastOfMonth()) {
-                $close += $this->transfersAt($transfers, $account, $close, walkingBack: false);
-            }
-
-            $opening[$day->copy()->addDay()->toDateString()] = $close;
-        }
-
-        for ($day = $anchorOn->copy()->subDay(); $day->gte($from); $day->subDay()) {
-            $next = $opening[$day->copy()->addDay()->toDateString()];
-            $undo = $day->isLastOfMonth() ? $this->transfersAt($transfers, $account, $next, walkingBack: true) : 0.0;
-
-            $opening[$day->toDateString()] = $next - $undo - ($changes[$day->toDateString()] ?? 0.0);
-        }
-
-        $series = collect(range(1, $month->daysInMonth))->map(function (int $dayOfMonth) use ($month, $opening, $changes, $transfers, $account): array {
-            $day = $month->copy()->day($dayOfMonth);
-            $close = $opening[$day->toDateString()] + ($changes[$day->toDateString()] ?? 0.0);
-
-            if ($day->isLastOfMonth()) {
-                $close += $this->transfersAt($transfers, $account, $close, walkingBack: false);
-            }
-
-            return ['date' => $day->toDateString(), 'balance' => round($close, 2)];
-        });
+        $walk = $this->walk->between($user, $account, $month->copy()->startOfMonth(), $month->copy()->endOfMonth(), $leaves, $loans, $profile);
+        $series = collect($walk['days'])->map(fn (float $balance, string $date): array => ['date' => $date, 'balance' => $balance])->values();
 
         $low = $series->sortBy('balance')->first();
         $high = $series->sortByDesc('balance')->first();
@@ -421,188 +358,14 @@ class MonthGlanceBoard
         return [
             'id' => $account->id,
             'name' => $account->full_name,
-            'from' => $anchorLabel,
-            'opening' => round($opening[$month->toDateString()], 2),
+            'from' => $walk['from'],
+            'opening' => $walk['opening'],
             'closing' => $series->last()['balance'],
             'low' => $low,
             'high' => $high,
             'swing' => round($high['balance'] - $low['balance'], 2),
             'series' => $series->all(),
         ];
-    }
-
-    /**
-     * The balance a walk starts from, as [day, balance at its start, words].
-     * Each balance update and the account's own dated balance is the balance
-     * at the end of its day, whatever time it was taken: what landed that day
-     * is already in it, so the walk starts from the next. The latest known by
-     * the month's end is taken (the account's own on a tie: it is the one
-     * kept up to date), failing that the first after; and with no date known
-     * at all, the account's balance as today's.
-     *
-     * @return array{0: Carbon, 1: float, 2: string}
-     */
-    private function anchor(User $user, Holding $account, Carbon $month): array
-    {
-        $known = BalanceUpdateLine::query()->where('holding_id', $account->id)
-            ->whereHas('balanceUpdate', fn ($query) => $query->onlyOwnedBy($user))
-            ->with('balanceUpdate')->get()
-            ->map(fn (BalanceUpdateLine $line): array => [$line->balanceUpdate->taken_at->copy()->startOfDay(), $line->balance, 'the balance update of']);
-
-        if ($account->balance_on !== null) {
-            $known->push([$account->balance_on->copy()->startOfDay(), $account->value, 'the balance as of']);
-        }
-
-        // Sorting is stable, so the account's own stays after an update on its day.
-        $known = $known->sortBy(fn (array $balance): string => $balance[0]->toDateString())->values();
-        $byEnd = $month->copy()->endOfMonth()->startOfDay();
-        $chosen = $known->filter(fn (array $balance): bool => $balance[0]->lte($byEnd))->last() ?? $known->first();
-
-        if ($chosen === null) {
-            return [today(), $account->value, 'today\'s balance'];
-        }
-
-        [$on, $balance, $words] = $chosen;
-
-        return [$on->copy()->addDay(), $balance, $words.' '.$on->format('M j, Y')];
-    }
-
-    /**
-     * What lands in or leaves the account each day from one date to another,
-     * keyed "Y-m-d". Money with no day is spread over its month.
-     *
-     * @param  Collection<int, Flow>  $leaves
-     * @param  Collection<int, Holding>  $loans
-     * @return array<string, float>
-     */
-    private function dailyChanges(User $user, Holding $account, Carbon $from, Carbon $to, Collection $leaves, Collection $loans, Profile $profile): array
-    {
-        $changes = [];
-        $add = function (string $date, float $amount) use (&$changes): void {
-            $changes[$date] = ($changes[$date] ?? 0.0) + $amount;
-        };
-
-        $land = function (Carbon $month, ?string $on, float $amount) use ($add): void {
-            if ($on !== null) {
-                $add($on, $amount);
-
-                return;
-            }
-
-            foreach (range(1, $month->daysInMonth) as $day) {
-                $add($month->copy()->day($day)->toDateString(), $amount / $month->daysInMonth);
-            }
-        };
-
-        // An item with no account of its own is paid wherever its bucket or
-        // household expense is, as in the projections.
-        $routed = $leaves->filter(fn (Flow $flow): bool => $flow->routed_account_id === $account->id);
-        $paidFromHere = $loans->where('payment_account_id', $account->id);
-
-        for ($month = $from->copy()->startOfMonth(); $month->lte($to); $month->addMonth()) {
-            foreach ($routed as $flow) {
-                $sign = $flow->is_income ? $flow->take_home_share : -1.0;
-
-                foreach ($flow->occurrencesIn($month, $profile->inflation_rate, $profile->retirement_year) as $landing) {
-                    $land($month, $landing['on'], $sign * $landing['amount']);
-                }
-            }
-
-            // The escrow is among the flows, paid from the same account.
-            foreach ($paidFromHere as $loan) {
-                $land($month, $loan->landingIn($month)['on'], -$loan->paymentIn($month));
-            }
-        }
-
-        // A card's statements, paid on their due dates by autopay, and its
-        // cashback paid in when each closes. A statement due in the range
-        // may have closed a month or two before it.
-        $cards = $loans->filter(fn (Holding $card): bool => ($card->is_autopaid && $card->payment_account_id === $account->id) || ($card->has_rewards && $card->rewards_account_id === $account->id));
-
-        foreach ($cards as $card) {
-            foreach ($this->statements->between($card, $leaves, $profile, $from->copy()->subMonths(2), $to) as $statement) {
-                if ($card->is_autopaid && $card->payment_account_id === $account->id && $statement['payment'] > 0 && Carbon::parse($statement['due_on'])->between($from, $to)) {
-                    $add($statement['due_on'], -$statement['payment']);
-                }
-
-                if ($card->rewards_account_id === $account->id && $statement['cashback'] > 0 && Carbon::parse($statement['closes_on'])->between($from, $to)) {
-                    $add($statement['closes_on'], $statement['cashback']);
-                }
-            }
-        }
-
-        // Cash taken out of a refinance, on the day it closed.
-        LoanRecord::query()->onlyOwnedBy($user)->where('account_id', $account->id)->where('cash_out', '>', 0)
-            ->whereBetween('closed_on', [$from->toDateString(), $to->toDateString()])->get()
-            ->each(fn (LoanRecord $refinance) => $add($refinance->closed_on->toDateString(), $refinance->cash_out));
-
-        if ($profile->tax_payment_account_id === $account->id) {
-            foreach ($this->taxPayments($user, $from, $to) as $date => $amount) {
-                $add($date, -$amount);
-            }
-        }
-
-        return $changes;
-    }
-
-    /**
-     * Estimated tax paid out between two dates, by day: what was recorded,
-     * on the day it was paid, and from today on what the schedule still has
-     * due on its due date.
-     *
-     * @return array<string, float>
-     */
-    private function taxPayments(User $user, Carbon $from, Carbon $to): array
-    {
-        $paid = TaxPayment::query()->onlyOwnedBy($user)->whereBetween('paid_on', [$from, $to])->get()
-            ->groupBy(fn (TaxPayment $payment): string => $payment->paid_on->toDateString())
-            ->map(fn (Collection $onDay): float => (float) $onDay->sum('amount'));
-
-        // Nothing is still due in a walk that ends before today.
-        $due = collect($to->lt(today()) ? [] : $this->taxes->schedule($user))
-            ->filter(fn (array $payment): bool => Carbon::parse($payment['due_on'])->between($from->copy()->max(today()), $to))
-            ->mapWithKeys(fn (array $payment): array => [$payment['due_on'] => max(0.0, $payment['federal']['due'] - $payment['federal']['paid'])
-                + max(0.0, $payment['state_local']['due'] - $payment['state_local']['paid'])]);
-
-        $days = $paid->all();
-
-        foreach ($due as $date => $amount) {
-            $days[$date] = ($days[$date] ?? 0.0) + $amount;
-        }
-
-        return $days;
-    }
-
-    /**
-     * What the account's transfers move at a month's end: positive in,
-     * negative out. Walking back from a known balance only a fixed amount
-     * can be undone; a sweep or top-up depends on the balance it ran on.
-     *
-     * @param  Collection<int, Transfer>  $transfers
-     */
-    private function transfersAt(Collection $transfers, Holding $account, float $balance, bool $walkingBack): float
-    {
-        $moved = 0.0;
-
-        foreach ($transfers as $transfer) {
-            $isOut = $transfer->from_holding_id === $account->id;
-
-            $amount = match (true) {
-                $transfer->kind === 'fixed' => $transfer->amount ?? 0.0,
-                $walkingBack => 0.0,
-                $transfer->kind === 'sweep' && $isOut => max(0.0, $balance + $moved - $transfer->keep_balance),
-                $transfer->kind === 'top_up' && ! $isOut => max(0.0, $transfer->keep_balance - ($balance + $moved)),
-                default => 0.0,
-            };
-
-            if ($transfer->kind !== 'fixed' && $transfer->amount !== null) {
-                $amount = min($amount, $transfer->amount);
-            }
-
-            $moved += $isOut ? -$amount : $amount;
-        }
-
-        return $moved;
     }
 
     /**
