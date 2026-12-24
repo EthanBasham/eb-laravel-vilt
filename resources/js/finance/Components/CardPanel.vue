@@ -1,18 +1,15 @@
 <script setup>
-import { Link, router } from '@inertiajs/vue3';
-import { IconAlertTriangle, IconCalendarDollar, IconPencil, IconPlus, IconSwitchHorizontal, IconTrash } from '@tabler/icons-vue';
-import { computed, ref } from 'vue';
+import { router } from '@inertiajs/vue3';
+import { IconAlertTriangle, IconPlus, IconSwitchHorizontal } from '@tabler/icons-vue';
+import { ref } from 'vue';
 import Card from './Card.vue';
-import CardFeeForm from './CardFeeForm.vue';
-import CardRewardForm from './CardRewardForm.vue';
 import NeedWantMark from './NeedWantMark.vue';
-import StatTile from './StatTile.vue';
 import { asDate, money, moneyExact, percent } from '../lib/format';
 
 /**
- * A credit card's part of its page: what it pays back, what is charged to
- * it, its own fees, its next statements and what autopay takes for them, and when to buy
- * and when to pay. Every figure is CardBoard's.
+ * The detail of a credit card's page, under its CardSummary: what is charged
+ * to it, what could earn more on it, and its next statements with what
+ * autopay takes for them. Every figure is CardBoard's.
  */
 const props = defineProps({
     holding: { type: Object, required: true },
@@ -20,34 +17,6 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['edit-flow']);
-
-const rewardForm = ref({ open: false, reward: null });
-
-const removeReward = (reward) => {
-    const charged = reward.charges_count ? ` ${reward.charges_count} ${reward.charges_count === 1 ? 'expense earns' : 'expenses earn'} it, and will earn the base rate.` : '';
-
-    if (window.confirm(`Remove ${reward.name}?${charged}`)) {
-        router.delete(`/finance/card-rewards/${reward.id}`, { preserveScroll: true });
-    }
-};
-
-const feeForm = ref({ open: false, fee: null });
-
-// The short form holds a plain yearly or monthly amount. One set up as
-// anything else is edited on the full expense form.
-const editFee = (fee) => {
-    if (['annual', 'monthly'].includes(fee.frequency) && !fee.percent_of_id && !fee.is_itemized) {
-        feeForm.value = { open: true, fee };
-    } else {
-        emit('edit-flow', fee);
-    }
-};
-
-const removeFee = (fee) => {
-    if (window.confirm(`Remove ${fee.name}?`)) {
-        router.delete(`/finance/flows/${fee.id}`, { preserveScroll: true });
-    }
-};
 
 // The expense being moved here, so a second click can't send another.
 const charging = ref(null);
@@ -69,33 +38,16 @@ const chargeLabel = (suggestion) => {
 };
 
 const grades = {
-    excellent: { label: 'Excellent', class: 'bg-fin-green-100 text-fin-green-700' },
-    good: { label: 'Good', class: 'bg-fin-gold-100 text-fin-gold-600' },
-    high: { label: 'High', class: 'bg-fin-red-100 text-fin-red-600' },
+    excellent: { class: 'bg-fin-green-100 text-fin-green-700' },
+    good: { class: 'bg-fin-gold-100 text-fin-gold-600' },
+    high: { class: 'bg-fin-red-100 text-fin-red-600' },
 };
 
-const insights = computed(() => props.card.insights);
 const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
-const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid into ${props.holding.rewards_account_name}` : 'credited to the statement'));
 </script>
 
 <template>
     <div class="flex flex-col gap-5">
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatTile
-                v-if="card.annual_fees > 0" accent label="Cashback a year, after fees" :value="money(card.net_annual_cashback)"
-                :hint="`${money(card.annual_cashback)} back, less ${money(card.annual_fees)} in fees`"
-            />
-            <StatTile v-else accent label="Cashback a year" :value="money(card.annual_cashback)" :hint="`${moneyExact(card.monthly_cashback)} a month, ${rewardsGo}`" />
-            <StatTile label="Charged a month" :value="money(card.monthly_spend)" :hint="`${card.rows.length} ${card.rows.length === 1 ? 'expense' : 'expenses'} on this card`" />
-            <StatTile label="Effective rate" :value="card.effective_rate === null ? '—' : percent(card.effective_rate)" :hint="`Base ${percent(holding.cashback_rate ?? 0)}, more in bonus categories`" />
-            <StatTile
-                label="Next statement" :value="card.statements[0] ? money(card.statements[0].balance) : '—'"
-                :hint="card.statements[0] ? `Closes ${dayOfMonth(card.statements[0].closes_on)}, due ${dayOfMonth(card.statements[0].due_on)}` : ''"
-                :tone="card.statements[0]?.utilization_grade === 'high' ? 'bad' : 'neutral'"
-            />
-        </div>
-
         <p v-if="card.is_carrying" class="flex items-start gap-2 rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal" role="status">
             <IconAlertTriangle :size="18" class="mt-0.5 shrink-0 text-fin-gold-600" aria-hidden="true" />
             <span>
@@ -105,120 +57,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
         </p>
 
         <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card title="Cashback" :subtitle="`${percent(holding.cashback_rate ?? 0)} on everything, ${rewardsGo}.`" flush>
-                <template #actions>
-                    <button type="button" class="fin-btn fin-btn-quiet" @click="rewardForm = { open: true, reward: null }"><IconPlus :size="16" /> Bonus category</button>
-                </template>
-
-                <p v-if="!card.rewards.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
-                    No bonus categories. Add the card's 3% on dining or 4% on groceries, and pick one for each expense it applies to.
-                </p>
-                <ul v-else>
-                    <li v-for="reward in card.rewards" :key="reward.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
-                        <span class="w-14 shrink-0 text-lg font-semibold text-fin-green-600">{{ percent(reward.rate, 2) }}</span>
-                        <span class="min-w-0 flex-1">
-                            <span class="block font-medium text-fin-black">{{ reward.name }}</span>
-                            <span class="block text-xs text-fin-grey-500">
-                                <template v-if="reward.cap_amount">Up to {{ money(reward.cap_amount) }} {{ reward.cap_period_label }}</template>
-                                <template v-else>No cap</template>
-                                <template v-if="reward.flow_category_label"> · {{ reward.flow_category_label }}</template>
-                                · {{ reward.charges_count }} {{ reward.charges_count === 1 ? 'expense' : 'expenses' }}
-                            </span>
-                        </span>
-                        <span class="whitespace-nowrap">
-                            <button type="button" class="fin-icon-btn" :aria-label="`Edit ${reward.name}`" @click="rewardForm = { open: true, reward }"><IconPencil :size="16" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${reward.name}`" @click="removeReward(reward)"><IconTrash :size="16" /></button>
-                        </span>
-                    </li>
-                </ul>
-
-                <div v-if="card.caps.length" class="border-t border-fin-grey-100 px-5 py-4">
-                    <p class="mb-2 text-xs font-medium text-fin-grey-600">Caps, over a year at today's spending</p>
-                    <div v-for="cap in card.caps" :key="cap.id" class="mb-2 last:mb-0">
-                        <div class="flex justify-between text-xs">
-                            <span class="text-fin-charcoal">{{ cap.name }}</span>
-                            <span :class="cap.is_over ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ money(cap.annual_spend) }} of {{ money(cap.annual_cap) }}</span>
-                        </div>
-                        <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-fin-grey-100">
-                            <div class="h-full rounded-full" :class="cap.is_over ? 'bg-fin-red-600' : 'bg-fin-green-600'" :style="{ width: `${cap.used}%` }" />
-                        </div>
-                        <p v-if="cap.is_over" class="mt-1 text-[11px] text-fin-grey-500">Past the cap, the rest earns the base rate.</p>
-                    </div>
-                </div>
-            </Card>
-
-            <Card title="Fees" subtitle="What the card itself costs. Charged to it, and earning no cashback." flush>
-                <template #actions>
-                    <button type="button" class="fin-btn fin-btn-quiet" @click="feeForm = { open: true, fee: null }"><IconPlus :size="16" /> Fee</button>
-                </template>
-
-                <p v-if="!card.fees.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">None. Add an annual fee, or one for an authorized user.</p>
-                <ul v-else>
-                    <li v-for="fee in card.fees" :key="fee.id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-3 text-sm">
-                        <span class="min-w-0 flex-1">
-                            <span class="block font-medium text-fin-black">{{ fee.name }}</span>
-                            <span class="block text-xs text-fin-grey-500">
-                                {{ fee.frequency_label }}<template v-if="fee.next_on"> · next {{ asDate(fee.next_on) }}</template>
-                                <template v-if="fee.card_id !== holding.id"> · {{ fee.account_name || fee.card_name ? `paid from ${fee.account_name ?? fee.card_name}` : 'not charged to this card' }}</template>
-                            </span>
-                        </span>
-                        <span class="whitespace-nowrap font-medium text-fin-charcoal">{{ moneyExact(fee.amount) }}</span>
-                        <span class="whitespace-nowrap">
-                            <button type="button" class="fin-icon-btn" :aria-label="`Edit ${fee.name}`" @click="editFee(fee)"><IconPencil :size="16" /></button>
-                            <button type="button" class="fin-icon-btn" :aria-label="`Remove ${fee.name}`" @click="removeFee(fee)"><IconTrash :size="16" /></button>
-                        </span>
-                    </li>
-                </ul>
-            </Card>
-
-            <Card title="Timing & credit health">
-                <dl class="flex flex-col gap-4 text-sm">
-                    <div class="flex gap-3">
-                        <IconCalendarDollar :size="20" class="mt-0.5 shrink-0 text-fin-green-600" aria-hidden="true" />
-                        <div>
-                            <dt class="font-medium text-fin-black">Best day for a big purchase: {{ dayOfMonth(insights.best_purchase_on) }}</dt>
-                            <dd class="text-xs text-fin-grey-600">
-                                The day after a statement closes, it is not due for {{ insights.best_float_days }} days.
-                                Bought on the closing day, only {{ insights.worst_float_days }}.
-                                <template v-if="!holding.statement_day">Statements are taken to close on the month's last day — set the real day on the card.</template>
-                            </dd>
-                        </div>
-                    </div>
-
-                    <div>
-                        <dt class="font-medium text-fin-black">
-                            Reported utilization
-                            <span v-if="insights.typical_grade" class="ml-1 rounded-full px-2 py-0.5 text-[11px] font-normal" :class="grades[insights.typical_grade].class">{{ grades[insights.typical_grade].label }}</span>
-                        </dt>
-                        <dd v-if="insights.typical_utilization !== null" class="text-xs text-fin-grey-600">
-                            A typical statement of {{ money(insights.typical_statement) }} reports {{ percent(insights.typical_utilization, 1) }} of the limit — what the bureaus see, even when it is paid in full.
-                            <template v-if="insights.paydown_for_good > 0"> Pay {{ money(insights.paydown_for_good) }} before it closes to report under {{ insights.good_threshold }}%.</template>
-                            <template v-if="insights.paydown_for_excellent > 0"> Pay {{ money(insights.paydown_for_excellent) }} to report under {{ insights.excellent_threshold }}%.</template>
-                            <template v-if="insights.typical_grade === 'excellent'"> Nothing to do.</template>
-                        </dd>
-                        <dd v-else class="text-xs text-fin-grey-600">Add the card's credit limit to see how much of it each statement reports.</dd>
-                    </div>
-
-                    <div>
-                        <dt class="font-medium text-fin-black">Cost of carrying a balance</dt>
-                        <dd class="text-xs text-fin-grey-600">
-                            A month's charges left on the card cost about {{ moneyExact(insights.monthly_interest_if_carried) }} in interest at {{ percent(holding.annual_rate) }} —
-                            <template v-if="card.monthly_cashback > 0">{{ insights.monthly_interest_if_carried > card.monthly_cashback ? 'more than' : 'against' }} the {{ moneyExact(card.monthly_cashback) }} they earn back.</template>
-                            <template v-else>with nothing earned back.</template>
-                            <template v-if="insights.interest_ahead > 0"> At today's payment, {{ money(insights.interest_ahead) }} over the statements shown.</template>
-                        </dd>
-                    </div>
-
-                    <p v-if="holding.payment_account_name" class="text-xs text-fin-grey-500">
-                        Paid from <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ holding.payment_account_name }}</Link>:
-                        its cash on hand on Month at a Glance drops by each statement on its due date.
-                    </p>
-                </dl>
-            </Card>
-        </div>
-
-        <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card :class="card.suggestions.length ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" subtitle="Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
+            <Card class="min-w-0" :class="card.suggestions.length ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" subtitle="Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card." flush>
                 <p v-if="!card.rows.length" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
                     Nothing yet. Edit an expense on Income &amp; expenses or Household expenses and choose this card under "Paid from".
                 </p>
@@ -263,7 +102,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                 </div>
             </Card>
 
-            <Card v-if="card.suggestions.length" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
+            <Card v-if="card.suggestions.length" class="min-w-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
                 <ul class="max-h-96 overflow-y-auto">
                     <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2.5 text-sm">
                         <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
@@ -292,7 +131,7 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
             </Card>
         </div>
 
-        <Card title="Statements" flush>
+        <Card class="min-w-0" title="Statements" flush>
             <template #subtitle>
                 <template v-if="holding.is_autopaid">Autopay pays each in full on its due date from {{ holding.payment_account_name }}: what leaves the account each month.</template>
                 <template v-else>Not on autopay: {{ moneyExact(holding.monthly_contribution) }} is paid on each, and the rest carries over at {{ percent(holding.annual_rate) }}.</template>
@@ -334,8 +173,5 @@ const rewardsGo = computed(() => (props.holding.rewards_account_name ? `paid int
                 </table>
             </div>
         </Card>
-
-        <CardRewardForm :open="rewardForm.open" :card="holding" :reward="rewardForm.reward" @close="rewardForm.open = false" />
-        <CardFeeForm :open="feeForm.open" :card="holding" :fee="feeForm.fee" @close="feeForm.open = false" />
     </div>
 </template>

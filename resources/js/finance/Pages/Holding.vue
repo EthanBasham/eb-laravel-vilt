@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue';
 import BalanceHistoryCard from '../Components/BalanceHistoryCard.vue';
 import Card from '../Components/Card.vue';
 import CardPanel from '../Components/CardPanel.vue';
+import CardSummary from '../Components/CardSummary.vue';
 import EscrowForm from '../Components/EscrowForm.vue';
 import Field from '../Components/Field.vue';
 import FinDialog from '../Components/FinDialog.vue';
@@ -74,13 +75,6 @@ const rateHint = computed(() => {
 
 // A debt with a limit recorded gets a fifth tile, for the credit left on it.
 const hasCreditLimit = computed(() => props.holding.credit_limit !== null);
-
-// A card's costs are its fees, in its own panel, so it has no cash flow tile.
-const tileColumns = computed(() => {
-    const tiles = 4 + (hasCreditLimit.value ? 1 : 0) - (props.card && !props.holding.payoff ? 1 : 0);
-
-    return { 3: 'xl:grid-cols-3', 4: 'xl:grid-cols-4', 5: 'xl:grid-cols-5' }[tiles];
-});
 
 const editing = ref(false);
 const editingEscrow = ref(false);
@@ -167,7 +161,8 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
         </template>
 
         <div class="flex flex-col gap-5">
-            <div class="grid gap-4 sm:grid-cols-2" :class="tileColumns">
+            <CardSummary v-if="card" :holding="holding" :card="card" @edit-flow="editFlow" />
+            <div v-else class="grid gap-4 sm:grid-cols-2" :class="hasCreditLimit ? 'xl:grid-cols-5' : 'xl:grid-cols-4'">
                 <StatTile
                     feature :label="isAsset ? 'Value' : 'Balance owed'" :value="money(holding.value)"
                     :hint="valueHint"
@@ -199,7 +194,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                     :tone="holding.payoff.on ? 'neutral' : 'bad'"
                 />
                 <StatTile
-                    v-else-if="!card" label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
+                    v-else label="Monthly cash flow" :value="moneySigned(summary.monthly_net)"
                     :hint="summary.cash_yield !== null && flows.length ? `${percent(summary.cash_yield)} cash yield a year` : 'From the income and costs below'"
                     :tone="summary.monthly_net >= 0 ? 'good' : 'bad'"
                 />
@@ -223,7 +218,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
                 </template>.
                 Its monthly contribution follows them.
             </p>
-            <p v-if="holding.payment_account_name" class="text-sm text-fin-grey-600">
+            <p v-if="holding.payment_account_name && !card" class="text-sm text-fin-grey-600">
                 Paid from
                 <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ holding.payment_account_name }}</Link>.
             </p>
@@ -327,7 +322,7 @@ const expenses = computed(() => props.flows.filter((flow) => flow.direction === 
 
             <BalanceHistoryCard :key="holding.id" :months="balance_history" :is-owed="!isAsset" />
 
-            <!-- A card has fees instead, in its panel. An income already on one still shows, so nothing is counted unseen. -->
+            <!-- A card has fees instead, in its summary. An income already on one still shows, so nothing is counted unseen. -->
             <div v-if="!card || income.length" class="grid items-start gap-5 xl:grid-cols-2">
                 <Card title="Income it produces" :subtitle="`${money(summary.monthly_income)} a month`" flush>
                     <template #actions>
