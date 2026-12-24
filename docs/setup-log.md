@@ -6772,3 +6772,8 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   cost, where before the rest was simply forgiven. No steady run is affected.
 - Limits: pay, rent and property do not move with a market; every account swings alike; no fat tails, and bad years do not cluster.
 - Checked: 2,976 runs of the retirement tabs identical.
+
+## 2026-12-23 — Finance: the earliest age that lasts in enough markets (Operation Plans phase 6, step 2)
+
+- In "What would it take?": pick a share of markets (85% to start, 50 to 99) and it finds the youngest age the plan lasts from in that many,
+  with the odds a year sooner. By halving, on the same markets and cache as the odds elsewhere, and only when asked for.

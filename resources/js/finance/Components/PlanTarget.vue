@@ -3,6 +3,7 @@ import { useHttp } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import Card from './Card.vue';
 import Field from './Field.vue';
+import PlanSafeAge from './PlanSafeAge.vue';
 import { reachesPenaltyFree, takenEarly } from '../lib/bridge';
 import { money } from '../lib/format';
 import { oddsTone } from '../lib/odds';
@@ -130,5 +131,7 @@ const bridge = computed(() => {
                 </p>
             </div>
         </div>
+
+        <PlanSafeAge v-if="!isRetired" :plan="plan" />
     </Card>
 </template>

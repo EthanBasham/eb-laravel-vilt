@@ -7,6 +7,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\ReachPlanAgeRequest;
+use App\Http\Requests\Finance\SafeRetirementAgeRequest;
 use App\Http\Requests\Finance\SaveOperationPlanRequest;
 use App\Models\Finance\OperationPlan;
 use App\Services\Finance\OperationPlanBoard;
@@ -66,6 +67,14 @@ class OperationPlanController extends Controller
         abort_unless($plan->isOwnedBy($request->user()), 404);
 
         return response()->json($board->reaching($request->user(), $plan, $request->integer('retirement_age')));
+    }
+
+    /** The youngest age a plan lasts from in so many markets out of a hundred. Plain JSON, as target() is. */
+    public function safeAge(SafeRetirementAgeRequest $request, OperationPlan $plan, OperationPlanBoard $board): JsonResponse
+    {
+        abort_unless($plan->isOwnedBy($request->user()), 404);
+
+        return response()->json($board->earliestLastingIn($request->user(), $plan, $request->integer('percent')));
     }
 
     public function destroy(Request $request, OperationPlan $plan): RedirectResponse
