@@ -1,6 +1,6 @@
 <script setup>
 import { Deferred, Link, router } from '@inertiajs/vue3';
-import { IconCopy, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
+import { IconCopy, IconFlag, IconFlagFilled, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import Card from '../Components/Card.vue';
 import EmptyState from '../Components/EmptyState.vue';
@@ -8,6 +8,7 @@ import FinShell from '../Components/FinShell.vue';
 import LineChart from '../Components/LineChart.vue';
 import OperationPlanForm from '../Components/OperationPlanForm.vue';
 import PlanMarketsCard from '../Components/PlanMarketsCard.vue';
+import PlanTrackCard from '../Components/PlanTrackCard.vue';
 import PlanTarget from '../Components/PlanTarget.vue';
 import SavingsStrategyList from '../Components/SavingsStrategyList.vue';
 import ScenarioGrid from '../Components/ScenarioGrid.vue';
@@ -61,6 +62,8 @@ const props = defineProps({
     earliest_retirements: Object,
     // By plan id: how each does across many markets. Deferred too, on its own request.
     markets: Object,
+    // The plan being followed and how it is going, or null.
+    following: Object,
 });
 
 const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
@@ -73,6 +76,15 @@ const remove = (plan) => {
     if (window.confirm(`Remove ${plan.name}? Its strategies are kept.`)) {
         router.delete(`/finance/plans/${plan.id}`, { preserveScroll: true });
     }
+};
+
+const isFollowed = (plan) => props.following?.plan_id === plan.id;
+
+// One is followed at a time, so following another gives up the first's record.
+const follow = (plan) => {
+    if (props.following && !window.confirm(`Follow ${plan.name} from today${isFollowed(plan) ? ' afresh' : ` instead of ${props.following.name}`}? What was expected before is replaced; your balances are kept.`)) return;
+
+    router.put(`/finance/plans/${plan.id}/follow`, {}, { preserveScroll: true });
 };
 
 const nameIn = (list, id) => list.find((item) => item.id === id)?.name;
@@ -258,7 +270,9 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                 <button type="button" class="fin-btn fin-btn-primary" @click="build"><IconPlus :size="16" /> Build a plan</button>
             </EmptyState>
 
-            <template v-else>
+            <PlanTrackCard v-if="following" :following="following" />
+
+            <template v-if="plans.length">
                 <Card title="Side by side" subtitle="In today's dollars. A green figure is the best in its row." flush>
                     <div class="overflow-x-auto">
                         <table class="w-full text-sm">
@@ -271,7 +285,9 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             {{ plan.name }}
                                         </span>
                                         <span v-for="line in madeOf(plan)" :key="line" class="mt-0.5 block">{{ line }}</span>
+                                        <span v-if="isFollowed(plan)" class="mt-0.5 block font-medium text-fin-green-600">Following</span>
                                         <span class="mt-1 flex justify-end">
+                                            <button type="button" class="fin-icon-btn" :aria-label="isFollowed(plan) ? `Follow ${plan.name} afresh` : `Follow ${plan.name}`" :title="isFollowed(plan) ? 'Following: start over from today' : 'Follow this plan: compare your balances with it each month'" @click="follow(plan)"><component :is="isFollowed(plan) ? IconFlagFilled : IconFlag" :size="15" /></button>
                                             <button type="button" class="fin-icon-btn" :aria-label="`Edit ${plan.name}`" @click="edit(plan)"><IconPencil :size="15" /></button>
                                             <button type="button" class="fin-icon-btn" :aria-label="`Copy ${plan.name}`" :disabled="isFull" @click="duplicate(plan)"><IconCopy :size="15" /></button>
                                             <button type="button" class="fin-icon-btn" :aria-label="`Remove ${plan.name}`" @click="remove(plan)"><IconTrash :size="15" /></button>

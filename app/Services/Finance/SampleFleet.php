@@ -10,6 +10,7 @@ use App\Models\Finance\CardReward;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
+use App\Models\Finance\FollowedPlan;
 use App\Models\Finance\Holding;
 use App\Models\Finance\MonteCarloRun;
 use App\Models\Finance\OperationPlan;
@@ -232,6 +233,7 @@ class SampleFleet
             // and what is left of the rest has nothing pointing at it.
             Transfer::query()->onlyOwnedBy($user)->delete();
             Armada::query()->onlyOwnedBy($user)->delete();
+            FollowedPlan::query()->onlyOwnedBy($user)->delete();
             OperationPlan::query()->onlyOwnedBy($user)->delete();
             SavingsStrategy::query()->onlyOwnedBy($user)->delete();
             Scenario::query()->onlyOwnedBy($user)->delete();

@@ -17,6 +17,7 @@ use App\Http\Controllers\Finance\ExpenseTermController;
 use App\Http\Controllers\Finance\FleetController;
 use App\Http\Controllers\Finance\FlotillaController;
 use App\Http\Controllers\Finance\FlowController;
+use App\Http\Controllers\Finance\FollowedPlanController;
 use App\Http\Controllers\Finance\GlanceController;
 use App\Http\Controllers\Finance\GlanceSettingsController;
 use App\Http\Controllers\Finance\HouseholdController;
@@ -198,6 +199,9 @@ Route::patch('/plans/{plan}', [OperationPlanController::class, 'update'])->name(
 Route::post('/plans/{plan}/duplicate', [OperationPlanController::class, 'duplicate'])->name('plans.duplicate');
 Route::post('/plans/{plan}/target', [OperationPlanController::class, 'target'])->name('plans.target');
 Route::post('/plans/{plan}/safe-age', [OperationPlanController::class, 'safeAge'])->name('plans.safe-age');
+// The plan being followed, one at a time.
+Route::put('/plans/{plan}/follow', [FollowedPlanController::class, 'store'])->name('plans.follow');
+Route::delete('/followed-plan', [FollowedPlanController::class, 'destroy'])->name('plans.unfollow');
 Route::delete('/plans/{plan}', [OperationPlanController::class, 'destroy'])->name('plans.destroy');
 // Scenarios, listed on the plans' page and switched on for a plan each.
 Route::put('/plans/{plan}/scenarios/{scenario}', [ScenarioController::class, 'attach'])->name('plans.scenarios.attach');

@@ -11,6 +11,7 @@ use App\Http\Requests\Finance\SafeRetirementAgeRequest;
 use App\Http\Requests\Finance\SaveOperationPlanRequest;
 use App\Models\Finance\OperationPlan;
 use App\Services\Finance\OperationPlanBoard;
+use App\Services\Finance\PlanTracker;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,10 +20,11 @@ use Inertia\Response;
  */
 class OperationPlanController extends Controller
 {
-    public function index(Request $request, OperationPlanBoard $board): Response
+    public function index(Request $request, OperationPlanBoard $board, PlanTracker $tracker): Response
     {
         return Inertia::render('OperationPlans', [
             ...$board->for($request->user()),
+            'following' => $tracker->for($request->user()),
             'earliest_retirements' => Inertia::defer(fn (): array => $board->earliestRetirements($request->user()), 'earliest'),
             'markets' => Inertia::defer(fn (): array => $board->acrossMarkets($request->user()), 'markets'),
         ]);
