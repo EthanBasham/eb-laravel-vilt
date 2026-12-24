@@ -38,10 +38,12 @@ const props = defineProps({
     secured_debts: Array,
     // A credit card's rewards, charges and statements (CardBoard); null otherwise.
     card: { type: Object, default: null },
-    // What a cash account takes in and pays out (CashAccountBoard), and a
-    // loan's payments and progress (LoanBoard); null on anything else.
+    // What a cash account takes in and pays out (CashAccountBoard), a loan's
+    // payments and progress (LoanBoard), and what goes into a retirement
+    // account against its limit (ContributionBoard); null on anything else.
     cash: { type: Object, default: null },
     loan: { type: Object, default: null },
+    contributions: { type: Object, default: null },
     // The paycheck lines paid into it, which set its contribution.
     payroll: Array,
     summary: Object,
@@ -171,7 +173,7 @@ const unused = computed(() => [
             <HoldingSummary
                 v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
                 :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
-                :cash="cash" :loan="loan"
+                :cash="cash" :loan="loan" :contributions="contributions" :balance-history="balance_history" @edit="editing = true"
             />
 
             <p v-if="holding.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>

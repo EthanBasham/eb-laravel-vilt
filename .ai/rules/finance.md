@@ -19,6 +19,7 @@ paths:
   - 'app/Services/Finance/{ConversionBoard,WithdrawalBoard,OutlookBoard}.php'
   - app/Services/Finance/RetirementEngine.php
   - 'app/Services/Finance/{PlanMarkets,RandomMarkets,ConversionMonteCarlo,OperationPlanBoard,RetirementEngine}.php'
+  - 'app/Services/Finance/{CashWalk,CashAccountBoard,LoanBoard,ContributionBoard,HoldingBoard,MonthGlanceBoard}.php'
 ---
 
 # Finance
@@ -140,3 +141,8 @@ Since 2026-12-23 RetirementEngine tracks what can be taken before 59½ in $world
 
 ## Plans across markets are cached by their inputs
 PlanMarkets caches odds and spreads for a day under a hash of all the engine reads (runner()'s `inputs`), the volatility settings and config('finance'). Raise PlanMarkets::RESULTS_VERSION whenever RetirementEngine::run() or what PlanMarkets reports changes, and add anything new the engine reads to `inputs`. Random draws live in RandomMarkets only, so both Monte Carlos use the same markets. Runs are ~5 ms each and 200 a plan: keep them behind Inertia::defer.
+
+## Account pages: one board per kind, one cash walk
+Since 2026-12-24 an account's day-by-day balance is worked out only in CashWalk; Month at a Glance and a cash account's page both read it. Only the account page passes a monthly contribution, and a sweep in or a top-up out is left out (the other account's balance decides it) and named in `not_ahead`.
+HoldingBoard gives at most one of `card`, `cash`, `loan`, `contributions`, by each board's appliesTo(). Cash lists go by routed_account_id, not holding_id. LoanBoard's "pay extra" goes through Holding::payoffPaying(), as payoff does.
+ContributionBoard's planned figure is today's contribution times twelve, not what was really put in. Whether an employer's money uses the limit is `counts_employer` in finance.account_projectors (HSA yes, 401(k) no).

@@ -878,7 +878,8 @@ return [
     | a retirement account one of `plans`. `account` / `accounts` are what
     | the page calls them. `limits` names the contribution limits above that
     | the accounts share; for an HSA it is chosen by coverage, and a family
-    | limit is the household's, shared by every HSA listed.
+    | limit is the household's, shared by every HSA listed. `counts_employer`
+    | says an employer's money uses the limit up too, as an HSA's does.
     |
     | SEP and SIMPLE IRAs have no projector: they are one plan type here but
     | have different limits, and a SEP's are the employer's to make.
@@ -886,10 +887,10 @@ return [
     */
 
     'account_projectors' => [
-        'ira' => ['account' => 'IRA', 'accounts' => 'IRAs', 'type' => 'retirement', 'plans' => ['ira'], 'limits' => 'ira'],
-        '401k' => ['account' => 'plan', 'accounts' => 'plans', 'type' => 'retirement', 'plans' => ['401k', '403b'], 'limits' => 'elective'],
-        '457b' => ['account' => '457(b)', 'accounts' => '457(b)s', 'type' => 'retirement', 'plans' => ['457b'], 'limits' => 'elective'],
-        'hsa' => ['account' => 'HSA', 'accounts' => 'HSAs', 'type' => 'hsa', 'plans' => null, 'limits' => ['self' => 'hsa_self', 'family' => 'hsa_family']],
+        'ira' => ['account' => 'IRA', 'accounts' => 'IRAs', 'type' => 'retirement', 'plans' => ['ira'], 'limits' => 'ira', 'counts_employer' => false],
+        '401k' => ['account' => 'plan', 'accounts' => 'plans', 'type' => 'retirement', 'plans' => ['401k', '403b'], 'limits' => 'elective', 'counts_employer' => false],
+        '457b' => ['account' => '457(b)', 'accounts' => '457(b)s', 'type' => 'retirement', 'plans' => ['457b'], 'limits' => 'elective', 'counts_employer' => false],
+        'hsa' => ['account' => 'HSA', 'accounts' => 'HSAs', 'type' => 'hsa', 'plans' => null, 'limits' => ['self' => 'hsa_self', 'family' => 'hsa_family'], 'counts_employer' => true],
     ],
 
     /*

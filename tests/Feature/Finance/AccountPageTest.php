@@ -4,6 +4,7 @@ use App\Models\Finance\BalanceUpdate;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\PaycheckLine;
 use App\Models\Finance\PlaidAccount;
 use App\Models\Finance\PlaidItem;
 use App\Models\Finance\Profile;
@@ -85,11 +86,12 @@ it('shows a sweep as varying, and what a savings account earns, covers and is gi
 });
 
 it('gives each kind of account its own page, and no other', function (string $type, ?string $given) {
-    $page = accountPage(anAccount($type), null);
+    $page = accountPage(anAccount($type, $type === 'retirement' ? ['plan_type' => 'ira', 'tax_type' => 'roth'] : []), null);
 
-    expect(array_keys(array_filter(array_intersect_key($page, array_flip(['card', 'cash', 'loan'])), fn (mixed $prop): bool => $prop !== null)))->toBe($given === null ? [] : [$given]);
+    expect(array_keys(array_filter(array_intersect_key($page, array_flip(['card', 'cash', 'loan', 'contributions'])), fn (mixed $prop): bool => $prop !== null)))->toBe($given === null ? [] : [$given]);
 })->with([
     ['checking', 'cash'], ['cash', 'cash'], ['savings', 'cash'], ['mortgage', 'loan'], ['heloc', 'loan'], ['personal_loan', 'loan'],
+    ['retirement', 'contributions'], ['hsa', 'contributions'], ['credit_card', 'card'], ['brokerage', null], ['vehicle', null], ['real_estate', null],
 ]);
 
 // Loans
@@ -132,6 +134,48 @@ it('lists what the bank shows was paid on a loan against what was due', function
 
     expect(collect(accountPage($loan, 'loan.payments'))->map(fn (array $payment): array => [$payment['due_on'], $payment['due'], $payment['paid'], $payment['is_unreviewed'], $payment['is_to_come']])->all())
         ->toEqual([['2026-10-05', 250, 300, true, false], ['2026-09-05', 250, null, false, false], ['2026-08-05', 250, 250, false, false]]);
+});
+
+// Retirement accounts and HSAs
+
+it('sets only the user\'s own money against a 401(k) limit, and shares an IRA\'s between accounts', function () {
+    $job = Flow::factory()->income('salary')->create(['user_id' => $this->user->id, 'amount' => 10000, 'frequency' => 'monthly', 'annual_growth_rate' => 0]);
+    $plan = Holding::factory()->for($this->user)->retirement()->create(['monthly_contribution' => 0]);
+    PaycheckLine::saveFor($job, ['type' => 'traditional_401k', 'basis' => 'percent', 'amount' => 15, 'account_id' => $plan->id]);
+    PaycheckLine::saveFor($job, ['type' => 'employer_match', 'basis' => 'percent', 'amount' => 3, 'account_id' => $plan->id]);
+
+    expect(accountPage($plan, 'contributions'))->own->toEqual(1500)->employer->toEqual(300)->total->toEqual(1800)
+        ->and(accountPage($plan, 'contributions.limit.years'))->sequence(
+            fn ($year) => $year->toMatchArray(['year' => 2026, 'limit' => 24500, 'planned' => 18000, 'room' => 6500, 'months_left' => 2, 'monthly_to_fill' => 3250]),
+            fn ($year) => $year->toMatchArray(['year' => 2027, 'limit' => 25500, 'planned' => 18000, 'room' => 7500, 'monthly_to_fill' => 625]),
+        );
+
+    $roth = Holding::factory()->for($this->user)->retirement('roth', 'ira')->create(['monthly_contribution' => 400]);
+    $traditional = Holding::factory()->for($this->user)->retirement('traditional', 'ira')->create(['name' => 'Old IRA', 'monthly_contribution' => 300]);
+    $limit = accountPage($roth, 'contributions.limit');
+
+    expect($limit['others'])->toEqual([['id' => $traditional->id, 'name' => 'Old IRA', 'amount' => 3600]])
+        ->and($limit['years'][0])->planned->toEqual(8400)->room->toEqual(-900)->monthly_to_fill->toBeNull();
+});
+
+it('counts an employer\'s money toward an HSA limit, a spouse\'s 401(k) apart, and knows no limit for a SEP', function () {
+    Profile::for($this->user)->update(['spouse_birth_date' => '1970-05-01']);
+    $line = function (string $earner, string $type, Holding $account, float $amount): void {
+        $job = Flow::factory()->income('salary')->create(['user_id' => $this->user->id, 'amount' => 10000, 'frequency' => 'monthly', 'earner' => $earner, 'annual_growth_rate' => 0]);
+        PaycheckLine::saveFor($job, ['type' => $type, 'basis' => 'annual', 'amount' => $amount, 'account_id' => $account->id]);
+    };
+    $hsa = anAccount('hsa', ['monthly_contribution' => 0]);
+    $line('self', 'employer_hsa', $hsa, 1200);
+    [$mine, $theirs] = Holding::factory(2)->for($this->user)->retirement()->create(['monthly_contribution' => 0]);
+    $line('self', 'traditional_401k', $mine, 12000);
+    $line('spouse', 'traditional_401k', $theirs, 6000);
+
+    expect(accountPage($hsa, 'contributions.limit'))->is_family->toBeTrue()
+        ->and(accountPage($hsa, 'contributions.limit.years.0'))->limit->toEqual(8750)->planned->toEqual(1200)
+        ->and(accountPage($mine, 'contributions.limit.years.0'))->limit->toEqual(24500)->planned->toEqual(12000)
+        // The spouse is old enough for the catch-up.
+        ->and(accountPage($theirs, 'contributions.limit.years.0'))->limit->toEqual(32500)->catch_up->toEqual(8000)->planned->toEqual(6000)
+        ->and(accountPage(Holding::factory()->for($this->user)->retirement('traditional', 'sep_simple_ira')->create(), 'contributions.limit'))->toBeNull();
 });
 
 // Any holding

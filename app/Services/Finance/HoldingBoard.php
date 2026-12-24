@@ -18,6 +18,7 @@ class HoldingBoard
         private BalanceHistoryBoard $balances,
         private CashAccountBoard $cash,
         private LoanBoard $loans,
+        private ContributionBoard $contributions,
     ) {}
 
     /**
@@ -68,6 +69,8 @@ class HoldingBoard
             'cash' => $this->cash->appliesTo($holding) ? $this->cash->for($user, $holding) : null,
             // A loan's next payment, progress and what paying more would do.
             'loan' => $this->loans->appliesTo($holding) ? $this->loans->for($user, $holding, $input) : null,
+            // What goes into a retirement account or HSA, against its limit.
+            'contributions' => $this->contributions->appliesTo($holding) ? $this->contributions->for($user, $holding) : null,
             'secured_by' => $holding->securedBy?->only(['id', 'name']),
             'secured_debts' => $holding->securedDebts->map->props->values(),
             'summary' => [

@@ -3,6 +3,7 @@ import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import Card from './Card.vue';
 import CashAhead from './CashAhead.vue';
+import ContributionDetail from './ContributionDetail.vue';
 import LoanDetail from './LoanDetail.vue';
 import SummaryFigures from './SummaryFigures.vue';
 import { asDate, asMonth, money, moneyExact, moneySigned, percent, signTone } from '../lib/format';
@@ -27,7 +28,11 @@ const props = defineProps({
     // What its kind of page adds; at most one is given.
     cash: { type: Object, default: null },
     loan: { type: Object, default: null },
+    contributions: { type: Object, default: null },
+    balanceHistory: { type: Array, default: () => [] },
 });
+
+const emit = defineEmits(['edit']);
 
 const count = (amount, one, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
 const day = (value) => asDate(value, { month: 'short', day: 'numeric' });
@@ -104,6 +109,25 @@ const loanFigures = () => {
     ];
 };
 
+const contributionFigures = () => {
+    const { contributions, holding } = props;
+    const year = contributions.limit?.years[0];
+
+    return [
+        { label: 'Value', value: money(holding.value), hint: valueHint.value },
+        ...changeFigure.value,
+        { label: 'Going in a month', value: money(contributions.total), hint: contributions.employer ? `${money(contributions.own)} yours, ${money(contributions.employer)} employer` : 'All yours' },
+        ...(year ? [{
+            label: year.room < 0 ? `Over the ${year.year} limit` : `Room left for ${year.year}`, value: money(Math.abs(year.room)), isBad: year.room < 0,
+            hint: `Of a ${money(year.limit)} limit, as planned`,
+        }] : []),
+        ...(holding.tax_type === 'roth' && holding.contributed !== null ? [{
+            label: 'Yours to take out any time', value: money(Math.min(holding.contributed, holding.value)), tone: 'text-fin-green-600', hint: 'What you paid in, tax free',
+        }] : []),
+        { label: 'Expected growth', value: percent(holding.expected_rate), hint: growthHint.value },
+    ];
+};
+
 const assetFigures = () => {
     const { holding, summary } = props;
 
@@ -124,21 +148,23 @@ const assetFigures = () => {
 const figures = computed(() => {
     if (props.cash) return cashFigures();
     if (props.loan) return loanFigures();
+    if (props.contributions) return contributionFigures();
 
     return assetFigures();
 });
 
-// A cash account's paychecks are in its money in.
-const hasTies = computed(() => props.parent || props.flotilla || props.securedBy || props.securedDebts.length || (props.payroll.length && !props.cash));
+// Said once: the loan's payment figure has the account, and the contributions their paychecks.
+const hasTies = computed(() => props.parent || props.flotilla || props.securedBy || props.securedDebts.length || (props.payroll.length && !props.contributions && !props.cash));
 </script>
 
 <template>
     <Card>
         <SummaryFigures :figures="figures" />
 
-        <div v-if="cash || loan" class="mt-6 border-t border-fin-grey-100 pt-4">
+        <div v-if="cash || loan || contributions" class="mt-6 border-t border-fin-grey-100 pt-4">
             <CashAhead v-if="cash" :ahead="cash.ahead" :left-out="cash.not_ahead" />
-            <LoanDetail v-else :holding="holding" :loan="loan" />
+            <LoanDetail v-else-if="loan" :holding="holding" :loan="loan" />
+            <ContributionDetail v-else :holding="holding" :contributions="contributions" :payroll="payroll" :months="balanceHistory" @edit="emit('edit')" />
         </div>
 
         <ul v-if="hasTies" class="mt-5 flex flex-col gap-1 border-t border-fin-grey-100 pt-4 text-sm text-fin-grey-600">
@@ -148,7 +174,7 @@ const hasTies = computed(() => props.parent || props.flotilla || props.securedBy
             <li v-if="flotilla">
                 Part of <Link :href="`/finance/flotillas/${flotilla.id}`" class="font-medium text-fin-green-600 hover:underline">{{ flotilla.name }}</Link>, and sails in its armada.
             </li>
-            <li v-if="payroll.length && !cash">
+            <li v-if="payroll.length && !contributions && !cash">
                 Paid into by payroll:
                 <template v-for="(line, index) in payroll" :key="line.id">
                     <Link :href="`/finance/paychecks/${line.flow_id}`" class="font-medium text-fin-green-600 hover:underline">{{ line.label }}</Link>
