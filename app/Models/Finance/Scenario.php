@@ -14,7 +14,7 @@ use Database\Factories\Finance\ScenarioFactory;
 
 /**
  * Something that might happen on a date — a house or a car bought, a child, a
- * job lost, a windfall — to be switched on for an Operation Plan. It is in no
+ * job lost, a windfall, a property sold or a home rented out — to be switched on for an Operation Plan. It is in no
  * record of the fleet's, and only the plans it is on count it.
  *
  * Money is in today's dollars. What a kind asks for is in
@@ -26,7 +26,7 @@ use Database\Factories\Finance\ScenarioFactory;
  * @property-read string $kind_label
  * @property-read array<string, mixed> $props
  */
-#[Fillable(['user_id', 'name', 'kind', 'starts_on', 'price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'months', 'replaces_flow_id', 'loses_all_pay', 'lost_flow_id', 'interim_monthly_income', 'pay_after_percent', 'windfall_amount', 'windfall_taxation'])]
+#[Fillable(['user_id', 'name', 'kind', 'starts_on', 'price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'months', 'replaces_flow_id', 'loses_all_pay', 'lost_flow_id', 'interim_monthly_income', 'pay_after_percent', 'windfall_amount', 'windfall_taxation', 'holding_id', 'selling_percent', 'cost_basis', 'is_own_home', 'monthly_rent', 'vacancy_percent'])]
 class Scenario extends OwnedModel
 {
     /** @use HasFactory<ScenarioFactory> */
@@ -57,6 +57,12 @@ class Scenario extends OwnedModel
             'interim_monthly_income' => 'float',
             'pay_after_percent' => 'float',
             'windfall_amount' => 'float',
+            'holding_id' => 'integer',
+            'selling_percent' => 'float',
+            'cost_basis' => 'float',
+            'is_own_home' => 'boolean',
+            'monthly_rent' => 'float',
+            'vacancy_percent' => 'float',
         ];
     }
 
@@ -64,6 +70,18 @@ class Scenario extends OwnedModel
     public static function hasRoomFor(User $user): bool
     {
         return static::query()->onlyOwnedBy($user)->count() < (int) config('finance.scenarios.max');
+    }
+
+    /**
+     * How many months of a year fall within `$months` of its start, or, with
+     * none given, on or after it.
+     */
+    public function monthsIn(int $year, ?int $months = null): int
+    {
+        // Months are counted from the start of the year.
+        $from = ($this->starts_on->year - $year) * 12 + $this->starts_on->month - 1;
+
+        return max(0, min(12, $months === null ? 12 : $from + $months) - max(0, $from));
     }
 
     /** Whether its month has gone by: it is in the fleet by now, or it never happened. */
@@ -81,7 +99,7 @@ class Scenario extends OwnedModel
     protected function props(): Attribute
     {
         return Attribute::get(fn (): array => [
-            ...$this->only(['id', 'name', 'kind', 'kind_label', 'price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'months', 'replaces_flow_id', 'loses_all_pay', 'lost_flow_id', 'interim_monthly_income', 'pay_after_percent', 'windfall_amount', 'windfall_taxation', 'is_past']),
+            ...$this->only(['id', 'name', 'kind', 'kind_label', 'price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'months', 'replaces_flow_id', 'loses_all_pay', 'lost_flow_id', 'interim_monthly_income', 'pay_after_percent', 'windfall_amount', 'windfall_taxation', 'holding_id', 'selling_percent', 'cost_basis', 'is_own_home', 'monthly_rent', 'vacancy_percent', 'is_past']),
             'starts_on' => $this->starts_on->format('Y-m'),
         ]);
     }
@@ -95,6 +113,12 @@ class Scenario extends OwnedModel
     }
 
     // Relationships
+
+    /** @return BelongsTo<Holding, $this> */
+    public function holding(): BelongsTo
+    {
+        return $this->belongsTo(Holding::class);
+    }
 
     /** @return BelongsTo<Flow, $this> */
     public function lostFlow(): BelongsTo

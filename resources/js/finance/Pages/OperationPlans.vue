@@ -51,6 +51,8 @@ const props = defineProps({
     // { id, name }: the expenses a scenario can end, and the pay it can stop.
     expenses: Array,
     pay: Array,
+    // { id, name, cost, is_rented }: what can be sold or rented out.
+    properties: Array,
 });
 
 const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
@@ -85,6 +87,15 @@ const madeOf = (plan) => [
  */
 // Only worth a row where some plan changes it.
 const changesSaving = computed(() => props.plans.some((plan) => plan.savings_strategy_id));
+
+// What each plan's scenarios sell or rent out, and what that leaves.
+const propertyLines = computed(() => props.plans.flatMap((plan) => plan.properties.map((event, index) => ({
+    key: `${plan.id}-${index}`,
+    plan: plan.name,
+    text: event.kind === 'sell'
+        ? `${event.name} sells in ${event.year} for ${money(event.price)}, less ${money(event.selling_costs)} to sell it and ${money(event.owed)} owed: ${event.left < 0 ? `${money(-event.left)} short` : `${money(event.left)} left`} before tax. ${event.taxed ? `${money(event.taxed)} of it is taxed as gain.` : 'No gain is taxed.'}`
+        : `${event.name} is rented out from ${event.year}: ${money(event.rent)} a month after vacancy, less ${money(event.costs)} of costs and loan payments, ${event.left < 0 ? `loses ${money(-event.left)}` : `leaves ${money(event.left)}`} before tax.`,
+}))));
 
 const buysRentals = computed(() => props.plans.some((plan) => plan.purchases));
 
@@ -260,7 +271,13 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
 
                 <SavingsStrategyList :strategies="savings_strategies" :accounts="accounts" :unlinked-benefits="unlinked_benefits" :max="max_savings_strategies" />
 
-                <ScenarioGrid :scenarios="scenarios" :plans="plans" :kinds="scenario_kinds" :max="max_scenarios" :expenses="expenses" :pay="pay" />
+                <ScenarioGrid :scenarios="scenarios" :plans="plans" :kinds="scenario_kinds" :max="max_scenarios" :expenses="expenses" :pay="pay" :properties="properties" />
+
+                <Card v-if="propertyLines.length" title="Properties sold or rented out" subtitle="By the scenarios switched on, in today's dollars.">
+                    <ul class="flex flex-col gap-1.5 text-sm text-fin-charcoal">
+                        <li v-for="line in propertyLines" :key="line.key"><span class="font-medium text-fin-black">{{ line.plan }}</span>: {{ line.text }}</li>
+                    </ul>
+                </Card>
 
                 <div class="grid gap-5 xl:grid-cols-2">
                     <Card title="Net worth" subtitle="Everything owned less everything owed, year by year.">

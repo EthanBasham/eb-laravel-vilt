@@ -168,6 +168,8 @@ return [
     'real_estate' => [
         'land_percent' => 20,
         'depreciation_years' => 27.5,
+        // The gain on a home lived in for two of the five years before it is sold that is not taxed. Not indexed, by law.
+        'home_sale_exclusion' => ['single' => 250000, 'married_joint' => 500000],
         'passive_loss' => [
             'allowance' => 25000,
             'phase_out_from' => 100000,
@@ -956,6 +958,16 @@ return [
             'label' => 'Buy a car',
             'fields' => ['price', 'down_percent', 'loan_rate', 'loan_months', 'value_growth_rate', 'upfront_cost', 'monthly_cost', 'replaces_flow_id'],
             'defaults' => ['down_percent' => 20, 'loan_rate' => 7, 'loan_months' => 60, 'value_growth_rate' => -12],
+        ],
+        'sell' => [
+            'label' => 'Sell a property',
+            'fields' => ['holding_id', 'selling_percent', 'cost_basis', 'is_own_home', 'upfront_cost', 'monthly_cost', 'replaces_flow_id'],
+            'defaults' => ['selling_percent' => 6],
+        ],
+        'rent_out' => [
+            'label' => 'Rent out a home you own',
+            'fields' => ['holding_id', 'monthly_rent', 'vacancy_percent', 'cost_basis', 'upfront_cost', 'monthly_cost'],
+            'defaults' => ['vacancy_percent' => 5],
         ],
         'child' => ['label' => 'Have a child', 'fields' => ['upfront_cost', 'monthly_cost', 'months'], 'defaults' => ['months' => 216]],
         'job' => [
