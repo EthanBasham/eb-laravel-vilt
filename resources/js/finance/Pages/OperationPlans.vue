@@ -1,5 +1,5 @@
 <script setup>
-import { Link, router } from '@inertiajs/vue3';
+import { Deferred, Link, router } from '@inertiajs/vue3';
 import { IconCopy, IconPencil, IconPlus, IconTrash } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import Card from '../Components/Card.vue';
@@ -53,6 +53,8 @@ const props = defineProps({
     pay: Array,
     // { id, name, cost, is_rented }: what can be sold or rented out.
     properties: Array,
+    // By plan id, { age, status, lacks_premium }. Deferred: undefined until it arrives.
+    earliest_retirements: Object,
 });
 
 const { form, build, edit, selectedId, selected, lines } = useStrategyBoard(() => props.plans);
@@ -179,6 +181,27 @@ const lasts = ({ short_at_age: short, recovers }) => {
     return recovers ? `Short at ${short}, then recovers` : `Runs out at ${short}`;
 };
 
+// The youngest age each plan could retire at, and the line under it.
+const earliest = (plan) => {
+    const found = props.earliest_retirements?.[plan.id];
+
+    if (!found) return { text: '—' };
+    if (found.status === 'retired') return { text: '—', note: 'Retired already' };
+    if (found.status === 'never') return { text: 'None', note: 'Runs out at any age' };
+    if (found.status === 'share') return { text: '—', note: 'Spends a share of what is left, so it never runs out' };
+
+    const gap = plan.assumptions.retirement_age - found.age;
+    const years = `${Math.abs(gap)} ${Math.abs(gap) === 1 ? 'year' : 'years'}`;
+    const against = gap === 0 ? 'As planned' : `${years} ${gap > 0 ? 'before' : 'after'} the plan`;
+
+    return { text: found.status === 'now' ? `${found.age}, now` : found.age, note: found.lacks_premium ? `${against}, with no health insurance counted` : against };
+};
+
+const passive = ({ passive_age: from, passive_year: year, passive_holds: holds, passive_share: share }) => ({
+    text: from ? `At ${from} (${year})` : 'Never',
+    note: from ? (holds ? '' : 'Not every year after') : share === null ? '' : `${share}% of the first retired year`,
+});
+
 const costsMore = computed(() => selected.value?.rows.some((row) => row.scenarios));
 
 const converts = computed(() => selected.value?.rows.some((row) => row.conversion > 0));
@@ -196,7 +219,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
             </p>
 
             <p v-if="flat_expenses.count && plans.length" class="rounded-xl border border-fin-gold-300 bg-fin-gold-100 px-4 py-3 text-sm text-fin-charcoal">
-                As entered, {{ flat_expenses.count === 1 ? 'one expense never rises' : `${flat_expenses.count} expenses never rise` }} ({{ money(flat_expenses.yearly) }} a year), so {{ flat_expenses.count === 1 ? 'it shrinks' : 'they shrink' }} against prices and plans look better than they should.
+                As entered, {{ flat_expenses.count === 1 ? 'one expense never rises' : `${flat_expenses.count} expenses never rise` }} ({{ money(flat_expenses.yearly) }} a year), so {{ flat_expenses.count === 1 ? 'it shrinks' : 'they shrink' }} against prices and plans look better than they should, the earliest age to retire above all.
                 Set {{ flat_expenses.count === 1 ? 'it' : 'any that will rise' }} to follow inflation on <Link href="/finance/cashflow" class="underline">Income &amp; expenses</Link>.
             </p>
 
@@ -237,6 +260,25 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                     <td v-for="plan in plans" :key="plan.id" class="whitespace-nowrap px-3 py-2.5 text-right font-semibold" :class="plan.summary.short_at_age ? 'text-fin-red-600' : 'text-fin-green-600'">
                                         {{ lasts(plan.summary) }}
                                         <span v-if="plan.without && lasts(plan.without) !== lasts(plan.summary)" class="block text-xs font-normal text-fin-grey-500">{{ lasts(plan.without) }} without scenarios</span>
+                                    </td>
+                                </tr>
+                                <tr class="border-b border-fin-grey-100">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal" title="Retire a year sooner and the money runs out">Earliest you could retire</th>
+                                    <td v-for="plan in plans" :key="plan.id" class="px-3 py-2.5 text-right text-fin-black">
+                                        <Deferred data="earliest_retirements">
+                                            <template #fallback>
+                                                <span class="ml-auto block h-5 w-12 animate-pulse rounded bg-fin-cream-200"><span class="sr-only">Working it out</span></span>
+                                            </template>
+                                            {{ earliest(plan).text }}
+                                            <span v-if="earliest(plan).note" class="block text-xs text-fin-grey-500">{{ earliest(plan).note }}</span>
+                                        </Deferred>
+                                    </td>
+                                </tr>
+                                <tr class="border-b border-fin-grey-100">
+                                    <th scope="row" class="sticky left-0 whitespace-nowrap bg-fin-white px-5 py-2.5 text-left font-medium text-fin-charcoal" title="Rent after costs and loans, with interest and dividends from taxable savings, before tax">Passive income covers living</th>
+                                    <td v-for="plan in plans" :key="plan.id" class="px-3 py-2.5 text-right text-fin-black">
+                                        {{ passive(plan.summary).text }}
+                                        <span v-if="passive(plan.summary).note" class="block text-xs text-fin-grey-500">{{ passive(plan.summary).note }}</span>
                                     </td>
                                 </tr>
                                 <tr v-for="figure in figures" :key="figure.key" class="border-b border-fin-grey-100 last:border-b-0" :class="{ 'bg-fin-cream-50/60': figure.strong }">
@@ -310,6 +352,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                         <th v-if="selected.summary.health" class="px-3 py-2.5 text-right font-medium" title="Health insurance until Medicare">Health</th>
                                         <th v-if="selected.savings_strategy_id" class="px-3 py-2.5 text-right font-medium" title="Into your accounts, by you and your employer. Anything else left over goes to taxable savings.">Paid in</th>
                                         <th v-if="selected.summary.bought" class="px-3 py-2.5 text-right font-medium" title="What the rentals bought leave after costs and loan payments, before tax">Rentals</th>
+                                        <th class="px-3 py-2.5 text-right font-medium" title="Rent after costs and loans, with interest and dividends from taxable savings, before tax, and the share of living costs it covers">Passive</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Accounts</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Cash</th>
                                         <th class="px-3 py-2.5 text-right font-medium">Property</th>
@@ -338,6 +381,10 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
                                             {{ row.doors ? moneySigned(row.rent_left) : '—' }}
                                             <span v-if="row.spent_on_rentals" class="block text-[11px] text-fin-grey-500">{{ money(row.spent_on_rentals) }} to buy</span>
                                         </td>
+                                        <td class="px-3 py-2 text-right text-fin-charcoal">
+                                            {{ money(row.passive) }}
+                                            <span v-if="row.living > 0 && row.passive > 0" class="block text-[11px] text-fin-grey-500">{{ Math.round((100 * row.passive) / row.living) }}% of living</span>
+                                        </td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.money - row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.cash) }}</td>
                                         <td class="px-3 py-2 text-right text-fin-charcoal">{{ money(row.property) }}</td>
@@ -352,6 +399,7 @@ const converts = computed(() => selected.value?.rows.some((row) => row.conversio
 
                 <p class="text-xs leading-relaxed text-fin-grey-500">
                     Edit a strategy or an outlook and every plan using it follows. Checking and cash are held back as a reserve that keeps up with prices, and spent only once every account is empty.
+                    Passive income is rent after costs and loan payments, and the interest and dividends your taxable savings pay out, before tax. Growth, Social Security and retirement accounts are not in it. Rent on a property you own is less the vacancy its flotilla records, from next year.
                     Your home, other property and debts count in net worth, but nothing is ever sold to live on. What heirs keep is after their income tax on any traditional money.
                     <template v-if="hasScenarios">What a scenario costs is not in a plan's yearly spending.</template>
                     <template v-if="hasHealth">Health insurance before 65 is kept out of a plan's yearly spending: it is the full premium you entered, rising with inflation, with no Marketplace subsidy, which a low-income year could bring.</template>

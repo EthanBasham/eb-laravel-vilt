@@ -18,7 +18,10 @@ class OperationPlanController extends Controller
 {
     public function index(Request $request, OperationPlanBoard $board): Response
     {
-        return Inertia::render('OperationPlans', $board->for($request->user()));
+        return Inertia::render('OperationPlans', [
+            ...$board->for($request->user()),
+            'earliest_retirements' => Inertia::defer(fn (): array => $board->earliestRetirements($request->user())),
+        ]);
     }
 
     public function store(SaveOperationPlanRequest $request): RedirectResponse
