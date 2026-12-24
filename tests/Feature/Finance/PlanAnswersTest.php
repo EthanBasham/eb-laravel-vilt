@@ -371,3 +371,54 @@ it('gives the page the markets on a request of their own', function () {
         ->missing('markets')
         ->loadDeferredProps('markets', fn ($reload) => $reload->has("markets.{$plan->id}.success_rate")->missing('earliest_retirements')));
 });
+
+it('finds the youngest age that lasts in enough markets', function () {
+    $user = answerSeeker(['ss_monthly_benefit' => 500]);
+    Holding::query()->onlyOwnedBy($user)->update(['balance' => 150000, 'annual_rate' => 4]);
+    marketsSwinging($user, 14);
+    config(['finance.operation_plans.markets' => 20]);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $board = app(OperationPlanBoard::class);
+
+    ['age' => $age, 'status' => $status, 'success_rate' => $rate, 'sooner' => $sooner] = $board->earliestLastingIn($user, $plan, 90);
+
+    // Against whole plans, each projected afresh at its age.
+    $rateAt = function (int $age) use ($user, $plan): float {
+        $plan->update(['retirement_age' => $age]);
+
+        return app(OperationPlanBoard::class)->acrossMarkets($user)[$plan->id]['success_rate'];
+    };
+
+    expect($status)->toBe('found')
+        ->and($rate)->toBeGreaterThanOrEqual(90)->toEqual($rateAt($age))
+        ->and($sooner)->toBeLessThan(90)->toEqual($rateAt($age - 1))
+        ->and($age)->toBeGreaterThan($board->earliestRetirements($user)[$plan->id]['age']);
+});
+
+it('says why no age lasts in enough markets', function (array $profile, float $living, array $rule, array $expected) {
+    $user = answerSeeker($profile);
+    marketsSwinging($user, 10);
+    Flow::query()->onlyOwnedBy($user)->where('name', 'Living')->update(['amount' => $living]);
+    $strategy = $rule === [] ? null : WithdrawalStrategy::factory()->create(['user_id' => $user->id, ...$rule]);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id, 'withdrawal_strategy_id' => $strategy?->id]);
+
+    expect(app(OperationPlanBoard::class)->earliestLastingIn($user, $plan, 85))->toMatchArray($expected);
+})->with([
+    'spends more than it is paid' => [[], 5000, [], ['status' => 'never', 'age' => null, 'best' => 0.0]],
+    'spends nothing' => [[], 0, [], ['status' => 'now', 'age' => 40, 'success_rate' => 100.0, 'sooner' => null]],
+    'retired already' => [['retirement_age' => 40], 2000, [], ['status' => 'retired', 'age' => null]],
+    'spends a share of what is left' => [[], 2000, ['spending_rule' => 'percent', 'spending_percent' => 4], ['status' => 'share', 'age' => null]],
+]);
+
+it('answers the page about a share of markets, and only for a plan of one\'s own', function () {
+    $user = answerSeeker();
+    marketsSwinging($user, 0);
+    $plan = OperationPlan::factory()->create(['user_id' => $user->id]);
+    $url = route('finance.plans.safe-age', $plan);
+
+    $this->actingAs($user)->postJson($url, ['percent' => 85])->assertOk()->assertJson(['age' => 61, 'success_rate' => 100, 'sooner' => 0]);
+    $this->postJson($url, ['percent' => 49])->assertJsonValidationErrors('percent');
+    $this->postJson($url, ['percent' => 100])->assertJsonValidationErrors('percent');
+
+    $this->actingAs(User::factory()->create())->postJson($url, ['percent' => 85])->assertNotFound();
+});

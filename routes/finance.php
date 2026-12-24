@@ -197,6 +197,7 @@ Route::post('/plans', [OperationPlanController::class, 'store'])->name('plans.st
 Route::patch('/plans/{plan}', [OperationPlanController::class, 'update'])->name('plans.update');
 Route::post('/plans/{plan}/duplicate', [OperationPlanController::class, 'duplicate'])->name('plans.duplicate');
 Route::post('/plans/{plan}/target', [OperationPlanController::class, 'target'])->name('plans.target');
+Route::post('/plans/{plan}/safe-age', [OperationPlanController::class, 'safeAge'])->name('plans.safe-age');
 Route::delete('/plans/{plan}', [OperationPlanController::class, 'destroy'])->name('plans.destroy');
 // Scenarios, listed on the plans' page and switched on for a plan each.
 Route::put('/plans/{plan}/scenarios/{scenario}', [ScenarioController::class, 'attach'])->name('plans.scenarios.attach');

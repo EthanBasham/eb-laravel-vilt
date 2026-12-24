@@ -200,9 +200,7 @@ class OperationPlanBoard
         $flows = $this->fleet->flows($user);
         $realEstate = RealEstatePlan::for($user);
         $settings = MonteCarloRun::for($user);
-        // Working for good, and retired already: any age is the first until
-        // it comes and the second from then on. By outlook and claim, which
-        // plans share.
+        // By outlook and claim, which plans share.
         $projections = [];
 
         return $this->plans($user)->mapWithKeys(function (OperationPlan $plan) use ($user, $flows, $realEstate, $settings, &$projections): array {
@@ -217,18 +215,8 @@ class OperationPlanBoard
                 return $none('share');
             }
 
-            $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"] ??= array_map(function (int $age) use ($user, $plan, $flows): Collection {
-                $profile = $this->world($user, $plan, $age)['profile'];
-
-                return $this->project($plan, $flows, $this->fleet->holdings($user, $profile), $profile);
-            }, ['working' => $ages['last'] + 1, 'retired' => $ages['now']]);
-            ['working' => $working, 'retired' => $retired] = $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"];
-
-            $retiringAt = function (int $age) use ($user, $plan, $realEstate, $working, $retired): array {
-                $world = $this->world($user, $plan, $age);
-
-                return [$world, $this->runner($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), self::retiringIn($world['profile']->retirement_year, $working, $retired), withScenarios: true)];
-            };
+            $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"] ??= $this->eitherSideOfRetiring($user, $plan, $flows, $ages);
+            $retiringAt = $this->retiringAt($user, $plan, $realEstate, $projections["{$plan->outlook_id}-{$plan->social_security_strategy_id}"]);
             $lasts = fn (int $age): bool => $retiringAt($age)[1]['plan']()['summary']['short_at_age'] === null;
             $found = function (int $age) use ($plan, $ages, $settings, $retiringAt): array {
                 [$world, $run] = $retiringAt($age);
@@ -252,6 +240,93 @@ class OperationPlanBoard
 
             return $found(self::least($ages['now'], $ages['last'], $lasts));
         })->all();
+    }
+
+    /**
+     * The youngest age a plan could retire at and still have its money last in
+     * so many markets out of a hundred, not only a steady one. Found by
+     * halving, each age tried being a few hundred runs of the plan: for a
+     * person to ask for, a plan at a time.
+     *
+     * `status` is as in earliestRetirements(), and `sooner` the share of
+     * markets it lasts in retired a year before, or null if that is past.
+     *
+     * @return array{percent: int, status: string, age: int|null, success_rate: float|null, sooner: float|null, best: float|null, bridge: array<string, mixed>|null, lacks_premium: bool} `best` is the share it reaches working to the end, where even that is not enough.
+     */
+    public function earliestLastingIn(User $user, OperationPlan $plan, int $percent): array
+    {
+        $plan = $this->plans($user)->findOrFail($plan->id);
+        $ages = $this->world($user, $plan, $plan->retirement_age)['ages'];
+        $result = ['percent' => $percent, 'status' => 'found', 'age' => null, 'success_rate' => null, 'sooner' => null, 'best' => null, 'bridge' => null, 'lacks_premium' => false];
+
+        if ($ages['retirement'] <= $ages['now']) {
+            return [...$result, 'status' => 'retired'];
+        }
+
+        if ($plan->withdrawalStrategy?->spending_rule === 'percent') {
+            return [...$result, 'status' => 'share'];
+        }
+
+        $settings = MonteCarloRun::for($user);
+        $retiringAt = $this->retiringAt($user, $plan, RealEstatePlan::for($user), $this->eitherSideOfRetiring($user, $plan, $this->fleet->flows($user), $ages));
+        $rates = [];
+        $rateAt = function (int $age) use ($retiringAt, $settings, &$rates): float {
+            [$world, $run] = $retiringAt($age);
+
+            return $rates[$age] ??= $this->markets->odds($run, $world, $settings, $this->engine->inflationRate($world))['success_rate'];
+        };
+
+        if ($rateAt($ages['now']) >= $percent) {
+            $age = $ages['now'];
+        } elseif ($rateAt($ages['last']) < $percent) {
+            return [...$result, 'status' => 'never', 'best' => $rates[$ages['last']]];
+        } else {
+            $age = self::least($ages['now'], $ages['last'], fn (int $age): bool => $rateAt($age) >= $percent);
+        }
+
+        return [
+            ...$result,
+            'status' => $age === $ages['now'] ? 'now' : 'found',
+            'age' => $age,
+            'success_rate' => $rates[$age],
+            'sooner' => $rates[$age - 1] ?? null,
+            'bridge' => $retiringAt($age)[1]['plan']()['summary']['bridge'],
+            'lacks_premium' => $plan->health_premium === null && $age < RetirementEngine::MEDICARE_AGE,
+        ];
+    }
+
+    /**
+     * A plan's projection working for good, and retired already: any age is
+     * the first until it comes and the second from then on.
+     *
+     * @param  Collection<int, Flow>  $flows
+     * @param  array<string, mixed>  $ages
+     * @return array{working: Collection<int, array<string, mixed>>, retired: Collection<int, array<string, mixed>>}
+     */
+    private function eitherSideOfRetiring(User $user, OperationPlan $plan, Collection $flows, array $ages): array
+    {
+        return array_map(function (int $age) use ($user, $plan, $flows): Collection {
+            $profile = $this->world($user, $plan, $age)['profile'];
+
+            return $this->project($plan, $flows, $this->fleet->holdings($user, $profile), $profile);
+        }, ['working' => $ages['last'] + 1, 'retired' => $ages['now']]);
+    }
+
+    /**
+     * Gives a plan's world and runner() retired at an age, without
+     * projecting it afresh.
+     *
+     * @param  array{working: Collection<int, array<string, mixed>>, retired: Collection<int, array<string, mixed>>}  $projections  From eitherSideOfRetiring().
+     * @return Closure(int): array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    private function retiringAt(User $user, OperationPlan $plan, RealEstatePlan $realEstate, array $projections): Closure
+    {
+        return function (int $age) use ($user, $plan, $realEstate, $projections): array {
+            $world = $this->world($user, $plan, $age);
+            $rows = self::retiringIn($world['profile']->retirement_year, $projections['working'], $projections['retired']);
+
+            return [$world, $this->runner($plan, $realEstate, $world, $this->fleet->holdings($user, $world['profile']), $rows, withScenarios: true)];
+        };
     }
 
     /**
