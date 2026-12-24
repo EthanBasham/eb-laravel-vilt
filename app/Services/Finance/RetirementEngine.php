@@ -539,6 +539,17 @@ class RetirementEngine
 
             ['income' => $cashIncome, 'expenses' => $expenses, 'taxed' => $taxed] = $years[$year] ?? ['income' => 0.0, 'expenses' => 0.0, 'taxed' => []];
 
+            // A property bought as the year opens is paid for by selling
+            // taxable savings, whose gain is taxed this year. The caller
+            // has seen that they cover it (PlanPurchases).
+            $purchase = min($taxable, $years[$year]['purchase'] ?? 0.0);
+
+            if ($purchase > 0) {
+                $taxed['capital_gains'] = ($taxed['capital_gains'] ?? 0.0) + max(0.0, $purchase * (1 - $basis / $taxable));
+                $basis *= 1 - $purchase / $taxable;
+                $taxable -= $purchase;
+            }
+
             // What is paid in: a savings strategy's, if the caller has one.
             // Less of it in a year some of the pay it comes from is lost.
             $contributionShare = $years[$year]['contribution_share'] ?? 1.0;

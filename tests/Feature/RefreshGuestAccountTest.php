@@ -20,6 +20,7 @@ use App\Models\Finance\Position;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
 use App\Models\Finance\SocialSecurityEarning;
+use App\Models\Finance\RealEstateStrategy;
 use App\Models\Finance\SavingsStrategy;
 use App\Models\Finance\Scenario;
 use App\Models\Finance\SocialSecurityStrategy;
@@ -83,7 +84,7 @@ function ownerFleet(User $owner): array
     RealEstatePlan::factory()->create(['user_id' => $owner->id, 'outlook_id' => $outlook->id]);
     $claim = SocialSecurityStrategy::factory()->create(['user_id' => $owner->id, 'name' => 'Wait for BRI']);
     $withdrawal = WithdrawalStrategy::factory()->create(['user_id' => $owner->id, 'social_security_strategy_id' => $claim->id]);
-    OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'health_premium' => 700, 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id, 'savings_strategy_id' => SavingsStrategy::factory()->paying($inside, 300, 200)->create(['user_id' => $owner->id, 'name' => 'Lakehouse fund'])->id])
+    OperationPlan::factory()->create(['user_id' => $owner->id, 'name' => 'Leave BRI', 'real_estate_strategy_id' => RealEstateStrategy::factory()->create(['user_id' => $owner->id])->id, 'purchase_cushion' => 5000, 'health_premium' => 700, 'outlook_id' => $outlook->id, 'social_security_strategy_id' => $claim->id, 'withdrawal_strategy_id' => $withdrawal->id, 'conversion_strategy_id' => $strategy->id, 'savings_strategy_id' => SavingsStrategy::factory()->paying($inside, 300, 200)->create(['user_id' => $owner->id, 'name' => 'Lakehouse fund'])->id])
         ->scenarios()->attach(Scenario::factory()->home(400000)->create(['user_id' => $owner->id, 'name' => 'Move by the lake', 'upfront_cost' => 1000, 'monthly_cost' => 100, 'interim_monthly_income' => 100, 'windfall_amount' => 1000, 'replaces_flow_id' => Flow::query()->onlyOwnedBy($owner)->where('direction', 'expense')->firstOrFail()->id]));
 
     LoanRecord::factory()->of($mortgage)->create(['payoff_amount' => 180000, 'amount' => 200000, 'cash_out' => 20000, 'account_id' => $inside->id, 'notes' => 'Elm St cash-out']);
@@ -216,6 +217,8 @@ it('points every copied reference at the guest\'s copy and leaves the owner\'s f
         ->and($scenario = OperationPlan::query()->onlyOwnedBy($guest)->sole()->scenarios->sole())->name->toBe('Scenario 1')
         ->and($scenario->user_id)->toBe($guest->id)
         ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->health_premium)->toEqual(round(700 * config('guest.finance.scale'), 2))
+        ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->realEstateStrategy->user_id)->toBe($guest->id)
+        ->and(OperationPlan::query()->onlyOwnedBy($guest)->sole()->purchase_cushion)->toEqual(round(5000 * config('guest.finance.scale'), 2))
         ->and($savings = OperationPlan::query()->onlyOwnedBy($guest)->sole()->savingsStrategy)->name->toBe('Savings strategy 1')
         ->and([$savings->user_id, $savings->steps->sole()->holding->user_id])->toBe([$guest->id, $guest->id])
         ->and($savings->steps->sole()->only(['monthly_amount', 'employer_amount']))->toEqual(['monthly_amount' => round(300 * config('guest.finance.scale'), 2), 'employer_amount' => round(200 * config('guest.finance.scale'), 2)])

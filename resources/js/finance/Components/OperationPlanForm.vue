@@ -20,6 +20,7 @@ const props = defineProps({
     withdrawalStrategies: { type: Array, required: true },
     conversionStrategies: { type: Array, required: true },
     savingsStrategies: { type: Array, required: true },
+    realEstateStrategies: { type: Array, required: true },
     hasTraditional: { type: Boolean, required: true },
 });
 
@@ -36,6 +37,8 @@ const blank = {
     withdrawal_strategy_id: null,
     conversion_strategy_id: null,
     savings_strategy_id: null,
+    real_estate_strategy_id: null,
+    purchase_cushion: null,
 };
 
 const form = useForm({ ...blank });
@@ -57,6 +60,16 @@ const showsConversions = computed(() => props.hasTraditional || Boolean(props.pl
 
 // Medicare begins at 65. A premium set for an earlier age is kept, unused.
 const isBeforeMedicare = computed(() => (Number(form.retirement_age) || props.profile.retirement_age) < 65 && props.profile.age < 65);
+
+const rentalsHint = computed(() => {
+    if (!props.realEstateStrategies.length) return 'Build strategies in the Real Estate Strategizer to use one here.';
+
+    const strategy = props.realEstateStrategies.find((candidate) => candidate.id === form.real_estate_strategy_id);
+
+    if (!strategy) return "With the plan's own taxable savings, until you retire.";
+
+    return `${strategy.description}.${strategy.is_partial ? ' A plan only runs its purchases: borrowing against equity and exchanges are left out.' : ''}`;
+});
 
 const claimingHint = computed(() => {
     if (!props.socialSecurityStrategies.length) return 'Build claiming strategies on the Social Security tab to use one here.';
@@ -100,6 +113,15 @@ const save = () => {
                         <option :value="null">As entered</option>
                         <option v-for="strategy in savingsStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
                     </select>
+                </Field>
+                <Field label="Buy rentals" :hint="rentalsHint" :error="form.errors.real_estate_strategy_id">
+                    <select v-model="form.real_estate_strategy_id">
+                        <option :value="null">None</option>
+                        <option v-for="strategy in realEstateStrategies" :key="strategy.id" :value="strategy.id">{{ strategy.name }}</option>
+                    </select>
+                </Field>
+                <Field v-if="form.real_estate_strategy_id" label="Savings a purchase must leave" prefix="$" hint="In today's dollars, in your taxable accounts, on top of the strategizer's reserve months. Blank is none." :error="form.errors.purchase_cushion">
+                    <input v-model.number="form.purchase_cushion" type="number" min="0" max="999999999" step="any">
                 </Field>
                 <Field label="Claim Social Security" :hint="claimingHint" :error="form.errors.social_security_strategy_id">
                     <select v-model="form.social_security_strategy_id">

@@ -6712,3 +6712,17 @@ or another cost. The user said to carry on, so these are my calls, open to chang
   couple, a family's for an HSA. Not checked: the Roth IRA income limit. No deduction is given for a traditional IRA.
 - The page names employer money on a paycheck that names no account, since no projection counts it.
 - Checked: a strategy repeating today's contributions changes nothing, and 2,976 runs of the retirement tabs are identical.
+
+## 2026-12-23 — Finance: a plan buys rentals with its own money (Operation Plans phase 4, step 1)
+
+- `fin_operation_plans.real_estate_strategy_id` and `purchase_cushion`. `PlanPurchases` buys each January before retirement when what the
+  taxable accounts held at the end of the year before covers the cash needed, the strategizer's reserve months (rentals already owned
+  included) and the cushion. Retirement accounts and the cash reserve never pay.
+- **Rentals become projection rows**, so the one engine and `yearly()` do their income, depreciation and loss rules with the rentals
+  already owned. `RealEstatePortfolio::terms()` and `quote()` give the property, loan and price, so a plan's rental matches the
+  strategizer's (tested on value, debt and cash flow).
+- The strategizer's own starting cash and monthly amount are not used; inflation is the plan's, not its outlook's.
+- My calls, open to change: buying stops at retirement, and nothing bought is sold. Left out, and said on the form: borrowing against
+  equity and 1031 exchanges.
+- Found by rerunning the engine once per buying year: six plans, four of them buying, take about 2.3 s.
+- Checked: 2,976 runs of the retirement tabs identical.

@@ -4,6 +4,7 @@ namespace App\Services\Finance;
 
 use Carbon\CarbonImmutable;
 use Closure;
+use App\Models\Finance\RealEstatePlan;
 
 /**
  * One real estate strategy run month by month: a pot of cash set aside for
@@ -54,6 +55,71 @@ class RealEstatePortfolio
         'contributed', 'covered', 'rent', 'operating', 'noi', 'payment', 'interest', 'principal', 'cash_flow', 'appreciation', 'depreciation',
         'cash_interest', 'tax_effect', 'cash_interest_tax', 'borrowed', 'loan_costs', 'exchange_tax', 'tax_deferred',
     ];
+
+    /**
+     * The part of a run's plan that is the user's settings: the property,
+     * the loans on offer and the market.
+     *
+     * @return array<string, mixed>
+     */
+    public static function terms(RealEstatePlan $plan, float $inflation, CarbonImmutable $start, int $months): array
+    {
+        return [
+            'start' => $start,
+            'months' => $months,
+            'reserve_months' => $plan->reserve_months,
+            'selling_percent' => $plan->selling_percent,
+            'lending' => [
+                'refinance_percent' => $plan->refinance_percent,
+                'second_rate' => $plan->second_rate,
+                'second_term_months' => $plan->second_term_years * 12,
+                'minimum_dscr' => $plan->minimum_dscr,
+                'seasoning_months' => (int) config('finance.real_estate_strategizer.seasoning_months'),
+            ],
+            'property' => [
+                'price' => $plan->price,
+                'rent' => $plan->monthly_rent,
+                'property_tax' => $plan->property_tax,
+                'insurance' => $plan->insurance,
+                'hoa' => $plan->monthly_hoa,
+                'maintenance_percent' => $plan->maintenance_percent,
+                'management_percent' => $plan->management_percent,
+                'vacancy' => $plan->vacancy_rate,
+                'closing_percent' => $plan->closing_percent,
+                'mortgage_rate' => $plan->mortgage_rate,
+                'term_months' => $plan->term_years * 12,
+                'land_percent' => (float) config('finance.real_estate.land_percent'),
+                'depreciation_years' => (float) config('finance.real_estate.depreciation_years'),
+            ],
+            'appreciation' => $plan->appreciation ?? (float) config('finance.holding_types.real_estate.rate'),
+            'rent_growth' => $plan->rent_growth ?? $inflation,
+            'inflation' => $inflation,
+            'base_year' => now()->year,
+        ];
+    }
+
+    /**
+     * What one more of the property takes to buy, earning from month `$from`
+     * of the run, for a caller that pays from money of its own
+     * (PlanPurchases). It is priced at the end of the month before, as run()
+     * prices one. `make` builds the rental.
+     *
+     * @param  array<string, mixed>  $plan  terms(), and run()'s `buy`.
+     * @return array{from: int, price: float, cash: float, borrowed: float, carrying: float, payment: float, noi: float, is_lendable: bool, make: Closure(): array{cost_basis: float, unit: RentalUnit, detail: string}}
+     */
+    public function quote(array $plan, int $from): array
+    {
+        $price = $plan['property']['price'] * (1 + Amortization::monthlyGrowth($plan['appreciation'])) ** max(0, $from - 1);
+        $purchase = $this->purchase($plan, $price, $from);
+
+        return [
+            ...$purchase,
+            'from' => $from,
+            'price' => $price,
+            'borrowed' => $price * (1 + $plan['property']['closing_percent'] / 100) - $purchase['cash'],
+            'is_lendable' => $this->isLendable($plan, $purchase),
+        ];
+    }
 
     /**
      * @param  array{

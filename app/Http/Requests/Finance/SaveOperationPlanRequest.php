@@ -7,6 +7,7 @@ use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
+use App\Models\Finance\RealEstateStrategy;
 use App\Models\Finance\SavingsStrategy;
 use App\Models\Finance\SocialSecurityStrategy;
 use App\Models\Finance\WithdrawalStrategy;
@@ -34,6 +35,8 @@ class SaveOperationPlanRequest extends FinanceRequest
             'withdrawal_strategy_id' => ['nullable', 'integer', $this->owned(WithdrawalStrategy::class)],
             'conversion_strategy_id' => ['nullable', 'integer', $this->owned(ConversionStrategy::class)],
             'savings_strategy_id' => ['nullable', 'integer', $this->owned(SavingsStrategy::class)],
+            'real_estate_strategy_id' => ['nullable', 'integer', $this->owned(RealEstateStrategy::class)],
+            'purchase_cushion' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
         ];
     }
 

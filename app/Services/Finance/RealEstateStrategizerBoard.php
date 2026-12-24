@@ -6,6 +6,7 @@ use Illuminate\Support\Collection;
 use App\Models\Finance\Flotilla;
 use App\Models\Finance\Flow;
 use App\Models\Finance\Holding;
+use App\Models\Finance\OperationPlan;
 use App\Models\Finance\Outlook;
 use App\Models\Finance\Profile;
 use App\Models\Finance\RealEstatePlan;
@@ -52,6 +53,7 @@ class RealEstateStrategizerBoard
         ['profile' => $profile, 'plan' => $plan, 'flotillas' => $flotillas, 'included' => $included, 'accounts' => $accounts, 'drawn' => $drawn, 'run' => $run] = $start = $this->start($user);
         $strategies = $this->strategies($user);
         $results = $this->results($start, $strategies);
+        $plans = OperationPlan::namesBy($user, 'real_estate_strategy_id');
 
         return [
             'plan' => $plan->props,
@@ -94,7 +96,7 @@ class RealEstateStrategizerBoard
                 ])->all(),
                 'owned_equity' => round((float) $included->sum(fn (Flotilla $flotilla): float => $flotilla->equity), 2),
             ],
-            'strategies' => $strategies->map(fn (RealEstateStrategy $strategy): array => [...$strategy->props, ...$results[$strategy->id]])->all(),
+            'strategies' => $strategies->map(fn (RealEstateStrategy $strategy): array => [...$strategy->props, 'plans' => $plans[$strategy->id] ?? [], ...$results[$strategy->id]])->all(),
         ];
     }
 
@@ -164,8 +166,6 @@ class RealEstateStrategizerBoard
         $months = $plan->years * 12;
         $lastYear = $start->addMonths($months - 1)->year;
         $inflation = $profile->inflation_rate;
-        $appreciation = $plan->appreciation ?? (float) config('finance.holding_types.real_estate.rate');
-        $rentGrowth = $plan->rent_growth ?? $inflation;
         $openingCash = $plan->starting_cash + (float) $drawn->sum(fn (Holding $holding): float => $holding->value);
 
         // The rest of the household: what the rentals' deductions come off.
@@ -173,42 +173,13 @@ class RealEstateStrategizerBoard
         $household = $this->inputs->household($flows->reject(fn (Flow $flow): bool => in_array($flow->property_key, $keys, true)), $profile, $start->year, $lastYear, outlook: $plan->outlook);
 
         $run = [
-            'start' => $start,
-            'months' => $months,
+            ...RealEstatePortfolio::terms($plan, $inflation, $start, $months),
             'cash' => $openingCash,
             'contributions' => array_map(
                 fn (int $index): float => $plan->monthly_contribution * (1 + $inflation / 100) ** max(0, $start->addMonths($index)->year - now()->year),
                 range(0, $months - 1),
             ),
             'cash_yield' => $plan->cash_yield,
-            'reserve_months' => $plan->reserve_months,
-            'selling_percent' => $plan->selling_percent,
-            'lending' => [
-                'refinance_percent' => $plan->refinance_percent,
-                'second_rate' => $plan->second_rate,
-                'second_term_months' => $plan->second_term_years * 12,
-                'minimum_dscr' => $plan->minimum_dscr,
-                'seasoning_months' => (int) config('finance.real_estate_strategizer.seasoning_months'),
-            ],
-            'property' => [
-                'price' => $plan->price,
-                'rent' => $plan->monthly_rent,
-                'property_tax' => $plan->property_tax,
-                'insurance' => $plan->insurance,
-                'hoa' => $plan->monthly_hoa,
-                'maintenance_percent' => $plan->maintenance_percent,
-                'management_percent' => $plan->management_percent,
-                'vacancy' => $plan->vacancy_rate,
-                'closing_percent' => $plan->closing_percent,
-                'mortgage_rate' => $plan->mortgage_rate,
-                'term_months' => $plan->term_years * 12,
-                'land_percent' => (float) config('finance.real_estate.land_percent'),
-                'depreciation_years' => (float) config('finance.real_estate.depreciation_years'),
-            ],
-            'appreciation' => $appreciation,
-            'rent_growth' => $rentGrowth,
-            'inflation' => $inflation,
-            'base_year' => now()->year,
             'marginal_rates' => $household['marginal_rates'],
             'allowances' => $this->inputs->allowances($profile->rental_losses, $household['incomes']),
             'sale_tax' => $household['sale_tax'],

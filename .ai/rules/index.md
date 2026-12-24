@@ -23,6 +23,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/{Models/Finance/OperationPlan,Services/Finance/OperationPlanBoard,Http/Controllers/Finance/OperationPlanController}.php | .ai/rules/operation-plan-board-http-controllers-finance.md |
 | app/{Models/Finance/{Flow,PaycheckLine},Services/Finance/{PaycheckBoard,TaxBoard},Http/Requests/Finance/SavePaycheckLineRequest}.php | .ai/rules/paycheck-board-tax-board-http-requests-finance.md |
 | app/{Services/Finance/PlaidItemTransfer,Services/Finance/PlaidConnections,Http/Controllers/Finance/PlaidConnectionController,Console/Commands/Finance/{ExportPlaidItems,ImportPlaidItems}}.php | .ai/rules/plaid-connection-controller-console-commands-finance.md |
+| app/{Services/Finance/{PlanPurchases,RealEstatePortfolio,RealEstateStrategizerBoard,OperationPlanBoard,RetirementEngine},Models/Finance/{OperationPlan,RealEstateStrategy,RealEstatePlan}}.php | .ai/rules/plan-purchases-real-estate-portfolio-real-estate-strategizer-board-operation-plan-board-retirement-engine-models-finance.md |
 | app/{Services/Finance/ReconcileBoard,Http/Controllers/Finance/ReconcileController}.php | .ai/rules/reconcile-board-http-controllers-finance.md |
 | app/Http/Requests/Finance/** | .ai/rules/requests-finance.md |
 | app/{Models/Finance/{SavingsStrategy,SavingsStep},Services/Finance/{SavingsSchedule,OperationPlanBoard,RetirementEngine}}.php | .ai/rules/savings-strategy-savings-step-services-finance.md |
