@@ -6799,6 +6799,15 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - Editing or removing a scenario touches the plans it is on, so a followed plan says it has changed.
 - "Work it out" for a plan already retired no longer calls off its own request.
 
+## 2026-12-23 — Local finance data to production again, now that both have banks
+
+- Script: `~/backups/eb-laravel-vilt/copy-owner-finance-to-prod-with-banks.sh`. **Use it in place of the 2026-12-21 one**, which would now blank
+  production's bank matches: deleting the owner's holdings and flows sets those columns to null.
+- Bank connections are never copied, each side's tokens being encrypted with its own `APP_KEY`. Account matches and transaction reviews are
+  laid over production's rows by Plaid's own ids. Transactions only production has are kept.
+- `--dry-run` compares; `--rehearse` runs the whole load on production and rolls it back. It backs up every table it changes first.
+- WoT tables are not copied: production's are the newer ones.
+
 ## 2026-12-24 — Finance: credit card fees, credits, offers, and charges against the plan
 
 - A card's fee is an expense that belongs to the card and is charged to it (no table). A statement credit is `fin_card_credits`, and a welcome
