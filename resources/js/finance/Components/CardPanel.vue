@@ -87,8 +87,8 @@ const making = ref(null);
             </span>
         </p>
 
-        <div class="grid items-start gap-5 xl:grid-cols-3">
-            <Card class="min-w-0" :class="hasSuggestions ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" :subtitle="chargedSubtitle" flush>
+        <div class="grid gap-5 xl:grid-cols-3">
+            <Card class="min-w-0 self-start" :class="hasSuggestions ? 'xl:col-span-2' : 'xl:col-span-3'" title="Charged to this card" :subtitle="chargedSubtitle" flush>
                 <p v-if="!card.rows.length && !hasCharges" class="border-t border-fin-grey-100 px-5 py-6 text-sm text-fin-grey-500">
                     Nothing yet. Edit an expense on Income &amp; expenses or Household expenses and choose this card under "Paid from".
                 </p>
@@ -214,49 +214,58 @@ const making = ref(null);
                 </div>
             </Card>
 
-            <Card v-if="hasSuggestions" class="min-w-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush>
-                <p v-if="!card.suggestions.length" class="border-t border-fin-grey-100 px-5 py-4 text-sm text-fin-grey-500">Nothing right now.</p>
-                <ul v-else class="max-h-96 overflow-y-auto">
-                    <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2.5 text-sm">
-                        <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
-                        <span class="min-w-0 flex-1">
-                            <span class="block font-medium text-fin-black">{{ suggestion.name }}</span>
-                            <span v-if="isChargedHere(suggestion)" class="block text-xs text-fin-green-700">
-                                Already charged here: {{ suggestion.evidence.count }} {{ suggestion.evidence.count === 1 ? 'charge' : 'charges' }}, last {{ dayOfMonth(suggestion.evidence.last_on) }}
-                            </span>
-                            <span v-else class="block text-xs text-fin-grey-500">
-                                {{ moneyExact(suggestion.monthly_amount) }}/mo ·
-                                <template v-if="suggestion.card_name">{{ percent(suggestion.percent) }} on {{ suggestion.card_name }}</template>
-                                <template v-else>{{ suggestion.evidence?.paid_from ? `paid from ${suggestion.evidence.paid_from}` : 'no card' }}</template>
-                                → {{ percent(suggestion.best_percent) }}<template v-if="suggestion.best_reward_name"> in {{ suggestion.best_reward_name }}</template>
-                                <template v-if="!suggestion.is_on_card && suggestion.evidence?.here"> · {{ suggestion.evidence.here }} of {{ suggestion.evidence.count }} charges are here</template>
-                            </span>
-                        </span>
-                        <span v-if="!isChargedHere(suggestion)" class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
-                        <button
-                            type="button" class="fin-icon-btn shrink-0" :disabled="charging !== null"
-                            :title="chargeLabel(suggestion)" :aria-label="`${suggestion.name}: ${chargeLabel(suggestion)}`" @click="chargeHere(suggestion)"
-                        >
-                            <component :is="suggestion.is_on_card ? IconSwitchHorizontal : IconPlus" :size="16" />
-                        </button>
-                        <button
-                            v-if="!suggestion.card_name" type="button" class="fin-icon-btn -ml-2 shrink-0"
-                            title="Can't go on a card" :aria-label="`${suggestion.name}: can't go on a card`" @click="exclude(suggestion)"
-                        >
-                            <IconCreditCardOff :size="16" />
-                        </button>
-                    </li>
-                </ul>
-                <details v-if="card.excluded_suggestions.length" class="border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-600">
-                    <summary class="cursor-pointer">{{ card.excluded_suggestions.length }} can't go on a card</summary>
-                    <ul class="mt-1">
-                        <li v-for="suggestion in card.excluded_suggestions" :key="suggestion.flow_id" class="flex items-center justify-between gap-3 py-1">
-                            <span class="min-w-0 text-fin-black">{{ suggestion.name }}</span>
-                            <button type="button" class="shrink-0 font-medium text-fin-green-600 hover:underline" :aria-label="`Bring back ${suggestion.name}`" @click="bringBack(suggestion)">Bring back</button>
-                        </li>
-                    </ul>
-                </details>
-            </Card>
+            <!-- As tall as its own rows, up to the height of the charges beside it or 500px, whichever is more.
+                 The inner column is that limit and the card shrinks within it. max-h-max only stops the column
+                 reserving 500px for a short list, so a browser without it still gets a card that fits its rows. -->
+            <div v-if="hasSuggestions" class="flex min-w-0 flex-col">
+                <div class="flex max-h-max min-h-0 grow basis-[500px] flex-col">
+                    <Card class="min-h-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush fill>
+                        <div class="min-h-0 overflow-y-auto">
+                            <p v-if="!card.suggestions.length" class="border-t border-fin-grey-100 px-5 py-4 text-sm text-fin-grey-500">Nothing right now.</p>
+                            <ul v-else>
+                                <li v-for="suggestion in card.suggestions" :key="suggestion.flow_id" class="flex items-center gap-3 border-t border-fin-grey-100 px-5 py-2.5 text-sm">
+                                    <NeedWantMark :essential="suggestion.is_essential" class="shrink-0" />
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block font-medium text-fin-black">{{ suggestion.name }}</span>
+                                        <span v-if="isChargedHere(suggestion)" class="block text-xs text-fin-green-700">
+                                            Already charged here: {{ suggestion.evidence.count }} {{ suggestion.evidence.count === 1 ? 'charge' : 'charges' }}, last {{ dayOfMonth(suggestion.evidence.last_on) }}
+                                        </span>
+                                        <span v-else class="block text-xs text-fin-grey-500">
+                                            {{ moneyExact(suggestion.monthly_amount) }}/mo ·
+                                            <template v-if="suggestion.card_name">{{ percent(suggestion.percent) }} on {{ suggestion.card_name }}</template>
+                                            <template v-else>{{ suggestion.evidence?.paid_from ? `paid from ${suggestion.evidence.paid_from}` : 'no card' }}</template>
+                                            → {{ percent(suggestion.best_percent) }}<template v-if="suggestion.best_reward_name"> in {{ suggestion.best_reward_name }}</template>
+                                            <template v-if="!suggestion.is_on_card && suggestion.evidence?.here"> · {{ suggestion.evidence.here }} of {{ suggestion.evidence.count }} charges are here</template>
+                                        </span>
+                                    </span>
+                                    <span v-if="!isChargedHere(suggestion)" class="whitespace-nowrap font-medium text-fin-green-600">+{{ money(suggestion.annual_gain) }}/yr</span>
+                                    <button
+                                        type="button" class="fin-icon-btn shrink-0" :disabled="charging !== null"
+                                        :title="chargeLabel(suggestion)" :aria-label="`${suggestion.name}: ${chargeLabel(suggestion)}`" @click="chargeHere(suggestion)"
+                                    >
+                                        <component :is="suggestion.is_on_card ? IconSwitchHorizontal : IconPlus" :size="16" />
+                                    </button>
+                                    <button
+                                        v-if="!suggestion.card_name" type="button" class="fin-icon-btn -ml-2 shrink-0"
+                                        title="Can't go on a card" :aria-label="`${suggestion.name}: can't go on a card`" @click="exclude(suggestion)"
+                                    >
+                                        <IconCreditCardOff :size="16" />
+                                    </button>
+                                </li>
+                            </ul>
+                            <details v-if="card.excluded_suggestions.length" class="border-t border-fin-grey-100 px-5 py-3 text-xs text-fin-grey-600">
+                                <summary class="cursor-pointer">{{ card.excluded_suggestions.length }} can't go on a card</summary>
+                                <ul class="mt-1">
+                                    <li v-for="suggestion in card.excluded_suggestions" :key="suggestion.flow_id" class="flex items-center justify-between gap-3 py-1">
+                                        <span class="min-w-0 text-fin-black">{{ suggestion.name }}</span>
+                                        <button type="button" class="shrink-0 font-medium text-fin-green-600 hover:underline" :aria-label="`Bring back ${suggestion.name}`" @click="bringBack(suggestion)">Bring back</button>
+                                    </li>
+                                </ul>
+                            </details>
+                        </div>
+                    </Card>
+                </div>
+            </div>
         </div>
 
         <Card class="min-w-0" title="Statements" flush>
