@@ -6815,3 +6815,8 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - Credits count only on the card's page: in its net cashback and in whether it is worth keeping. No statement or projection has them.
 - An intro APR changes the interest on the card's own statements. The payoff date and the projections still use the card's own APR.
 - `CardActivity` reads charges by the day they were made, for the open statement. Only a card matched to a bank has it.
+
+## 2026-12-24 — Finance: its own favicon
+
+- `finance.blade.php` declares its icons, as `wot.blade.php` does; the base site still declares none. Files are in `public/images/finance/favicon/`.
+- The SVG is `IconBattleshipBow.vue`'s paths on `--color-fin-green-500`. Both PNGs are drawn from the same paths with `rsvg-convert`.

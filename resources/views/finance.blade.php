@@ -15,6 +15,16 @@
 
         <title inertia>Financial Fleet</title>
 
+        {{--
+            For /finance only, as wot.blade.php's are for /wot: the base site
+            declares none and gets the root /favicon.ico. The ship is
+            Components/IconBattleshipBow.vue on the app's green. The Apple icon
+            has square corners because iOS rounds them itself.
+        --}}
+        <link rel="icon" href="/images/finance/favicon/favicon-32.png" sizes="32x32" type="image/png">
+        <link rel="icon" href="/images/finance/favicon/favicon.svg" type="image/svg+xml">
+        <link rel="apple-touch-icon" href="/images/finance/favicon/apple-touch-icon.png">
+
         @fonts
         @vite(['resources/css/app.css', 'resources/js/finance/app.js'])
         @inertiaHead
