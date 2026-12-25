@@ -1,10 +1,13 @@
 <script setup>
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import {
-    IconArrowsExchange, IconBeach, IconCalendarStats, IconBuildingEstate, IconCalculator, IconLayoutDashboard, IconLeaf,
-    IconLogout, IconReceipt, IconReceiptTax, IconRoute, IconSailboat, IconSettings, IconShip, IconTelescope, IconTrendingUp,
+    IconArrowsExchange, IconBeach, IconCalendarStats, IconBuildingEstate, IconCalculator, IconLayoutDashboard,
+    IconLogout, IconReceipt, IconReceiptTax, IconRoute, IconSettings, IconTelescope, IconTrendingUp,
 } from '@tabler/icons-vue';
 import { computed } from 'vue';
+import IconArmada from './IconArmada.vue';
+import IconBattleshipBow from './IconBattleshipBow.vue';
+import IconPort from './IconPort.vue';
 
 /**
  * The frame every Financial Fleet page sits in: an icon rail down the left,
@@ -31,9 +34,9 @@ const initials = computed(() => (user.value?.name ?? '?').split(/\s+/).map((part
  */
 const groups = [
     [
-        { href: '/finance', label: 'Overview', icon: IconLayoutDashboard, exact: true },
-        { href: '/finance/fleet', label: 'Fleet', icon: IconSailboat },
-        { href: '/finance/armadas', label: 'Armadas', icon: IconShip },
+        { href: '/finance', label: 'Overview', icon: IconPort, exact: true },
+        { href: '/finance/fleet', label: 'Fleet', icon: IconArmada },
+        { href: '/finance/armadas', label: 'Armadas', icon: IconLayoutDashboard },
         { href: '/finance/cashflow', label: 'Income & expenses', icon: IconArrowsExchange },
         { href: '/finance/outlooks', label: 'Outlooks', icon: IconTelescope },
         { href: '/finance/glance', label: 'At a glance', icon: IconCalendarStats },
@@ -62,7 +65,7 @@ const isCurrent = (item) => (item.exact ? path.value === item.href : path.value.
     <div class="fin flex min-h-screen printing:block printing:min-h-0">
         <nav class="fin-rail sticky top-0 flex h-screen printing:hidden w-[68px] shrink-0 flex-col items-center gap-1 bg-fin-charcoal py-4" aria-label="Financial Fleet">
             <Link href="/finance" class="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-fin-green-500 text-fin-white" aria-label="Financial Fleet home">
-                <IconLeaf :size="22" stroke-width="2" />
+                <IconBattleshipBow :size="25" stroke-width="1.9" />
             </Link>
 
             <template v-for="(group, index) in shown" :key="index">
