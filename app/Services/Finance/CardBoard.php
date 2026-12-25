@@ -96,11 +96,11 @@ class CardBoard
     }
 
     /**
-     * Every card's spend and cashback a month, for Income & expenses, with
-     * the expenses that would earn more on another card. Null with no card.
+     * What every card pays back between them, for Income & expenses. Null
+     * with no card.
      *
      * @param  Collection<int, Flow>  $flows  Fleet::flows().
-     * @return array<string, mixed>|null
+     * @return array{monthly_cashback: float, annual_cashback: float}|null
      */
     public function summary(User $user, Collection $flows): ?array
     {
@@ -111,24 +111,11 @@ class CardBoard
         }
 
         $leaves = $this->fleet->flowLeaves($flows);
-        $perCard = $cards->map(fn (Holding $card): array => [
-            'id' => $card->id,
-            'name' => $card->name,
-            'cashback_rate' => $card->cashback_rate,
-            'is_autopaid' => $card->is_autopaid,
-            ...collect($this->rewards->forCard($card, $leaves))->only(['monthly_spend', 'monthly_cashback', 'annual_cashback', 'effective_rate'])->all(),
-        ])->values();
-
-        $spend = (float) $perCard->sum('monthly_spend');
-        $cashback = (float) $perCard->sum('monthly_cashback');
+        $cashback = (float) $cards->sum(fn (Holding $card): float => $this->rewards->forCard($card, $leaves)['monthly_cashback']);
 
         return [
-            'cards' => $perCard->all(),
-            'monthly_spend' => round($spend, 2),
             'monthly_cashback' => round($cashback, 2),
             'annual_cashback' => round($cashback * 12, 2),
-            'effective_rate' => $spend > 0 ? round($cashback / $spend * 100, 2) : null,
-            'suggestions' => array_slice($this->rewards->suggestions($leaves, $cards), 0, 8),
         ];
     }
 

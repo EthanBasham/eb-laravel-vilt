@@ -377,7 +377,6 @@ it('leaves out an expense that can\'t go on a card, on every card, until it is b
     expect($names('suggestions'))->toBe([])->and($names('excluded_suggestions'))->toBe(['Property tax'])
         ->and($before->fresh()->is_not_for_cards)->toBeTrue()
         ->and($tax->fresh()->continueWith([...expensePayload(['name' => 'Property tax', 'amount' => 120]), 'starts_on' => '2026-12-01'], null, null)->is_not_for_cards)->toBeTrue();
-    $this->actingAs($user)->get(route('finance.cashflow'))->assertInertia(fn ($page) => $page->where('card_rewards.suggestions', []));
 
     $this->actingAs($user)->delete(route('finance.card-exclusions.destroy', $tax))->assertRedirect();
     expect($names('suggestions'))->toBe(['Property tax'])->and($names('excluded_suggestions'))->toBe([]);
@@ -800,7 +799,7 @@ it('shows a card\'s rewards, charges and statements on its page, and every card\
             ->where('card.insights.best_purchase_on', '2026-10-25'));
 
     $this->actingAs($user)->get(route('finance.cashflow'))->assertOk()
-        ->assertInertia(fn ($page) => $page->where('card_rewards.annual_cashback', 72)->where('card_rewards.cards.0.name', 'Cashback card'));
+        ->assertInertia(fn ($page) => $page->where('card_rewards', ['monthly_cashback' => 6, 'annual_cashback' => 72]));
 });
 
 it('gives a page that is not a card no card section', function () {

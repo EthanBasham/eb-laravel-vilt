@@ -6826,3 +6826,9 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - `HoldingForm` still adds and edits every type; a credit card's fields are in `CardFields.vue`. Type (when editing), armada and notes fold under More.
 - A card's form no longer asks what it is secured against. A value already saved stays; a loan changed into a card loses it.
 - A new card starts as paid in full when there is an account to pay it from.
+
+## 2026-12-25 — Finance: one summary card on Income & expenses
+
+- `CashflowSummary.vue` replaces the four tiles and the side column, so the tables have the full width. `BarList` has an `inline` layout and a shared `scale`.
+- Card cashback is shown apart from the sum: `Fleet::cashflow()` leaves it out of what is left each month, here and everywhere else.
+- "Could earn more" is only on each card's own page now. A page across every card is still to come; `CardBoard::summary()` no longer works it out.
