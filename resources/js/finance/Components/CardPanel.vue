@@ -1,5 +1,5 @@
 <script setup>
-import { router } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import { IconAlertTriangle, IconCreditCardOff, IconPlus, IconSwitchHorizontal } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 import Card from './Card.vue';
@@ -56,7 +56,7 @@ const dayOfMonth = (date) => asDate(date, { month: 'short', day: 'numeric' });
 const activity = computed(() => props.card.activity);
 const hasCharges = computed(() => Boolean(activity.value && (activity.value.others.length || activity.value.unplanned.length)));
 const chargedSubtitle = computed(() => (activity.value
-    ? `This statement, ${dayOfMonth(activity.value.opens_on)} to ${dayOfMonth(activity.value.closes_on)}, against what you planned.`
+    ? `This statement, ${dayOfMonth(activity.value.opens_on)} to ${dayOfMonth(activity.value.closes_on)}, against what you planned. Expenses with no set day are spread over each month's days.`
     : 'Recurring expenses paid with it, and what each earns back. Charge one here from its own form: Paid from → this card.'));
 
 // How an expense's charges stand against its plan. Within a dollar is on it.
@@ -99,7 +99,7 @@ const making = ref(null);
                                 <th class="px-5 py-2.5 font-medium">Expense</th>
                                 <th class="px-3 py-2.5 text-right font-medium">Per month</th>
                                 <th class="px-3 py-2.5 font-medium">Earns</th>
-                                <th class="px-3 py-2.5 text-right font-medium">Back a month</th>
+                                <th class="px-3 py-2.5 text-right font-medium">Cashback</th>
                                 <th class="px-5 py-2.5 text-right font-medium">A year</th>
                             </tr>
                         </thead>
@@ -108,7 +108,7 @@ const making = ref(null);
                                 <td class="px-5 py-3">
                                     <NeedWantMark :essential="row.flow.is_essential" class="mr-2" />
                                     <button type="button" class="text-left font-medium text-fin-black hover:text-fin-green-600 hover:underline" @click="emit('edit-flow', row.flow)">{{ row.name }}</button>
-                                    <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in {{ row.parent_name }}</template></span>
+                                    <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in <Link href="/finance/cashflow/household" class="text-fin-green-600 hover:underline">{{ row.parent_name }}</Link></template></span>
                                 </td>
                                 <td class="px-3 py-3 text-right text-fin-charcoal">{{ moneyExact(row.monthly_amount) }}</td>
                                 <td class="px-3 py-3">
@@ -136,10 +136,10 @@ const making = ref(null);
                         <thead>
                             <tr class="border-y border-fin-grey-200 bg-fin-cream-50 text-left text-xs text-fin-grey-500">
                                 <th class="px-5 py-2.5 font-medium">Expense</th>
-                                <th class="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Planned</th>
-                                <th class="px-5 py-2.5 text-right font-medium sm:px-3">So far</th>
+                                <th class="hidden px-3 py-2.5 text-right font-medium sm:table-cell">Monthly plan</th>
+                                <th class="px-5 py-2.5 text-right font-medium sm:px-3">This statement</th>
                                 <th class="hidden px-3 py-2.5 font-medium sm:table-cell">Earns</th>
-                                <th class="hidden px-5 py-2.5 text-right font-medium sm:table-cell">Back a month</th>
+                                <th class="hidden px-5 py-2.5 text-right font-medium sm:table-cell">Cashback</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -147,13 +147,13 @@ const making = ref(null);
                                 <td class="px-5 py-3">
                                     <NeedWantMark :essential="row.flow.is_essential" class="mr-2" />
                                     <button type="button" class="text-left font-medium text-fin-black hover:text-fin-green-600 hover:underline" @click="emit('edit-flow', row.flow)">{{ row.name }}</button>
-                                    <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in {{ row.parent_name }}</template></span>
+                                    <span class="block text-xs text-fin-grey-500">{{ row.category_label }}<template v-if="row.parent_name"> · in <Link href="/finance/cashflow/household" class="text-fin-green-600 hover:underline">{{ row.parent_name }}</Link></template></span>
                                     <span class="block text-xs text-fin-green-600 sm:hidden">{{ percent(row.effective_percent) }}, {{ moneyExact(row.monthly_cashback) }} back a month</span>
                                 </td>
-                                <td class="hidden px-3 py-3 text-right text-fin-grey-600 sm:table-cell">{{ activity.expenses[row.id]?.planned ? moneyExact(activity.expenses[row.id].planned) : '—' }}</td>
+                                <td class="hidden px-3 py-3 text-right text-fin-grey-600 sm:table-cell">{{ activity.expenses[row.id]?.monthly ? moneyExact(activity.expenses[row.id].monthly) : '—' }}</td>
                                 <td class="px-5 py-3 text-right sm:px-3">
                                     <span class="font-medium text-fin-black">{{ moneyExact(activity.expenses[row.id]?.spent ?? 0) }}</span>
-                                    <span v-if="activity.expenses[row.id]?.planned" class="block text-xs text-fin-grey-500 sm:hidden">of {{ moneyExact(activity.expenses[row.id].planned) }}</span>
+                                    <span v-if="activity.expenses[row.id]?.planned" class="block text-xs text-fin-grey-500 sm:ml-1 sm:inline">of {{ moneyExact(activity.expenses[row.id].planned) }}</span>
                                     <span class="block text-xs" :class="noteOn(activity.expenses[row.id]).tone">{{ noteOn(activity.expenses[row.id]).text }}</span>
                                 </td>
                                 <td class="hidden px-3 py-3 sm:table-cell">
@@ -168,10 +168,10 @@ const making = ref(null);
                                     <span class="font-medium text-fin-black">{{ other.name }}</span>
                                     <span class="block text-xs text-fin-grey-500">{{ other.kind }}</span>
                                 </td>
-                                <td class="hidden px-3 py-3 text-right text-fin-grey-600 sm:table-cell">{{ other.planned ? moneyExact(other.planned) : '—' }}</td>
+                                <td class="hidden px-3 py-3 text-right text-fin-grey-600 sm:table-cell">{{ other.monthly ? moneyExact(other.monthly) : '—' }}</td>
                                 <td class="px-5 py-3 text-right sm:px-3">
                                     <span class="font-medium text-fin-black">{{ moneyExact(other.spent) }}</span>
-                                    <span v-if="other.planned" class="block text-xs text-fin-grey-500 sm:hidden">of {{ moneyExact(other.planned) }}</span>
+                                    <span v-if="other.planned" class="block text-xs text-fin-grey-500 sm:ml-1 sm:inline">of {{ moneyExact(other.planned) }}</span>
                                     <span class="block text-xs" :class="noteOn(other).tone">{{ noteOn(other).text }}</span>
                                 </td>
                                 <td colspan="2" class="hidden sm:table-cell" />
@@ -201,10 +201,10 @@ const making = ref(null);
                         <tfoot>
                             <tr class="border-t border-fin-grey-200 bg-fin-cream-50">
                                 <td class="px-5 py-3 font-medium text-fin-black">Total</td>
-                                <td class="hidden px-3 py-3 text-right font-semibold text-fin-black sm:table-cell">{{ moneyExact(activity.planned) }}</td>
+                                <td class="hidden px-3 py-3 text-right font-semibold text-fin-black sm:table-cell">{{ moneyExact(activity.monthly) }}</td>
                                 <td class="px-5 py-3 text-right font-semibold text-fin-black sm:px-3">
                                     {{ moneyExact(activity.spent) }}
-                                    <span class="block text-xs font-normal text-fin-grey-500 sm:hidden">of {{ moneyExact(activity.planned) }}</span>
+                                    <span class="block text-xs font-normal text-fin-grey-500 sm:ml-1 sm:inline">of {{ moneyExact(activity.planned) }}</span>
                                 </td>
                                 <td class="hidden px-3 py-3 text-fin-grey-600 sm:table-cell">{{ card.effective_rate === null ? '—' : percent(card.effective_rate) }}</td>
                                 <td class="hidden px-5 py-3 text-right font-semibold text-fin-green-600 sm:table-cell">{{ moneyExact(card.monthly_cashback) }}</td>

@@ -566,10 +566,10 @@ it('sets this statement\'s charges against what was planned on the card', functi
     $activity = cardPageOf($card)['activity'];
 
     expect($activity)->opens_on->toBe('2026-09-25')->closes_on->toBe('2026-10-24')->days_left->toBe(9)
-        ->planned->toEqual(396)->spent->toEqual(547.4)->unplanned_total->toEqual(126.4)
-        ->and($activity['expenses'][$streaming->id])->toEqual(['planned' => 300, 'spent' => 325, 'last_on' => '2026-10-10'])
+        ->monthly->toEqual(308)->planned->toEqual(396)->spent->toEqual(547.4)->unplanned_total->toEqual(126.4)
+        ->and($activity['expenses'][$streaming->id])->toEqual(['monthly' => 300, 'planned' => 300, 'spent' => 325, 'last_on' => '2026-10-10'])
         ->and($activity['others'])->toHaveCount(1)
-        ->and($activity['others'][0])->name->toBe('Annual fee')->kind->toBe('Fee')->spent->toEqual(96)
+        ->and($activity['others'][0])->name->toBe('Annual fee')->kind->toBe('Fee')->monthly->toEqual(8)->planned->toEqual(96)->spent->toEqual(96)
         ->and(collect($activity['unplanned'])->keyBy('merchant')->map(fn (array $row): array => [$row['flow_name'], $row['can_add']])->all())
         ->toBe(['Hardware store' => [null, true], 'The Gym' => ['Gym', false]]);
 
@@ -577,7 +577,7 @@ it('sets this statement\'s charges against what was planned on the card', functi
     $this->actingAs($user)->post(route('finance.transactions.expense', $unknown), ['name' => 'Shelves', 'category' => 'other_expense', 'is_essential' => false])->assertSessionHasNoErrors();
     $activity = cardPageOf($card)['activity'];
     expect(collect($activity['unplanned'])->pluck('merchant')->all())->toBe(['The Gym'])
-        ->and(collect($activity['others'])->firstWhere('name', 'Shelves'))->kind->toBe('One-time')->planned->toEqual(86.4)->spent->toEqual(86.4);
+        ->and(collect($activity['others'])->firstWhere('name', 'Shelves'))->kind->toBe('One-time')->monthly->toBeNull()->planned->toEqual(86.4)->spent->toEqual(86.4);
 });
 
 it('counts each part of a split charge for its own expense, and an expense\'s terms as one', function () {
@@ -593,8 +593,17 @@ it('counts each part of a split charge for its own expense, and an expense\'s te
     $activity = cardPageOf($card)['activity'];
 
     expect($activity['expenses'])->toHaveCount(1)
-        ->and($activity['expenses'][$now->id])->planned->toEqual(110)->spent->toEqual(75)
+        ->and($activity['expenses'][$now->id])->monthly->toEqual(60)->planned->toEqual(110)->spent->toEqual(75)
         ->and($activity['others'])->toBeEmpty()->and($activity['unplanned'])->toBeEmpty();
+});
+
+it('gives an expense with no set day its whole month beside its share of the statement\'s days', function () {
+    ['card' => $card] = rewardsCard();
+    bankAccountFor($card);
+    $gas = chargeTo($card, ['name' => 'Gas', 'amount' => 200, 'schedule' => null]);
+
+    // Six of September's 30 days and 24 of October's 31.
+    expect(cardPageOf($card)['activity']['expenses'][$gas->id])->monthly->toEqual(200)->planned->toEqual(194.84);
 });
 
 it('has no statement so far on a card with no bank account', function () {

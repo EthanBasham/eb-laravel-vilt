@@ -52,7 +52,8 @@ class CardActivity
      * A statement so far, against what was planned to be charged in its
      * days: each listed expense, what else is planned on the card (its fees,
      * one-time expenses), and charges for nothing planned on it. An expense's
-     * terms count as one.
+     * terms count as one. `monthly` is what each is planned to be a month,
+     * beside `planned`, its share of that in the statement's days.
      *
      * @param  Collection<int, Flow>  $leaves  Fleet::flowLeaves().
      * @param  list<int>  $listedIds  The expenses the page lists: CardRewards::forCard()'s rows.
@@ -95,7 +96,7 @@ class CardActivity
         foreach ($onCard as $key => $terms) {
             $planned = $this->statements->plannedBetween($terms, $from, $to, $profile);
             $listed = $terms->first(fn (Flow $term): bool => in_array($term->id, $listedIds, true));
-            $figures = ['planned' => round($planned, 2), 'spent' => round($spent[$key] ?? 0.0, 2), 'last_on' => $lastOn[$key] ?? null];
+            $figures = ['monthly' => $this->monthlyPlanOf($terms), 'planned' => round($planned, 2), 'spent' => round($spent[$key] ?? 0.0, 2), 'last_on' => $lastOn[$key] ?? null];
 
             if ($listed !== null) {
                 $expenses[$listed->id] = $figures;
@@ -111,6 +112,7 @@ class CardActivity
             'opens_on' => $from->toDateString(),
             'closes_on' => $to->toDateString(),
             'days_left' => (int) max(0, today()->diffInDays($to)),
+            'monthly' => round((float) $all->sum('monthly'), 2),
             'planned' => round((float) $all->sum('planned'), 2),
             'spent' => round((float) $all->sum('spent') + (float) collect($unplanned)->sum('amount'), 2),
             'expenses' => (object) $expenses,
@@ -118,6 +120,20 @@ class CardActivity
             'unplanned' => $unplanned,
             'unplanned_total' => round((float) collect($unplanned)->sum('amount'), 2),
         ];
+    }
+
+    /**
+     * What an expense is planned to be a month, by its terms still running:
+     * a yearly one's twelfth. Null for one with no month's plan, being
+     * one-time or over.
+     *
+     * @param  Collection<int, Flow>  $terms
+     */
+    private function monthlyPlanOf(Collection $terms): ?float
+    {
+        $running = $terms->reject(fn (Flow $term): bool => $term->frequency === 'once' || $term->is_past);
+
+        return $running->isEmpty() ? null : round((float) $running->sum->current_monthly_amount, 2);
     }
 
     /**
