@@ -6820,3 +6820,9 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 
 - `finance.blade.php` declares its icons, as `wot.blade.php` does; the base site still declares none. Files are in `public/images/finance/favicon/`.
 - The SVG is `IconBattleshipBow.vue`'s paths on `--color-fin-green-500`. Both PNGs are drawn from the same paths with `rsvg-convert`.
+
+## 2026-12-25 — Finance: the credit card form has its own layout
+
+- `HoldingForm` still adds and edits every type; a credit card's fields are in `CardFields.vue`. Type (when editing), armada and notes fold under More.
+- A card's form no longer asks what it is secured against. A value already saved stays; a loan changed into a card loses it.
+- A new card starts as paid in full when there is an account to pay it from.

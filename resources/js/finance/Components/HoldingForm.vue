@@ -1,7 +1,8 @@
 <script setup>
 import { useForm, usePage } from '@inertiajs/vue3';
-import { IconTrash } from '@tabler/icons-vue';
+import { IconChevronDown, IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
+import CardFields from './CardFields.vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
 import LoanRecordFields from './LoanRecordFields.vue';
@@ -13,7 +14,8 @@ import { moneyExact } from '../lib/format';
  * One form for both sides of the balance sheet. The fields are the same; what
  * changes is what they are called — a "balance" is a value for an asset and
  * a debt for a liability, the rate is growth or APR, the monthly figure a
- * contribution or a payment.
+ * contribution or a payment. A credit card has a layout of its own
+ * (CardFields), with what is seldom changed folded under More.
  */
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -46,7 +48,10 @@ const emit = defineEmits(['close', 'remove']);
 const lists = computed(() => usePage().props.lists);
 const armadas = computed(() => usePage().props.armadas ?? []);
 const types = computed(() => lists.value.holding_types);
+const payingAccounts = computed(() => (usePage().props.accounts ?? []).filter((account) => account.holds_cash));
 const dialog = ref(null);
+// Whether a credit card's More is unfolded.
+const showsMore = ref(false);
 
 const form = useForm({
     type: '',
@@ -129,6 +134,7 @@ watch(() => props.open, (open) => {
     if (!open) return;
 
     form.clearErrors();
+    showsMore.value = false;
 
     if (props.holding) {
         form.type = props.holding.type;
@@ -174,6 +180,8 @@ watch(() => props.open, (open) => {
     form.flotilla_id = props.flotilla?.id ?? null;
     form.annual_rate = types.value[form.type].rate;
     fillRetirementFacts();
+    // A new card is taken to be paid in full, if there is an account to pay it from.
+    form.pays_in_full = payingAccounts.value.length > 0;
 }, { immediate: true });
 
 const isLiability = computed(() => types.value[form.type]?.side === 'liability');
@@ -196,7 +204,6 @@ const builtName = computed(() => {
 const canFollowMarket = computed(() => Boolean(types.value[form.type]?.follows_market));
 const marketReturnRate = computed(() => usePage().props.market_return_rate);
 
-const payingAccounts = computed(() => (usePage().props.accounts ?? []).filter((account) => account.holds_cash));
 const hasEscrow = computed(() => Boolean(types.value[form.type]?.has_escrow));
 const hasLoanRecords = computed(() => Boolean(types.value[form.type]?.has_loan_records));
 const totalPayment = computed(() => (Number(form.monthly_contribution) || 0) + (Number(form.escrow) || 0));
@@ -212,6 +219,23 @@ const hasCreditLimit = computed(() => Boolean(types.value[form.type]?.has_credit
 const hasRewards = computed(() => Boolean(types.value[form.type]?.has_rewards));
 // On autopay the statement is the payment, so none is typed.
 const isAutopay = computed(() => hasRewards.value && form.pays_in_full);
+
+// A card's type is seldom changed once it is one, so it goes under More.
+const foldsType = computed(() => hasRewards.value && props.holding?.type === form.type);
+const typeError = computed(() => form.errors.type || form.errors.parent_id);
+const hasArmadaChoice = computed(() => armadas.value.length > 0 && !form.parent_id && !form.flotilla_id);
+const moreSummary = computed(() => [
+    foldsType.value ? types.value[form.type].label : null,
+    hasArmadaChoice.value ? (armadas.value.find((armada) => armada.id === form.armada_id)?.name ?? 'Unassigned') : null,
+    form.notes ? 'Has notes' : 'No notes',
+].filter(Boolean).join(' · '));
+
+// An error on a folded field unfolds it.
+watch(() => form.errors, (errors) => {
+    if (errors.type || errors.parent_id || errors.armada_id || errors.notes) {
+        showsMore.value = true;
+    }
+});
 
 // Picking a type on a new holding offers that type's usual rate. Left alone
 // when editing, where the rate on screen is one somebody chose.
@@ -231,8 +255,12 @@ const isCompound = computed(() => (props.holding?.children_count ?? 0) > 0);
 const save = () => {
     const options = { preserveScroll: true, onSuccess: () => dialog.value?.close() };
 
+    // A card is secured by nothing and its form doesn't ask, so one changed
+    // from a type that was lets go of it.
+    const becomesCard = hasRewards.value && !foldsType.value;
+
     // An emptied escrow is none, not one left as it was.
-    form.transform((data) => ({ ...data, monthly_contribution: isAutopay.value ? 0 : data.monthly_contribution, contributed: data.contributed === '' ? null : data.contributed, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
+    form.transform((data) => ({ ...data, secured_by_id: becomesCard ? null : data.secured_by_id, monthly_contribution: isAutopay.value ? 0 : data.monthly_contribution, contributed: data.contributed === '' ? null : data.contributed, closed_on: data.closed_on || null, first_payment_on: data.first_payment_on || null, escrow: hasEscrow.value ? data.escrow || 0 : null, escrow_from: escrowChanges.value ? data.escrow_from || null : null }));
 
     if (props.holding) {
         form.patch(`/finance/fleet/${props.holding.id}`, options);
@@ -245,7 +273,7 @@ const save = () => {
 <template>
     <FinDialog ref="dialog" :open="open" :title="holding ? `Edit ${holding.name}` : (parent ? `Add an account inside ${parent.name}` : (flotilla ? `Add to ${flotilla.name}` : 'Add to your fleet'))" @close="emit('close')">
         <form class="flex flex-col gap-4" @submit.prevent="save">
-            <Field label="Type" :error="form.errors.type || form.errors.parent_id">
+            <Field v-if="!foldsType" label="Type" :error="typeError">
                 <select v-model="form.type" @change="onTypeChange">
                     <optgroup v-for="(options, label) in grouped" :key="label" :label="label">
                         <option v-for="[key, type] in options" :key="key" :value="key">{{ type.label }}</option>
@@ -278,10 +306,10 @@ const save = () => {
                 <Field label="Name" :error="form.errors.name">
                     <input
                         v-model="form.name" type="text" :required="!buildsName" maxlength="80"
-                        :placeholder="buildsName ? builtName : 'e.g. Joint brokerage'"
+                        :placeholder="buildsName ? builtName : (hasRewards ? 'e.g. Everyday card' : 'e.g. Joint brokerage')"
                     >
                 </Field>
-                <Field label="Institution" :error="form.errors.institution">
+                <Field :label="hasRewards ? 'Issuer' : 'Institution'" :error="form.errors.institution">
                     <input v-model="form.institution" type="text" maxlength="80">
                 </Field>
             </div>
@@ -290,6 +318,8 @@ const save = () => {
                 This account holds {{ holding.children_count }} {{ holding.children_count === 1 ? 'account' : 'accounts' }}, so its value, growth and
                 contributions are theirs added up. Edit those on each account inside it.
             </p>
+
+            <CardFields v-else-if="hasRewards" :card="form" :errors="form.errors" :accounts="payingAccounts" />
 
             <div v-else class="grid gap-4 sm:grid-cols-3">
                 <Field
@@ -311,11 +341,7 @@ const save = () => {
                         Follows market
                     </label>
                 </div>
-                <Field v-if="isAutopay" label="Monthly payment" hint="Autopay pays each statement in full.">
-                    <input value="Statement balance" type="text" disabled>
-                </Field>
                 <Field
-                    v-else
                     :label="hasEscrow ? 'Principal and interest' : (isLiability ? 'Monthly payment' : 'Monthly contribution')" prefix="$" :error="form.errors.monthly_contribution"
                     :hint="holding?.set_by_payroll ? 'Set by payroll: the paycheck lines paid into it.' : ''"
                 >
@@ -340,7 +366,7 @@ const save = () => {
                 </div>
             </div>
 
-            <div v-if="isLiability" class="grid gap-4 sm:grid-cols-2">
+            <div v-if="isLiability && !hasRewards" class="grid gap-4 sm:grid-cols-2">
                 <Field label="Payment due on day" hint="Of each month. Blank spreads it over the month on the At a glance calendar." :error="form.errors.payment_day">
                     <input v-model.number="form.payment_day" type="number" min="1" max="31" step="1" placeholder="—">
                 </Field>
@@ -359,58 +385,59 @@ const save = () => {
                 Liquid
             </label>
 
-            <div v-if="hasRewards" class="grid gap-4 sm:grid-cols-3">
-                <Field label="Credit limit" prefix="$" :error="form.errors.credit_limit">
-                    <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
-                </Field>
-                <Field label="Base cashback" suffix="%" hint="On everything. Bonus categories are set on its page." :error="form.errors.cashback_rate">
-                    <input v-model.number="form.cashback_rate" type="number" min="0" max="100" step="0.01" placeholder="0">
-                </Field>
-                <Field label="Statement closes on day" hint="Blank is the month's last day." :error="form.errors.statement_day">
-                    <input v-model.number="form.statement_day" type="number" min="1" max="31" step="1" placeholder="—">
-                </Field>
-            </div>
-
-            <div v-if="hasRewards" class="grid gap-4 sm:grid-cols-2">
-                <div>
-                    <label class="flex h-[2.375rem] items-center gap-2 text-sm text-fin-charcoal">
-                        <input v-model="form.pays_in_full" type="checkbox">
-                        Autopay the statement balance
-                    </label>
-                    <span class="block text-xs" :class="form.errors.pays_in_full ? 'text-fin-red-600' : 'text-fin-grey-500'">
-                        {{ form.errors.pays_in_full ?? 'Paid in full on the due date from "Paid from", so no interest is charged.' }}
-                    </span>
-                </div>
-                <Field v-if="payingAccounts.length" label="Cashback paid into" hint="Or credited to the statement." :error="form.errors.rewards_account_id">
-                    <select v-model="form.rewards_account_id">
-                        <option :value="null">A statement credit</option>
-                        <option v-for="account in payingAccounts" :key="account.id" :value="account.id">{{ account.name }}</option>
-                    </select>
-                </Field>
-            </div>
-
-            <Field v-else-if="hasCreditLimit && !isCompound" label="Credit limit" prefix="$" :error="form.errors.credit_limit">
+            <Field v-if="hasCreditLimit && !hasRewards && !isCompound" label="Credit limit" prefix="$" :error="form.errors.credit_limit">
                 <input v-model.number="form.credit_limit" type="number" min="0" step="0.01">
             </Field>
 
-            <Field v-if="isLiability && assets.length && !form.flotilla_id" label="Secured against" hint="The asset this debt is borrowed against, if any." :error="form.errors.secured_by_id">
+            <Field v-if="isLiability && !hasRewards && assets.length && !form.flotilla_id" label="Secured against" hint="The asset this debt is borrowed against, if any." :error="form.errors.secured_by_id">
                 <select v-model="form.secured_by_id">
                     <option :value="null">Nothing</option>
                     <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
                 </select>
             </Field>
 
-            <!-- An account inside another sails with the outer one, and a holding in a flotilla with the flotilla. -->
-            <Field v-if="armadas.length && !form.parent_id && !form.flotilla_id" label="Armada" hint="The part of the fleet it belongs with." :error="form.errors.armada_id">
-                <select v-model="form.armada_id">
-                    <option :value="null">Unassigned</option>
-                    <option v-for="armada in armadas" :key="armada.id" :value="armada.id">{{ armada.name }}</option>
-                </select>
-            </Field>
+            <section v-if="hasRewards" class="flex flex-col gap-3 border-t border-fin-grey-200 pt-4">
+                <button type="button" class="flex w-full items-center gap-2 text-left text-sm" :aria-expanded="showsMore" @click="showsMore = !showsMore">
+                    <span class="font-semibold text-fin-black">More</span>
+                    <span class="min-w-0 flex-1 truncate text-fin-grey-600">{{ showsMore ? '' : moreSummary }}</span>
+                    <IconChevronDown :size="16" class="shrink-0 text-fin-grey-500 transition-transform" :class="{ 'rotate-180': showsMore }" />
+                </button>
 
-            <Field label="Notes" :error="form.errors.notes">
-                <textarea v-model="form.notes" rows="2" maxlength="2000" />
-            </Field>
+                <template v-if="showsMore">
+                    <div v-if="foldsType || hasArmadaChoice" class="grid gap-4" :class="{ 'sm:grid-cols-2': foldsType && hasArmadaChoice }">
+                        <Field v-if="foldsType" label="Type" :error="typeError">
+                            <select v-model="form.type" @change="onTypeChange">
+                                <optgroup v-for="(options, label) in grouped" :key="label" :label="label">
+                                    <option v-for="[key, type] in options" :key="key" :value="key">{{ type.label }}</option>
+                                </optgroup>
+                            </select>
+                        </Field>
+                        <Field v-if="hasArmadaChoice" label="Armada" :error="form.errors.armada_id">
+                            <select v-model="form.armada_id">
+                                <option :value="null">Unassigned</option>
+                                <option v-for="armada in armadas" :key="armada.id" :value="armada.id">{{ armada.name }}</option>
+                            </select>
+                        </Field>
+                    </div>
+                    <Field label="Notes" :error="form.errors.notes">
+                        <textarea v-model="form.notes" rows="2" maxlength="2000" />
+                    </Field>
+                </template>
+            </section>
+
+            <!-- An account inside another sails with the outer one, and a holding in a flotilla with the flotilla. -->
+            <template v-else>
+                <Field v-if="hasArmadaChoice" label="Armada" hint="The part of the fleet it belongs with." :error="form.errors.armada_id">
+                    <select v-model="form.armada_id">
+                        <option :value="null">Unassigned</option>
+                        <option v-for="armada in armadas" :key="armada.id" :value="armada.id">{{ armada.name }}</option>
+                    </select>
+                </Field>
+
+                <Field label="Notes" :error="form.errors.notes">
+                    <textarea v-model="form.notes" rows="2" maxlength="2000" />
+                </Field>
+            </template>
 
             <div class="mt-2 flex justify-end gap-2">
                 <button v-if="holding && removable" type="button" class="fin-btn fin-btn-danger mr-auto" @click="emit('remove')"><IconTrash :size="16" class="hidden sm:block" /> Remove</button>
