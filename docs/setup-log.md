@@ -6832,3 +6832,11 @@ or another cost. The user said to carry on, so these are my calls, open to chang
 - `CashflowSummary.vue` replaces the four tiles and the side column, so the tables have the full width. `BarList` has an `inline` layout and a shared `scale`.
 - Card cashback is shown apart from the sum: `Fleet::cashflow()` leaves it out of what is left each month, here and everywhere else.
 - "Could earn more" is only on each card's own page now. A page across every card is still to come; `CardBoard::summary()` no longer works it out.
+
+## 2026-12-25 — Finance: Card rewards, the best card for each expense
+
+- New page at `/finance/cashflow/card-rewards`, linked from the cashback on Income & expenses: what to move to a better card, what to put on one,
+  what is already placed best, and what can't go on a card.
+- "Best" now counts caps, here and on a card's own page: a bonus past its cap is worth what is left of it. Each expense is judged on its own, so
+  the total gain is "up to".
+- Fees some payees charge for paying by card are not known; mark those as unable to go on a card.

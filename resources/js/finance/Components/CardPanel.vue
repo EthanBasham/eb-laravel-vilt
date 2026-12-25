@@ -219,7 +219,7 @@ const making = ref(null);
                  reserving 500px for a short list, so a browser without it still gets a card that fits its rows. -->
             <div v-if="hasSuggestions" class="flex min-w-0 flex-col">
                 <div class="flex max-h-max min-h-0 grow basis-[500px] flex-col">
-                    <Card class="min-h-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now. Before any cap." flush fill>
+                    <Card class="min-h-0" title="Could earn more here" subtitle="Expenses whose category this card pays more on than they earn now, caps counted." flush fill>
                         <div class="min-h-0 overflow-y-auto">
                             <p v-if="!card.suggestions.length" class="border-t border-fin-grey-100 px-5 py-4 text-sm text-fin-grey-500">Nothing right now.</p>
                             <ul v-else>

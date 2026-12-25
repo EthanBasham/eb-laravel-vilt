@@ -122,6 +122,8 @@ Route::delete('/armadas/{armada}', [ArmadaController::class, 'destroy'])->name('
 
 // Income and expenses.
 Route::get('/cashflow', [FlowController::class, 'index'])->name('cashflow');
+// Which card each expense earns the most on.
+Route::get('/cashflow/card-rewards', [CardRewardController::class, 'index'])->name('card-rewards');
 Route::get('/cashflow/household', [HouseholdController::class, 'index'])->name('household');
 // Income buckets: one-time incomes under one name.
 Route::get('/cashflow/buckets/{flow}', [IncomeBucketController::class, 'show'])->name('buckets.show');

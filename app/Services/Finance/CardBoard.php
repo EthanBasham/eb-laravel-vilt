@@ -17,8 +17,8 @@ use App\Models\User;
  * expenses charged to it and the cashback they earn, its own fees, its next
  * statements and what autopay takes for them, and when to buy and when to pay.
  *
- * Also the rewards summary on Income & expenses: every card's spend and
- * cashback a month, and expenses that would earn more elsewhere.
+ * Also what every card earns between them, for Income & expenses, and the
+ * Card rewards page: each card, and the best one for each expense.
  */
 class CardBoard
 {
@@ -116,6 +116,77 @@ class CardBoard
         return [
             'monthly_cashback' => round($cashback, 2),
             'annual_cashback' => round($cashback * 12, 2),
+        ];
+    }
+
+    /**
+     * Card rewards: what each card earns, the expenses that would earn more
+     * on another card or on any card, those best left where they are, and
+     * those said to be unable to go on one.
+     *
+     * @return array<string, mixed>
+     */
+    public function overview(User $user): array
+    {
+        $leaves = $this->fleet->flowLeaves($this->fleet->flows($user));
+        $cards = $this->cards($user);
+        $byId = $cards->keyBy('id');
+        $flows = $leaves->keyBy('id');
+        $payments = $this->paymentsByFlow($user);
+        $earned = $cards->mapWithKeys(fn (Holding $card): array => [$card->id => $this->rewards->forCard($card, $leaves)]);
+
+        $suggestions = collect($this->rewards->suggestions($leaves, $cards))->map(fn (array $suggestion): array => [
+            ...$suggestion,
+            ...$this->placeOf($flows[$suggestion['flow_id']]),
+            'is_on_card' => $flows[$suggestion['flow_id']]->charged_card_id === $suggestion['best_card_id'],
+            'evidence' => $this->evidenceFor($byId[$suggestion['best_card_id']], $payments->get($suggestion['flow_id'], collect())),
+        ]);
+        $settled = $earned->flatMap(fn (array $rewards, int $cardId): array => array_map(fn (array $row): array => [
+            ...collect($row)->only(['id', 'name', 'category_label', 'monthly_amount', 'card_reward_name', 'effective_percent', 'is_capped', 'annual_cashback'])->all(),
+            ...$this->placeOf($flows[$row['id']]),
+            'card_name' => $byId[$cardId]->name,
+        ], $rewards['rows']))->whereNotIn('id', $suggestions->pluck('flow_id'));
+
+        $monthlySpend = (float) $earned->sum('monthly_spend');
+        $annualCashback = (float) $earned->sum('annual_cashback');
+        $chargeable = $this->rewards->chargeable($leaves)->reject(fn (Flow $flow): bool => $flow->is_not_for_cards && $flow->charged_card_id === null);
+
+        return [
+            'summary' => [
+                'annual_cashback' => round($annualCashback, 2),
+                'effective_rate' => $monthlySpend > 0 ? round($annualCashback / ($monthlySpend * 12) * 100, 2) : null,
+                'annual_gain' => round((float) $suggestions->sum('annual_gain'), 2),
+                'uncharged' => round((float) $chargeable->whereNull('charged_card_id')->sum->current_monthly_amount, 2),
+                'chargeable' => round((float) $chargeable->sum->current_monthly_amount, 2),
+            ],
+            'cards' => $cards->map(fn (Holding $card): array => [
+                'id' => $card->id,
+                'name' => $card->name,
+                'cashback_rate' => $card->cashback_rate,
+                'rewards' => $card->cardRewards->map(fn (CardReward $reward): array => ['id' => $reward->id, 'name' => $reward->name, 'rate' => $reward->rate])->values()->all(),
+                'over_caps' => array_values(array_filter($earned[$card->id]['caps'], fn (array $cap): bool => $cap['is_over'])),
+                ...collect($earned[$card->id])->only(['monthly_spend', 'annual_cashback', 'effective_rate'])->all(),
+            ])->values()->all(),
+            'moves' => $suggestions->whereNotNull('card_name')->values()->all(),
+            'additions' => $suggestions->whereNull('card_name')->values()->all(),
+            'settled' => $settled->sortByDesc('annual_cashback')->values()->all(),
+            'excluded' => $this->rewards->chargeable($leaves)
+                ->filter(fn (Flow $flow): bool => $flow->is_not_for_cards && $flow->charged_card_id === null)
+                ->map(fn (Flow $flow): array => ['id' => $flow->id, 'name' => $flow->name, 'category_label' => $flow->category_label, 'monthly_amount' => round($flow->current_monthly_amount, 2), ...$this->placeOf($flow)])
+                ->values()->all(),
+        ];
+    }
+
+    /**
+     * What an expense is part of, and the account that pays it off a card.
+     *
+     * @return array{part_of: string|null, account_name: string|null}
+     */
+    private function placeOf(Flow $flow): array
+    {
+        return [
+            'part_of' => $flow->parent?->name ?? $flow->holding?->name,
+            'account_name' => $flow->account?->name ?? $flow->parent?->account?->name,
         ];
     }
 

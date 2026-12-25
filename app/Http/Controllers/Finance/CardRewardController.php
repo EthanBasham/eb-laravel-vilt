@@ -8,13 +8,22 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\SaveCardRewardRequest;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\Holding;
+use App\Services\Finance\CardBoard;
+use Inertia\Inertia;
+use Inertia\Response;
 
 /**
- * A credit card's bonus categories. Removing one leaves the expenses that
+ * Card rewards: which card each expense should go on, and a credit card's
+ * bonus categories, edited on the card's own page. Removing one leaves the expenses that
  * earned it on the card's base rate (the foreign key nulls).
  */
 class CardRewardController extends Controller
 {
+    public function index(Request $request, CardBoard $board): Response
+    {
+        return Inertia::render('CardRewards', $board->overview($request->user()));
+    }
+
     public function store(SaveCardRewardRequest $request, Holding $holding): RedirectResponse
     {
         abort_unless($holding->isOwnedBy($request->user()), 404);

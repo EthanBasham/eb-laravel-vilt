@@ -1,4 +1,5 @@
 <script setup>
+import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import BarList from './BarList.vue';
 import Card from './Card.vue';
@@ -45,10 +46,11 @@ const scale = computed(() => Math.max(...[...props.income, ...props.expenses].ma
             </div>
 
             <!-- Apart from the sum, which leaves it out. -->
-            <div v-if="cashback?.annual_cashback" class="border-t border-fin-grey-100 pt-5 lg:border-t-0 lg:border-l lg:border-fin-grey-200 lg:pt-0 lg:pl-8">
+            <div v-if="cashback" class="border-t border-fin-grey-100 pt-5 lg:border-t-0 lg:border-l lg:border-fin-grey-200 lg:pt-0 lg:pl-8">
                 <p class="text-xs font-medium text-fin-grey-500">Card cashback</p>
                 <p class="mt-0.5 text-2xl font-semibold tracking-tight text-fin-black">{{ money(cashback.monthly_cashback) }}<span class="text-sm font-medium text-fin-grey-500">/mo</span></p>
                 <p class="text-xs text-fin-grey-500">{{ money(cashback.annual_cashback) }} a year, on top of what's left</p>
+                <Link href="/finance/cashflow/card-rewards" class="text-xs font-medium text-fin-green-600 hover:underline">Best card for each expense</Link>
             </div>
         </div>
 

@@ -10,6 +10,7 @@ Before planning or editing, find the row whose globs match the file's path and r
 | app/Services/Wargaming/Blueprint*.php, resources/js/wot/Components/Blueprint*.vue, resources/js/wot/Components/Grinding/Blueprint*.vue, resources/js/wot/Pages/Grinding.vue | .ai/rules/blueprints.md |
 | app/{Models/Finance/Flow,Services/Finance/{CardBoard,CardRewards},Http/Requests/Finance/SaveFlowRequest}.php | .ai/rules/card-board-card-rewards-http-requests-finance.md |
 | app/{Models/Finance/{CardCredit,CardOffer},Services/Finance/{CardActivity,CardComparison,CardOffers,CardBoard,CardStatements}}.php | .ai/rules/card-credit-card-offer-services-finance.md |
+| app/{Services/Finance/{CardRewards,CardBoard,CardComparison},Http/Controllers/Finance/{CardChargeController,CardRewardController}}.php | .ai/rules/card-rewards-card-board-card-comparison-http-controllers-finance.md |
 | app/{Models/Finance/Plaid*,Services/Finance/Plaid*,Http/Controllers/Finance/PlaidConnectionController,Http/Requests/Finance/{ConnectBankRequest,MatchPlaidAccountsRequest},Console/Commands/Finance/RefreshPlaidBalances}.php | .ai/rules/commands-finance.md |
 | app/Models/WotBookmark.php, app/Http/Controllers/Wot/BookmarkController.php, app/Http/Requests/Wot/SaveBookmarksRequest.php, config/wotbookmarks.php, resources/js/wot/Components/Bookmark*.vue | .ai/rules/components.md |
 | app/Http/Controllers/Finance/**, app/Http/Controllers/Finance/GlanceController.php, app/Http/Controllers/Finance/ProjectorController.php | .ai/rules/controllers-finance.md |

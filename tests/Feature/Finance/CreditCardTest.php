@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use App\Models\Finance\BankTransaction;
 use App\Models\Finance\CardCredit;
 use App\Models\Finance\CardOffer;
@@ -13,6 +14,7 @@ use App\Models\Finance\Profile;
 use App\Models\Finance\TransactionMatch;
 use App\Models\User;
 use App\Services\Finance\Amortization;
+use App\Services\Finance\CardBoard;
 use App\Services\Finance\CardRewards;
 use App\Services\Finance\CardStatements;
 use App\Services\Finance\Fleet;
@@ -249,6 +251,56 @@ it('suggests the card and category that would earn an expense more, and nothing 
 
     expect($suggestions)->toHaveCount(1)
         ->and($suggestions[0])->name->toBe('Eating out')->is_essential->toBeFalse()->card_name->toBeNull()->best_reward_name->toBe('Dining')->annual_gain->toBe(120.0);
+});
+
+it('counts caps on both sides of a suggestion, and charges the card at the rate it showed', function () {
+    ['user' => $user, 'card' => $card] = rewardsCard(['cashback_rate' => 1]);
+    $other = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Flat', 'cashback_rate' => 3]);
+    $groceries = CardReward::factory()->on($card)->create(['name' => 'Groceries', 'flow_category' => 'food', 'rate' => 5, 'cap_amount' => 3000, 'cap_period' => 'year']);
+    $food = chargeTo($card, ['name' => 'Food', 'category' => 'food', 'amount' => 1000, 'card_reward_id' => $groceries->id]);
+    $suggest = fn (): Collection => collect(app(CardRewards::class)->suggestions(app(Fleet::class)->flowLeaves(app(Fleet::class)->flows($user)), app(CardBoard::class)->cards($user)))->keyBy('name');
+
+    // $3,000 at 5% and $9,000 at 1% is 2% of $12,000, so the flat 3% is better.
+    expect($suggest()['Food'])->percent->toBe(2.0)->is_capped->toBeTrue()->reward_name->toBe('Groceries')->best_card_name->toBe('Flat')->annual_gain->toBe(120.0);
+
+    // A second one finds the cap used up: the bonus pays it only 1%.
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Market', 'category' => 'food', 'amount' => 100]);
+    expect($suggest()['Market'])->best_card_name->toBe('Flat')->best_percent->toBe(3.0)->best_is_capped->toBeFalse();
+
+    // With the first gone, there is room for all of it.
+    $food->chargeTo($other, null);
+    expect($suggest()['Market'])->best_card_name->toBe('Cashback card')->best_reward_name->toBe('Groceries')->best_percent->toBe(5.0);
+});
+
+it('lists every card and the best one for each expense on Card rewards', function () {
+    ['user' => $user, 'card' => $card, 'checking' => $checking] = rewardsCard();
+    $diner = Holding::factory()->liability('credit_card')->create(['user_id' => $user->id, 'name' => 'Diner', 'cashback_rate' => 1]);
+    CardReward::factory()->on($diner)->create(['name' => 'Dining', 'flow_category' => 'dining', 'rate' => 5]);
+    chargeTo($card, ['name' => 'Eating out', 'category' => 'dining', 'amount' => 200]);
+    chargeTo($card, ['name' => 'Streaming', 'category' => 'subscriptions', 'amount' => 50]);
+    $power = Flow::factory()->create(['user_id' => $user->id, 'name' => 'Power', 'category' => 'utilities', 'amount' => 100, 'account_id' => $checking->id]);
+    Flow::factory()->create(['user_id' => $user->id, 'name' => 'Rent', 'category' => 'housing', 'amount' => 900, 'is_not_for_cards' => true]);
+    Flow::factory()->create(['name' => 'Someone else\'s']);
+
+    $props = $this->actingAs($user)->get(route('finance.card-rewards'))->assertOk()->inertiaProps();
+
+    // 250 a month at 2%; Eating out gains 3% and Power 2%.
+    expect($props['summary'])->toEqual(['annual_cashback' => 60, 'effective_rate' => 2, 'annual_gain' => 96, 'uncharged' => 100, 'chargeable' => 350])
+        ->and(array_column($props['cards'], 'name'))->toEqualCanonicalizing(['Cashback card', 'Diner'])
+        ->and($props['moves'])->toHaveCount(1)
+        ->and($props['moves'][0])->name->toBe('Eating out')->card_name->toBe('Cashback card')->best_card_name->toBe('Diner')->best_reward_name->toBe('Dining')->is_on_card->toBeFalse()
+        ->and($props['additions'])->toHaveCount(1)
+        ->and($props['additions'][0])->name->toBe('Power')->account_name->toBe('Checking')->best_card_name->toBe('Cashback card')
+        ->and(array_column($props['settled'], 'name'))->toBe(['Streaming'])
+        ->and(array_column($props['excluded'], 'name'))->toBe(['Rent']);
+
+    $this->actingAs($user)->from(route('finance.card-rewards'))->post(route('finance.card-charges.store', $card), ['flow_id' => $power->id])->assertRedirect(route('finance.card-rewards'));
+    expect($this->actingAs($user)->get(route('finance.card-rewards'))->inertiaProps('additions'))->toBe([]);
+});
+
+it('opens Card rewards with no card', function () {
+    $this->actingAs(User::factory()->create())->get(route('finance.card-rewards'))->assertOk()
+        ->assertInertia(fn ($page) => $page->component('CardRewards')->where('cards', [])->where('moves', []));
 });
 
 it('charges a suggested expense to the card at its best category, off the account that paid it', function () {

@@ -125,8 +125,11 @@ class CardRewards
      * card's categories, or that are charged to no card at all though one
      * would pay them something: the best a card offers for their expense
      * category (a bonus category tied to it, else the card's base rate)
-     * against what they earn now. Caps are left out, so the gain is a
-     * ceiling. A card's own fee earns nothing anywhere, so it is never one.
+     * against what they earn now. Both rates count caps, as what this one
+     * expense adds to each card: a bonus with its cap already used up pays
+     * the base rate. Each is judged on its own, so several moved into the
+     * room one cap has left gain less than their sum.
+     * A card's own fee earns nothing anywhere, so it is never one.
      * Those marked as unable to go on a card, and on none, are left out, or
      * with `$excluded` are the only ones given.
      * Largest yearly gain first.
@@ -141,12 +144,14 @@ class CardRewards
             return [];
         }
 
-        return $leaves
-            ->filter(fn (Flow $flow): bool => $flow->direction === 'expense' && ! $flow->is_escrow && ! $flow->is_compound && ! $flow->is_card_fee && $flow->current_monthly_amount > 0)
+        $categorySpend = $this->categorySpend($leaves);
+
+        return $this->chargeable($leaves)
             ->filter(fn (Flow $flow): bool => ($flow->is_not_for_cards && $flow->charged_card_id === null) === $excluded)
-            ->map(function (Flow $flow) use ($cards): ?array {
-                $best = $this->bestFor($flow, $cards);
-                $now = $flow->cashback_percent;
+            ->map(function (Flow $flow) use ($cards, $categorySpend): ?array {
+                $best = $this->bestFor($flow, $cards, $categorySpend);
+                $reward = $flow->cashback_source === 'category' ? $flow->cardReward : null;
+                $now = $reward === null ? $flow->cashback_percent : $this->rateIn($reward, $flow->charged_card, $flow, $categorySpend);
 
                 if ($best === null || $best['rate'] <= $now) {
                     return null;
@@ -159,11 +164,14 @@ class CardRewards
                     'is_essential' => $flow->is_essential,
                     'monthly_amount' => round($flow->current_monthly_amount, 2),
                     'card_name' => $flow->charged_card?->name,
-                    'percent' => $now,
+                    'reward_name' => $reward?->name,
+                    'percent' => round($now, 2),
+                    'is_capped' => $reward !== null && $now < $reward->rate - 0.0005,
                     'best_card_id' => $best['card']->id,
                     'best_card_name' => $best['card']->name,
                     'best_reward_name' => $best['reward']?->name,
-                    'best_percent' => $best['rate'],
+                    'best_percent' => round($best['rate'], 2),
+                    'best_is_capped' => $best['reward'] !== null && $best['rate'] < $best['reward']->rate - 0.0005,
                     'annual_gain' => round($flow->current_monthly_amount * 12 * ($best['rate'] - $now) / 100, 2),
                 ];
             })
@@ -174,20 +182,35 @@ class CardRewards
     }
 
     /**
+     * The expenses a card could be charged: running now, with an amount of
+     * their own, and neither a loan's escrow nor a card's own fee.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @return Collection<int, Flow>
+     */
+    public function chargeable(Collection $leaves): Collection
+    {
+        return $leaves->filter(fn (Flow $flow): bool => $flow->direction === 'expense' && ! $flow->is_escrow && ! $flow->is_compound && ! $flow->is_card_fee && $flow->current_monthly_amount > 0)->values();
+    }
+
+    /**
      * The best rate any card gives an expense of its category, with the card
-     * and the bonus category that give it (null for the base rate).
+     * and the bonus category that give it (null for the base rate). Given
+     * what each category is charged already (categorySpend()), a bonus is
+     * worth what the room under its cap leaves of it; without, its full rate.
      *
      * @param  Collection<int, Holding>  $cards
+     * @param  array<int, float>|null  $categorySpend
      * @return array{card: Holding, reward: CardReward|null, rate: float}|null
      */
-    public function bestFor(Flow $flow, Collection $cards): ?array
+    public function bestFor(Flow $flow, Collection $cards, ?array $categorySpend = null): ?array
     {
         $best = null;
 
         foreach ($cards as $card) {
             $options = collect([['card' => $card, 'reward' => null, 'rate' => (float) $card->cashback_rate]])
                 ->concat($card->cardRewards->where('flow_category', $flow->category)
-                    ->map(fn (CardReward $reward): array => ['card' => $card, 'reward' => $reward, 'rate' => $reward->rate]));
+                    ->map(fn (CardReward $reward): array => ['card' => $card, 'reward' => $reward, 'rate' => $categorySpend === null ? $reward->rate : $this->rateIn($reward, $card, $flow, $categorySpend)]));
 
             foreach ($options as $option) {
                 if ($best === null || $option['rate'] > $best['rate']) {
@@ -197,6 +220,42 @@ class CardRewards
         }
 
         return $best !== null && $best['rate'] > 0 ? $best : null;
+    }
+
+    /**
+     * What is charged to each bonus category a year, by CardReward id.
+     *
+     * @param  Collection<int, Flow>  $leaves
+     * @return array<int, float>
+     */
+    public function categorySpend(Collection $leaves): array
+    {
+        return $leaves->filter(fn (Flow $flow): bool => $flow->cashback_source === 'category' && ! $flow->is_escrow)
+            ->groupBy('card_reward_id')
+            ->map(fn (Collection $flows): float => (float) $flows->sum->current_monthly_amount * 12)
+            ->all();
+    }
+
+    /**
+     * The rate an expense earns in a bonus category once everything else
+     * charged there has had its share of the cap: the bonus on what fits in
+     * the room left and the card's base rate on the rest.
+     *
+     * @param  array<int, float>  $categorySpend
+     */
+    private function rateIn(CardReward $reward, Holding $card, Flow $flow, array $categorySpend): float
+    {
+        $spend = $flow->current_monthly_amount * 12;
+
+        if ($reward->annual_cap === null || $spend <= 0) {
+            return $reward->rate;
+        }
+
+        $isHere = $flow->cashback_source === 'category' && $flow->card_reward_id === $reward->id;
+        $room = max(0.0, $reward->annual_cap - (($categorySpend[$reward->id] ?? 0.0) - ($isHere ? $spend : 0.0)));
+        $within = min(1.0, $room / $spend);
+
+        return $reward->rate * $within + (float) $card->cashback_rate * (1 - $within);
     }
 
     /**
