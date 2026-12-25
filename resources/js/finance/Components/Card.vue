@@ -27,7 +27,8 @@ defineProps({
             </div>
         </header>
 
-        <div :class="[flush ? '' : 'p-5', { 'flex min-h-0 grow flex-col': fill }]">
+        <!-- A table that ends the card takes its bottom corners (less the border), or a shaded last row squares them off. -->
+        <div :class="[flush ? '[&>.overflow-x-auto:last-child]:rounded-b-[15px]' : 'p-5', { 'flex min-h-0 grow flex-col': fill }]">
             <slot />
         </div>
     </section>
