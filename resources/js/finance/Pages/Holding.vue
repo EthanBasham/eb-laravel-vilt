@@ -70,7 +70,6 @@ const addingChild = ref(false);
 const takesPositions = computed(() => props.positions.length > 0
     || (!isCompound.value && (types.value[props.holding.type]?.investable || Boolean(props.parent))));
 
-const cardSummary = ref(null);
 const editing = ref(false);
 const editingEscrow = ref(false);
 // The loan record form: `record` is the one being edited, or null to record a refinance.
@@ -163,13 +162,10 @@ const unused = computed(() => [
             <Link v-else href="/finance/fleet" class="fin-btn fin-btn-quiet"><IconArrowLeft :size="16" /> Fleet</Link>
             <button v-if="holding.has_loan_records" type="button" class="fin-btn fin-btn-quiet" @click="recordForm = { open: true, record: null }"><IconRefresh :size="16" /> Refinance</button>
             <button v-if="holding.has_escrow" type="button" class="fin-btn fin-btn-quiet" @click="editingEscrow = true"><IconHistory :size="16" /> Escrow history</button>
-            <button v-if="card" type="button" class="fin-btn fin-btn-quiet" @click="cardSummary.addOffer()"><IconPlus :size="16" /> Offer</button>
-            <button type="button" class="fin-btn fin-btn-quiet" @click="editing = true"><IconPencil :size="16" /> Edit</button>
-            <button type="button" class="fin-btn fin-btn-danger" @click="removeHolding"><IconTrash :size="16" /> Remove</button>
         </template>
 
         <div class="flex flex-col gap-5">
-            <CardSummary v-if="card" ref="cardSummary" :holding="holding" :card="card" @edit-flow="editFlow" />
+            <CardSummary v-if="card" :holding="holding" :card="card" @edit="editing = true" @edit-flow="editFlow" />
             <HoldingSummary
                 v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
                 :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
@@ -300,7 +296,7 @@ const unused = computed(() => [
 
         <LoanRecordForm v-if="holding.has_loan_records" :open="recordForm.open" :loan="holding" :record="recordForm.record" @close="recordForm.open = false" />
         <EscrowForm :open="editingEscrow" :loan="holding" @close="editingEscrow = false" />
-        <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" :flotilla="flotilla" @close="editing = false" />
+        <HoldingForm :open="editing" :holding="holding" :assets="assets" :parent="parent" :flotilla="flotilla" removable @close="editing = false" @remove="removeHolding" />
         <HoldingForm :open="addingChild" :parent="holding" @close="addingChild = false" />
 
         <FlowForm

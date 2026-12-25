@@ -1,5 +1,6 @@
 <script setup>
 import { useForm, usePage } from '@inertiajs/vue3';
+import { IconTrash } from '@tabler/icons-vue';
 import { computed, ref, watch } from 'vue';
 import Field from './Field.vue';
 import FinDialog from './FinDialog.vue';
@@ -35,9 +36,12 @@ const props = defineProps({
     // against" and the armada: a loan in a flotilla is secured by its asset,
     // and everything in one sails in its armada.
     flotilla: { type: Object, default: null },
+    // Whether it can be removed from here: on its own page, which has no
+    // other button for it and handles `remove`.
+    removable: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'remove']);
 
 const lists = computed(() => usePage().props.lists);
 const armadas = computed(() => usePage().props.armadas ?? []);
@@ -409,6 +413,7 @@ const save = () => {
             </Field>
 
             <div class="mt-2 flex justify-end gap-2">
+                <button v-if="holding && removable" type="button" class="fin-btn fin-btn-danger mr-auto" @click="emit('remove')"><IconTrash :size="16" class="hidden sm:block" /> Remove</button>
                 <button type="button" class="fin-btn fin-btn-quiet" @click="dialog?.close()">Cancel</button>
                 <button type="submit" class="fin-btn fin-btn-primary" :disabled="form.processing">{{ holding ? 'Save changes' : 'Add to fleet' }}</button>
             </div>

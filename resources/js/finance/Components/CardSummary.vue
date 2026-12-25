@@ -20,7 +20,7 @@ const props = defineProps({
     card: { type: Object, required: true },
 });
 
-const emit = defineEmits(['edit-flow']);
+const emit = defineEmits(['edit', 'edit-flow']);
 
 const rewardForm = ref({ open: false, reward: null });
 
@@ -57,9 +57,6 @@ const removeOffer = (offer) => {
         router.delete(`/finance/card-offers/${offer.id}`, { preserveScroll: true, onSuccess: () => { offerForm.value.open = false; } });
     }
 };
-
-// The page's own "Offer" button, up beside Edit.
-defineExpose({ addOffer: () => { offerForm.value = { open: true, offer: null }; } });
 
 const isComparing = ref(false);
 
@@ -155,16 +152,22 @@ const figures = computed(() => {
 
 <template>
     <Card>
-        <dl class="grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            <div v-for="figure in figures" :key="figure.label">
-                <dt class="text-xs font-medium text-fin-grey-500">{{ figure.label }}</dt>
-                <dd class="mt-0.5 text-2xl font-semibold tracking-tight" :class="figure.tone ?? 'text-fin-black'">{{ figure.value }}</dd>
-                <dd v-if="figure.account" class="text-xs text-fin-grey-500">
-                    From <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ figure.account }}</Link>
-                </dd>
-                <dd v-if="figure.hint" class="text-xs" :class="figure.isBad ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ figure.hint }}</dd>
+        <div class="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+            <dl class="grid min-w-0 flex-1 gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                <div v-for="figure in figures" :key="figure.label">
+                    <dt class="text-xs font-medium text-fin-grey-500">{{ figure.label }}</dt>
+                    <dd class="mt-0.5 text-2xl font-semibold tracking-tight" :class="figure.tone ?? 'text-fin-black'">{{ figure.value }}</dd>
+                    <dd v-if="figure.account" class="text-xs text-fin-grey-500">
+                        From <Link :href="`/finance/fleet/${holding.payment_account_id}`" class="font-medium text-fin-green-600 hover:underline">{{ figure.account }}</Link>
+                    </dd>
+                    <dd v-if="figure.hint" class="text-xs" :class="figure.isBad ? 'text-fin-red-600' : 'text-fin-grey-500'">{{ figure.hint }}</dd>
+                </div>
+            </dl>
+            <div class="flex shrink-0 gap-2 self-end sm:self-auto printing:hidden">
+                <button type="button" class="fin-btn fin-btn-quiet" @click="emit('edit')"><IconPencil :size="16" /> Edit</button>
+                <button type="button" class="fin-btn fin-btn-quiet" @click="offerForm = { open: true, offer: null }"><IconPlus :size="16" /> Offer</button>
             </div>
-        </dl>
+        </div>
 
         <div v-if="offers.length" class="mt-5 grid gap-3" :class="offers.length > 1 ? 'lg:grid-cols-2' : ''">
             <div v-for="offer in offers" :key="offer.id" class="flex flex-wrap items-center gap-x-3.5 gap-y-2 rounded-xl px-3.5 py-3" :class="offer.isBehind ? 'bg-fin-gold-100' : 'bg-fin-green-50'">

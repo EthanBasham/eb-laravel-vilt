@@ -1,5 +1,6 @@
 <script setup>
 import { Link } from '@inertiajs/vue3';
+import { IconPencil } from '@tabler/icons-vue';
 import { computed } from 'vue';
 import Card from './Card.vue';
 import CashAhead from './CashAhead.vue';
@@ -159,7 +160,10 @@ const hasTies = computed(() => props.parent || props.flotilla || props.securedBy
 
 <template>
     <Card>
-        <SummaryFigures :figures="figures" />
+        <div class="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+            <SummaryFigures class="min-w-0 flex-1" :figures="figures" />
+            <button type="button" class="fin-btn fin-btn-quiet shrink-0 self-end sm:self-auto printing:hidden" @click="emit('edit')"><IconPencil :size="16" /> Edit</button>
+        </div>
 
         <div v-if="cash || loan || contributions" class="mt-6 border-t border-fin-grey-100 pt-4">
             <CashAhead v-if="cash" :ahead="cash.ahead" :left-out="cash.not_ahead" />
