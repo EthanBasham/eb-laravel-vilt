@@ -101,6 +101,8 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
         </template>
 
         <div class="flex flex-col gap-5">
+            <p v-if="flotilla.notes" class="whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ flotilla.notes }}</p>
+
             <Card>
                 <SummaryFigures :figures="figures" />
 
@@ -119,8 +121,6 @@ const remove = (members) => router.delete(`/finance/flotillas/${props.flotilla.i
                     </template>
                 </div>
             </Card>
-
-            <p v-if="flotilla.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ flotilla.notes }}</p>
 
             <Card v-if="isRealEstate" title="How it was bought" subtitle="What its returns are measured against, and what depreciation is figured on." flush>
                 <template #actions>

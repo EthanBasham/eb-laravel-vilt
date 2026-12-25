@@ -165,14 +165,14 @@ const unused = computed(() => [
         </template>
 
         <div class="flex flex-col gap-5">
+            <p v-if="holding.notes" class="whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>
+
             <CardSummary v-if="card" :holding="holding" :card="card" @edit="editing = true" @edit-flow="editFlow" />
             <HoldingSummary
                 v-else :key="holding.id" :holding="holding" :parent="parent" :flotilla="flotilla" :children-count="children.length" :payroll="payroll"
                 :secured-by="secured_by" :secured-debts="secured_debts" :summary="summary" :has-flows="flows.length > 0" :change="change"
                 :cash="cash" :loan="loan" :contributions="contributions" :balance-history="balance_history" @edit="editing = true"
             />
-
-            <p v-if="holding.notes" class="max-w-3xl whitespace-pre-line rounded-xl bg-fin-cream-100 px-4 py-3 text-sm text-fin-charcoal">{{ holding.notes }}</p>
 
             <Card
                 v-if="isCompound" title="Accounts inside" flush
