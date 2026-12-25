@@ -56,3 +56,13 @@ function something()
 {
     // ..
 }
+
+/** The fields every profile save sends, for the finance tests. */
+function settingsPayload(array $overrides = []): array
+{
+    return [
+        'birth_date' => '1962-07-04', 'filing_status' => 'married_joint', 'retirement_age' => 63, 'life_expectancy' => 95, 'inflation_rate' => 3,
+        'state' => null, 'state_deduction' => 0, 'state_brackets' => [], 'local_name' => null, 'local_deduction' => 0, 'local_brackets' => [],
+        ...$overrides,
+    ];
+}
