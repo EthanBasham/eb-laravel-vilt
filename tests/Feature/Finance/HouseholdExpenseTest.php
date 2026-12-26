@@ -61,6 +61,22 @@ it('stands at its own estimate until it has items, and at their sum once it does
             ->where('cashflow.expenses', 1200));
 });
 
+it('leaves an item that has ended out of its row on Income & expenses, as on its own page', function () {
+    $user = User::factory()->create();
+    $household = household($user, ['Groceries' => 800]);
+    $internet = ['user_id' => $user->id, 'parent_id' => $household->id, 'category' => 'utilities', 'name' => 'Internet'];
+    $oldPrice = Flow::factory()->create([...$internet, 'amount' => 65, 'ends_on' => '2026-08-14']);
+    Flow::factory()->create([...$internet, 'amount' => 70, 'starts_on' => '2026-08-15', 'series_id' => $oldPrice->id]);
+
+    $this->actingAs($user)->get(route('finance.cashflow'))
+        ->assertInertia(fn ($page) => $page
+            ->where('expenses.0.monthly_amount', 870)
+            ->where('cashflow.expenses', 870));
+
+    $this->actingAs($user)->get(route('finance.household'))
+        ->assertInertia(fn ($page) => $page->where('households.0.current_monthly_amount', 870));
+});
+
 // Setting it up on its page
 
 it('lists each household expense on its page, item by item, needs first and the largest of each first', function () {

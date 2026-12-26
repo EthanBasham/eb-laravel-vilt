@@ -1637,7 +1637,9 @@ class Flow extends OwnedModel
             'ends_on' => $this->ends_on?->toDateString(),
             // Pay held back and paid later, still to land or landing this year.
             'deferrals' => $this->deferrals()->filter(fn (IncomeDeferral $deferral): bool => $deferral->paid_on->year >= now()->year)->map(fn (IncomeDeferral $deferral): array => $deferral->setRelation('flow', $this)->props)->values()->all(),
-            'monthly_amount' => round($this->monthly_amount, 2),
+            // One with items inside costs what they come to today: those that
+            // have ended, a bill's old prices among them, are not in it.
+            'monthly_amount' => round($this->is_compound ? $this->current_monthly_amount : $this->monthly_amount, 2),
             'annual_amount' => round($this->annual_amount, 2),
             // What it brings in or costs a month today, which a table totals.
             'current_monthly_amount' => round($this->current_monthly_amount, 2),
