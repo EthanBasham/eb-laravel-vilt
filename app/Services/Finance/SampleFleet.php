@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use App\Models\Finance\Actual;
 use App\Models\Finance\Armada;
 use App\Models\Finance\BalanceUpdate;
+use App\Models\Finance\BalanceUpdateLine;
 use App\Models\Finance\CardReward;
 use App\Models\Finance\ConversionStrategy;
 use App\Models\Finance\Flotilla;
@@ -256,7 +257,7 @@ class SampleFleet
      * net worth charts open with a line on them rather than a single dot.
      *
      * Today's update is a real one, with its projection. The earlier ones
-     * are today's totals scaled down to where the fleet "was", each with a
+     * are today's accounts scaled to where the fleet "was", each with a
      * projection rising gently from there — fixed rather than random so
      * the pages (and anything asserting on them) are the same on every load.
      */
@@ -267,11 +268,16 @@ class SampleFleet
 
         foreach ($drift as $monthsAgo => $scale) {
             $takenAt = now()->subMonthsNoOverflow($monthsAgo);
-            $assets = round($today->assets * $scale);
-            $liabilities = round($today->liabilities * (2 - $scale));
+            $lines = $today->lines->map(fn (BalanceUpdateLine $line): array => [
+                ...$line->only(['holding_id', 'name', 'side']),
+                'balance' => round($line->balance * ($line->side === 'asset' ? $scale : 2 - $scale)),
+                'is_changed' => false,
+            ]);
+            $assets = $lines->where('side', 'asset')->sum('balance');
+            $liabilities = $lines->where('side', 'liability')->sum('balance');
             $netWorth = $assets - $liabilities;
 
-            BalanceUpdate::query()->create([
+            $update = BalanceUpdate::query()->create([
                 'user_id' => $user->id,
                 'taken_at' => $takenAt,
                 'assets' => $assets,
@@ -282,6 +288,8 @@ class SampleFleet
                     ->all(),
                 'note' => null,
             ]);
+
+            $update->lines()->createMany($lines->all());
         }
 
         $actuals = ['Groceries' => 1118.40, 'Eating out' => 462.15, 'Utilities' => 318.72, 'Fuel & upkeep' => 301.00, 'Netflix' => 22.99, 'Salary' => 10075.00, 'Duplex rent' => 3150.00];

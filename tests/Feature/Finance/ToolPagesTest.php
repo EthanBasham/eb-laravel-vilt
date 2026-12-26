@@ -275,6 +275,20 @@ it('will not load the sample over an existing fleet', function () {
     expect(Holding::query()->onlyOwnedBy($user)->count())->toBe(1);
 });
 
+it('charts the sample fleet\'s past months at the net worth their updates recorded', function () {
+    $user = User::factory()->create();
+    app(SampleFleet::class)->load($user);
+    $recorded = BalanceUpdate::query()->onlyOwnedBy($user)->where('taken_at', '<', now()->startOfMonth())
+        ->inDefaultOrder()->get()->slice(-2)->pluck('net_worth')->all();
+
+    $this->actingAs($user)->get(route('finance.fleet'))
+        ->assertInertia(fn ($page) => $page
+            ->where('trend.0.offset', -6)
+            ->where('trend.0.net_worth', fn ($value) => $recorded[0] > 0 && (float) $value === $recorded[0])
+            ->where('trend.1.offset', -3)
+            ->where('trend.1.net_worth', fn ($value) => (float) $value === $recorded[1]));
+});
+
 it('clears only the signed-in user\'s fleet', function () {
     $user = User::factory()->create();
     $other = User::factory()->create();
