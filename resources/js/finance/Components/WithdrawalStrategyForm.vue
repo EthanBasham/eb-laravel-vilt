@@ -140,7 +140,7 @@ const save = () => {
                         </Field>
                     </div>
                     <Field v-if="rule.reads === 'amount'" label="A year" prefix="$" :hint="`In today's dollars. ${defaultPercent}% of today's ${money(balance)} is about ${money(defaultAmount)}.`" :error="form.errors.spending_amount">
-                        <input v-model.number="form.spending_amount" type="number" min="0" step="100" required>
+                        <input v-model.number="form.spending_amount" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field v-if="rule.reads === 'percent'" label="Of the balance" suffix="% / yr" hint="Of everything in the three buckets as the year opens." :error="form.errors.spending_percent">
                         <input v-model.number="form.spending_percent" type="number" min="0" max="100" step="0.1" required>

@@ -101,10 +101,10 @@ const save = () => {
 
                 <div class="grid gap-4 sm:grid-cols-3">
                     <Field label="Cash besides" prefix="$" hint="On top of any accounts ticked." :error="form.errors.starting_cash">
-                        <input v-model.number="form.starting_cash" type="number" min="0" step="1000" required>
+                        <input v-model.number="form.starting_cash" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Put in each month" prefix="$" hint="In today's dollars; rises with inflation." :error="form.errors.monthly_contribution">
-                        <input v-model.number="form.monthly_contribution" type="number" min="0" step="100" required>
+                        <input v-model.number="form.monthly_contribution" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Cash earns" suffix="% / yr" hint="While it waits; taxed as interest." :error="form.errors.cash_yield">
                         <input v-model.number="form.cash_yield" type="number" min="0" max="20" step="0.1" required>
@@ -122,22 +122,22 @@ const save = () => {
                 <legend class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-fin-grey-400">The property bought, at today's prices</legend>
                 <div class="grid gap-4 sm:grid-cols-3">
                     <Field label="Price" prefix="$" hint="Rises with appreciation." :error="form.errors.price">
-                        <input v-model.number="form.price" type="number" min="1000" step="1000" required>
+                        <input v-model.number="form.price" type="number" min="1000" step="0.01" required>
                     </Field>
                     <Field label="Rent" prefix="$" suffix="/ mo" :error="form.errors.monthly_rent">
-                        <input v-model.number="form.monthly_rent" type="number" min="0" step="25" required>
+                        <input v-model.number="form.monthly_rent" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Vacancy" suffix="%" hint="Of the rent." :error="form.errors.vacancy_rate">
                         <input v-model.number="form.vacancy_rate" type="number" min="0" max="100" step="0.5" required>
                     </Field>
                     <Field label="Property tax" prefix="$" suffix="/ yr" :error="form.errors.property_tax">
-                        <input v-model.number="form.property_tax" type="number" min="0" step="50" required>
+                        <input v-model.number="form.property_tax" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Insurance" prefix="$" suffix="/ yr" :error="form.errors.insurance">
-                        <input v-model.number="form.insurance" type="number" min="0" step="50" required>
+                        <input v-model.number="form.insurance" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="HOA" prefix="$" suffix="/ mo" :error="form.errors.monthly_hoa">
-                        <input v-model.number="form.monthly_hoa" type="number" min="0" step="10" required>
+                        <input v-model.number="form.monthly_hoa" type="number" min="0" step="0.01" required>
                     </Field>
                     <Field label="Upkeep" suffix="% / yr" hint="Of its value." :error="form.errors.maintenance_percent">
                         <input v-model.number="form.maintenance_percent" type="number" min="0" max="20" step="0.1" required>

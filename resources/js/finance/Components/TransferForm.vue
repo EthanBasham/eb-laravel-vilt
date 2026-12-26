@@ -103,13 +103,13 @@ const save = () => {
                     v-if="kind.keeps" :label="kind.keeps === 'from' ? 'Keep in the source' : 'Keep in the destination'" prefix="$"
                     :hint="kind.keeps === 'from' ? 'Everything above this moves.' : 'Refilled whenever it falls below this.'" :error="form.errors.keep_balance"
                 >
-                    <input v-model.number="form.keep_balance" type="number" min="0" step="100" required>
+                    <input v-model.number="form.keep_balance" type="number" min="0" step="0.01" required>
                 </Field>
                 <Field
                     :label="kind.amount === 'required' ? 'Each month' : 'At most, each month'" prefix="$"
                     :hint="kind.amount === 'required' ? 'As far as the source has it.' : 'Blank is no limit.'" :error="form.errors.amount"
                 >
-                    <input v-model.number="form.amount" type="number" min="0" step="10" :required="kind.amount === 'required'">
+                    <input v-model.number="form.amount" type="number" min="0" step="0.01" :required="kind.amount === 'required'">
                 </Field>
             </div>
 

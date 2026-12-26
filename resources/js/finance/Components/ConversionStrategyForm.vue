@@ -310,7 +310,7 @@ const save = () => {
                         :hint="payment.amount === 'dollars' ? 'Of each year\'s conversion tax, in today\'s dollars.' : 'Of each year\'s conversion tax.'"
                         :error="form.errors.tax_outside_amount"
                     >
-                        <input v-model.number="form.tax_outside_amount" type="number" min="0" :max="payment.amount === 'percent' ? 100 : null" :step="payment.amount === 'dollars' ? 100 : 1" required>
+                        <input v-model.number="form.tax_outside_amount" type="number" min="0" :max="payment.amount === 'percent' ? 100 : null" :step="payment.amount === 'dollars' ? 0.01 : 1" required>
                     </Field>
                 </div>
 
@@ -322,7 +322,7 @@ const save = () => {
                             <span>A charity<span class="block text-xs text-fin-grey-500">It pays no tax on traditional money, so converting for its sake is rarely worth it.</span></span>
                         </label>
                         <Field v-if="!form.heir_is_charity" label="Heir's own income" prefix="$" :hint="`A year, before the inheritance. They draw it over ten years on top of this${form.heir_income ? ` — ${money(form.heir_income)}` : ''}, as a single filer.`" :error="form.errors.heir_income">
-                            <input v-model.number="form.heir_income" type="number" min="0" step="1000">
+                            <input v-model.number="form.heir_income" type="number" min="0" step="0.01">
                         </Field>
                     </div>
                 </fieldset>
