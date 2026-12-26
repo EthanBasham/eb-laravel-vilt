@@ -571,7 +571,7 @@ it('gives no debt-to-income ratio when no income is recorded', function () {
         ->assertInertia(fn ($page) => $page->where('summary.debt', ['ratio' => null, 'payments' => 1500, 'income' => 0]));
 });
 
-it('charts net worth by part from the last update in each of the past three months, through today, to three months ahead', function () {
+it('charts net worth by part from the last update in each of the past six months, through today, to six months ahead', function () {
     $user = User::factory()->create();
     $savings = Holding::factory()->for($user)->ofType('savings')->create(['balance' => 10000, 'annual_rate' => 0, 'monthly_contribution' => 100]);
     $card = Holding::factory()->for($user)->liability('credit_card')->create(['balance' => 1200, 'annual_rate' => 0, 'monthly_contribution' => 100]);
@@ -588,13 +588,16 @@ it('charts net worth by part from the last update in each of the past three mont
         // Since deleted: counted as equity, as no part can be told for it.
         ['holding_id' => null, 'name' => 'Old car', 'side' => 'asset', 'balance' => 4000],
     ]);
-    // Last month has none, and four months back is out of range.
-    $record(now()->startOfMonth()->subMonths(4), [['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 1]]);
+    // Six months back is the first in range; seven is out of it, and the other months have none.
+    $record(now()->startOfMonth()->subMonths(6), [['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 7000]]);
+    $record(now()->startOfMonth()->subMonths(7), [['holding_id' => $savings->id, 'name' => 'Savings', 'side' => 'asset', 'balance' => 1]]);
 
     $this->actingAs($user)->get(route('finance.fleet'))
         ->assertInertia(fn ($page) => $page
-            ->has('trend', 5)
-            ->where('trend.0', [
+            ->has('trend', 9)
+            ->where('trend.0.offset', -6)
+            ->where('trend.0.net_worth', 7000)
+            ->where('trend.1', [
                 'month' => now()->startOfMonth()->subMonths(2)->format('Y-m'),
                 'offset' => -2,
                 'kind' => 'recorded',
@@ -606,14 +609,14 @@ it('charts net worth by part from the last update in each of the past three mont
                 'unsecured_debt' => 1500,
                 'net_worth' => 11500,
             ])
-            ->where('trend.1.kind', 'current')
-            ->where('trend.1.offset', 0)
-            ->where('trend.1.net_worth', 8800)
+            ->where('trend.2.kind', 'current')
+            ->where('trend.2.offset', 0)
+            ->where('trend.2.net_worth', 8800)
             // Savings take $100 a month and the card is paid $100 a month: +$200 a month.
-            ->where('trend.4.kind', 'projected')
-            ->where('trend.4.offset', 3)
-            ->where('trend.4.month', now()->startOfMonth()->addMonths(3)->format('Y-m'))
-            ->where('trend.4.liquid', 10300)
-            ->where('trend.4.unsecured_debt', 900)
-            ->where('trend.4.net_worth', 9400));
+            ->where('trend.8.kind', 'projected')
+            ->where('trend.8.offset', 6)
+            ->where('trend.8.month', now()->startOfMonth()->addMonths(6)->format('Y-m'))
+            ->where('trend.8.liquid', 10600)
+            ->where('trend.8.unsecured_debt', 600)
+            ->where('trend.8.net_worth', 10000));
 });

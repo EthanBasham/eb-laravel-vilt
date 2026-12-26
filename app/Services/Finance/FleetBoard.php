@@ -23,7 +23,7 @@ use Carbon\CarbonInterface;
 class FleetBoard
 {
     /** How many months the trend looks back, and ahead. */
-    private const TREND_MONTHS = 3;
+    private const TREND_MONTHS = 6;
 
     public function __construct(
         private Fleet $fleet,

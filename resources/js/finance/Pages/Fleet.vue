@@ -38,7 +38,7 @@ const props = defineProps({
     // monthly gain, put in (saved, debt paid down and left over) and grown.
     summary: Object,
     // Net worth and its parts by month: the last balance update in each of
-    // the past three months, today, and three months projected.
+    // the past six months, today, and six months projected.
     trend: Array,
 });
 
@@ -223,7 +223,7 @@ const isEmpty = computed(() => !props.assets.length && !props.liabilities.length
                         />
                         <p class="mt-2 text-xs text-fin-grey-500">
                             <template v-if="!summary.updated_on">No balance updates recorded yet.</template>
-                            <template v-else-if="!hasRecordedMonths">Balances last updated {{ asDate(summary.updated_on) }}; none in the past three months to look back on.</template>
+                            <template v-else-if="!hasRecordedMonths">Balances last updated {{ asDate(summary.updated_on) }}; none in the past six months to look back on.</template>
                             <template v-else>Balances last updated {{ asDate(summary.updated_on) }}.</template>
                             <!-- At a Glance opens on this month, where the quick balance update lives. -->
                             <Link href="/finance/glance" class="font-medium text-fin-green-600 hover:underline">Update them on At a Glance</Link>

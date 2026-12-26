@@ -99,6 +99,17 @@ const bandPath = (partIndex, indices) => {
 
 const totalPath = (indices) => `M${indices.map((index) => at(props.points[index].offset, props.points[index][props.total.key])).join(' L')}`;
 
+/*
+ * The points whose months are named: every one where there is room, else
+ * every second or third, and so on, counted from today so it always is.
+ */
+const labelled = computed(() => {
+    const spacing = plotWidth.value / Math.max(1, xRange.value.max - xRange.value.min);
+    const step = Math.max(1, Math.ceil(36 / spacing));
+
+    return props.points.filter((point) => point.offset % step === 0);
+});
+
 const monthLabel = (point) => (point.offset === 0 ? 'Today' : asDate(`${point.month}-15`, { month: 'short' }));
 
 const hovered = ref(null);
@@ -140,14 +151,14 @@ const tip = computed(() => {
         </ul>
 
         <div ref="frame" class="relative" @mousemove="onMove" @mouseleave="hovered = null">
-            <svg :width="width" :height="height" role="img" :aria-label="`${total.label} by month, three months back to three ahead`">
+            <svg :width="width" :height="height" role="img" :aria-label="`${total.label} by month, from ${-xRange.min} months back to ${xRange.max} ahead`">
                 <g v-for="tick in yScale.ticks" :key="tick">
                     <line :x1="pad.left" :x2="width - pad.right" :y1="py(tick)" :y2="py(tick)" stroke="var(--color-fin-grey-200)" stroke-width="1" />
                     <text :x="pad.left - 8" :y="py(tick) + 4" text-anchor="end" class="fill-fin-grey-500 text-[11px] tabular-nums">{{ moneyShort(tick) }}</text>
                 </g>
 
                 <text
-                    v-for="point in points" :key="point.month"
+                    v-for="point in labelled" :key="point.month"
                     :x="px(point.offset)" :y="height - 8" text-anchor="middle"
                     class="text-[11px]" :class="point.offset === 0 ? 'fill-fin-black font-medium' : 'fill-fin-grey-500'"
                 >{{ monthLabel(point) }}</text>
